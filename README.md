@@ -1,0 +1,101 @@
+# Microdistrict
+
+A generator for socialist-era mass housing, and some of its relatives elsewhere, in pixel-art 3D. Pick a type and a house number (that's the seed), and you get a building with stairwells, lifts, flats and somebody's questionable balcony glazing, and you can walk through all of it. Or let it build an endless city of them and get lost between the blocks, preferably at night.
+
+**[Run it in the browser](https://sunsided.github.io/buildings/)**, or go [straight into the city at night](https://sunsided.github.io/buildings/?city=1&time=night). The download is about 5 MB.
+
+![An eleven-storey WBS 70 block in the city, with the control panel next to it](docs/pictures/wbs70.png)
+
+![A Khrushchyovka at night, seen from between two street lanterns](docs/pictures/night.png)
+
+## What's in it
+
+There are 17 types so far:
+
+| Region | Types |
+|---|---|
+| Soviet Union | Khrushchyovka (1-464), Brezhnevka (1-515/9), Stalinka, Kommunalka, P-44, the ring house of Moscow |
+| East Germany | WBS 70, P2, QP 64, Frankfurter Tor |
+| Poland, Latvia, Armenia | Falowiec, Series 119, tuff house, Series 111 |
+| Asia | Danchi (Japan), Type 2 of 1955 (Beijing), HDB slab (Singapore) |
+
+Every building comes new, worn or grimy, and in one of three finishes: painted pixels, detailed surfaces computed per pixel, and voxels, which are an experiment. The flats are empty.
+
+## How true is it?
+
+It depends on the type. Some layouts follow dimensioned drawings, such as those of the danchi, the Beijing house and the HDB slab. For many others I only found storeys, years or the size of a panel, so their rooms follow what the type is known for and not a plan. The comments at the top of each file in [`src/catalog`](src/catalog) say which numbers have a source, with links, and which ones are estimated. If you have a real plan of one of these, an issue with a link to it is very welcome.
+
+The city itself is made up.
+
+## Controls
+
+| | Flying around | Walking |
+|---|---|---|
+| Look | drag with the left mouse button | mouse |
+| Move | drag with the right mouse button, scroll to zoom | <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> or arrow keys, <kbd>Shift</kbd> to run |
+| Lift | | <kbd>E</kbd> up, <kbd>Q</kbd> down |
+| Flashlight | | <kbd>F</kbd> |
+| Go in or out | <kbd>Enter</kbd> | <kbd>Esc</kbd> |
+
+<kbd>H</kbd> hides the panel and <kbd>V</kbd> switches the finish.
+
+## Running it locally
+
+You need Rust 1.95 or newer:
+
+```sh
+cargo run --release
+```
+
+For the browser build you also need [trunk](https://trunkrs.dev/) and the `wasm32-unknown-unknown` target:
+
+```sh
+rustup target add wasm32-unknown-unknown
+trunk serve --release
+```
+
+The other commands (tests, lints and so on) are in the [Taskfile](Taskfile.dist.yaml); `task` lists them.
+
+## Start options
+
+Everything in the panel can also be given as `name=value`, on the command line or in the address of the page:
+
+```sh
+cargo run --release -- type=wbs70 seed=114 time=night look=detailed
+```
+
+| Option | Values |
+|---|---|
+| `type` | the name of a type in letters and digits, e.g. `p44`, `hdbslab` |
+| `seed` | the house number |
+| `sections` | number of stairwells |
+| `wear` | `new`, `worn`, `grimy` |
+| `look` | `painted`, `detailed`, `voxel` |
+| `coarse` | `1` for large pixels, `0` for fine ones |
+| `weather` | `clear`, `hazy` |
+| `time` | `day`, `night` |
+| `sun` | where the sun or moon stands, from 0 to 1 around the sky |
+| `city` | the seed of the city; `0` for a single building |
+| `walk` | `1` to start on foot |
+| `panel` | `0` to start without the panel |
+| `view` | yaw and pitch in degrees, then the distance in metres, e.g. `35,12,85` |
+
+## Known flaws
+
+- The browser build uses WebGPU where it can and falls back to WebGL2. The detailed finish takes a while to compile with the latter.
+- At night only the six nearest street lanterns light up walls; on the ground all of them do.
+- Nobody is home: windows and stairwells stay dark at night.
+
+Plans for these and for more types are in the [issues](https://github.com/sunsided/buildings/issues).
+
+## How it works
+
+A type is a small drawing made of letters, one per room, plus a few rules for the facade. From those come rooms, then boxes, then meshes, and walking collides with the same boxes that are drawn. In the city, nearby houses are put together from shared parts, while those further away are plain boxes with a picture of the facade on them. The module docs go into detail: `cargo doc --no-deps --document-private-items --open`.
+
+It's built on my [game-toolkit](https://github.com/sunsided/game-toolkit).
+
+## License
+
+© 2026 Markus Mayer. Licensed under the [EUPL-1.2](LICENSE).
+
+The PT Sans fonts in [`assets/fonts`](assets/fonts) are by ParaType and stay under the [SIL Open Font License 1.1](assets/fonts/OFL.txt).

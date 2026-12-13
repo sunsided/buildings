@@ -3,6 +3,9 @@ name = "buildings"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
+license = "EUPL-1.2"
+repository = "https://github.com/sunsided/buildings"
+homepage = "https://sunsided.github.io/buildings/"
 publish = false
 description = "Seeded generator for walkable socialist-era housing in pixel-art 3D"
 
