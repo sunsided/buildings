@@ -162,6 +162,22 @@ const fn beside_window([from, to]: [i32; 2], is_mirrored: bool) -> ([i32; 2], [i
     }
 }
 
+/// The part of the facade where a room has its balcony. If those start on a ground floor where the room
+/// is narrower, as the way to the stairs takes some of it, all keep to that: they stand above each other.
+fn above_ground(parts: &Parts, front: &Front, section: i32) -> [i32; 2] {
+    let fronts = &parts.layout(section, 0).fronts;
+    let below = fronts
+        .iter()
+        .find(|f| f.key == front.key && f.far == front.far);
+
+    match below {
+        Some(f) if parts.design.balconies_from == 0 => {
+            [f.run[0].max(front.run[0]), f.run[1].min(front.run[1])]
+        }
+        _ => front.run,
+    }
+}
+
 /// The openings of one room on one facade, with its balcony if it has one.
 fn add_room_openings(parts: &mut Parts, front: &Front, section: i32, storey: i32) {
     let (_, kind) = parts.design.section.room(front.key);
@@ -169,7 +185,13 @@ fn add_room_openings(parts: &mut Parts, front: &Front, section: i32, storey: i32
         return;
     }
     let start = parts.section_start(section);
-    let mut run = front.run.map(|x| start + x);
+    let has_balcony =
+        parts.design.section.balconies.contains(front.key) && storey >= parts.design.balconies_from;
+    let mut run = front.run;
+    if has_balcony {
+        run = above_ground(parts, front, section);
+    }
+    run = run.map(|x| start + x);
     let is_entered = parts.design.section.is_entered(front.key);
     if parts.design.gallery.is_some() && !front.far && is_entered {
         if kind == RoomKind::Hall {
@@ -182,8 +204,6 @@ fn add_room_openings(parts: &mut Parts, front: &Front, section: i32, storey: i32
         run = rest;
     }
 
-    let has_balcony =
-        parts.design.section.balconies.contains(front.key) && storey >= parts.design.balconies_from;
     let seed = parts.seed(u32::from(front.key), section, storey);
     let door = if has_balcony { BALCONY_DOOR } else { 0 };
     let width = window_width(kind).min(run[1] - run[0] - 6 - door);

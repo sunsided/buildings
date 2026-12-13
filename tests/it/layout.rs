@@ -1,6 +1,6 @@
 //! Rooms, doors and windows.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use buildings::building::{Building, OpeningKind};
 use buildings::plan::RoomKind;
@@ -119,5 +119,21 @@ fn living_rooms_bedrooms_and_kitchens_have_windows() {
             });
             assert!(lit, "{room:?}");
         }
+    }
+}
+
+#[test]
+fn balconies_stand_above_each_other() {
+    for building in samples() {
+        let mut storeys: BTreeMap<i32, BTreeSet<_>> = BTreeMap::new();
+        for door in &building.openings {
+            if door.kind == OpeningKind::BalconyDoor {
+                let places = storeys.entry(door.y[0]).or_default();
+                places.insert((door.far, door.x));
+            }
+        }
+
+        let places: BTreeSet<_> = storeys.into_values().collect();
+        assert!(places.len() <= 1, "{:?}: {places:?}", building.spec);
     }
 }
