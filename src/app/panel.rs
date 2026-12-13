@@ -24,7 +24,7 @@ const PADDING: f32 = 16.0;
 /// Height of the whitewashed part.
 const WALL: f32 = 206.0;
 /// Height of the painted part.
-const DADO: f32 = 414.0;
+const DADO: f32 = 454.0;
 /// Thickness of the line between them.
 const LINE: f32 = 4.0;
 /// Height of a row of controls.
@@ -273,6 +273,13 @@ fn show_controls(ui: &mut egui::Ui, rect: Rect, options: &mut Options, register:
     let is_moon = options.time == Time::Night;
     let control = widgets::label(ui, row(7.0), if is_moon { "Moon" } else { "Sun" });
     widgets::sun(ui, control, is_moon, &mut options.sun);
+
+    let control = widgets::label(ui, row(8.0), "Around it");
+    let chosen = usize::from(options.city > 0);
+    let choice = widgets::switch(ui, control, "Around it", ["Land", "City"], chosen);
+    if choice != chosen {
+        options.city = u32::from(choice == 1);
+    }
 
     let button = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 44.0), rect.max);
     if widgets::button(ui, button, "Walk inside").clicked() {

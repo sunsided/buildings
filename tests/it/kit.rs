@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use buildings::building::Building;
 use buildings::kit::{Copy, Kit};
 use buildings::mesh::Zone;
-use buildings::mesh::bake::{Chunk, Geometry};
+use buildings::mesh::bake::{Chunk, Geometry, OVERLAP};
 use buildings::spec::{Kind, Look, Spec};
 use glam::Vec3;
 
@@ -23,12 +23,28 @@ fn extent<'a>(geometry: impl IntoIterator<Item = &'a Geometry>) -> (f32, Vec3) {
     sum
 }
 
+/// `geometry` of a part without what makes its faces overlap.
+fn trimmed(geometry: &Geometry) -> Geometry {
+    let mut geometry = geometry.clone();
+    for face in geometry.vertices.as_chunks_mut::<4>().0 {
+        let corners = face.map(|v| v.position);
+        for (i, vertex) in face.iter_mut().enumerate() {
+            for next in [1, 3] {
+                let away = corners[i] - corners[(i + next) % 4];
+                vertex.position -= away.normalize_or_zero() * OVERLAP;
+            }
+        }
+    }
+
+    geometry
+}
+
 /// The same for parts where their copies stand.
 fn extent_of_copies(copies: &[Copy], parts: &[Chunk]) -> (f32, Vec3) {
     let mut sum = (0.0, Vec3::ZERO);
     for copy in copies {
         let part = &parts[copy.part as usize];
-        let (area, middle) = extent([&part.solid, &part.open]);
+        let (area, middle) = extent(&[&part.solid, &part.open].map(trimmed));
         sum.0 += area;
         sum.1 += copy.place.transform_vector3(middle) + copy.place.w_axis.truncate() * area;
     }

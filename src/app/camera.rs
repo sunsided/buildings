@@ -4,6 +4,7 @@ use game_toolkit::prelude::{Camera3D, Context, Key, MouseButton};
 use glam::{Vec2, Vec3};
 
 use super::options::Options;
+use super::stage::VIEW;
 use super::weather::Conditions;
 use crate::building::Building;
 use crate::units::{float, metres};
@@ -148,11 +149,30 @@ impl View {
         (self.walking && self.lamp).then(|| [eye, eye + gaze_direction(self.gaze)])
     }
 
+    /// What one is most interested in: the place one stands at, or circles around.
+    pub const fn middle(&self) -> Vec3 {
+        if self.walking {
+            self.walker.feet
+        } else {
+            self.orbit.centre
+        }
+    }
+
+    /// Everything, the viewer included, has moved by `by`, and `building` is at the origin now.
+    pub fn shift(&mut self, by: Vec3, building: &Building) {
+        self.walker.feet += by;
+        self.orbit.centre += by;
+        self.orbit.overview = overview(building);
+        self.extent = extent(building);
+    }
+
     /// The middle and radius, in metres, of the part with shadows. Beyond it the sun shines through
-    /// everything, so it holds the whole building wherever one stands, unless that is too long.
-    pub fn focus(&self, weather: &Conditions) -> (Vec3, f32) {
+    /// everything, so it holds the whole building wherever one stands, unless that is too long or
+    /// `in_city`, where others stand next to it.
+    pub fn focus(&self, weather: &Conditions, in_city: bool) -> (Vec3, f32) {
         let crisp = weather.crisp();
         let (middle, radius) = shadows(self.extent, weather.sun_height());
+        let radius = if in_city { VIEW } else { radius };
         if radius <= crisp {
             (middle, radius)
         } else if self.walking {

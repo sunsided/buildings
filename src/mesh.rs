@@ -23,6 +23,7 @@ use crate::units::{Dir, IBox, Rect};
 
 pub mod bake;
 mod detailed;
+pub mod far;
 mod painted;
 mod space;
 mod voxel;

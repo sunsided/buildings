@@ -14,6 +14,7 @@ mod panel;
 mod stage;
 mod theme;
 mod weather;
+mod worker;
 mod workshop;
 
 use camera::View;
@@ -104,10 +105,8 @@ impl Game for App {
         );
         ctx.gfx.set_scale_mode(ScaleMode::Stretch);
 
-        let mut stage = Stage::new(&mut ctx.gfx, &building, options.look);
-        stage.copy(&mut ctx.gfx, &building, options.copies);
-
-        Ok(Self {
+        let stage = Stage::new(&mut ctx.gfx, &building, options.look);
+        let mut app = Self {
             stage,
             view: View::new(&options, &building),
             panel: Panel::new(&ctx.gfx)?,
@@ -118,7 +117,10 @@ impl Game for App {
             canvas: None,
             options,
             building,
-        })
+        };
+        app.enter_town(&mut ctx.gfx);
+
+        Ok(app)
     }
 
     fn raw_window_event(&mut self, _ctx: &mut Context, event: &winit::event::WindowEvent) -> bool {
@@ -133,6 +135,7 @@ impl Game for App {
 
         self.read_keys(ctx);
         self.view.update(ctx, &self.building, dt);
+        self.move_home(&mut ctx.gfx);
         let eye = Vec3::from(ctx.gfx.camera3d.eye);
         let walker = self.view.walker();
         self.has_loaded = self.stage.load(&mut ctx.gfx, &self.building, walker, eye);
@@ -144,7 +147,7 @@ impl Game for App {
         let aside = self.hidden_share(&ctx.gfx);
         self.view.aim(&mut ctx.gfx.camera3d, aside);
         let weather = self.options.weather.at(self.options.time);
-        let focus = self.view.focus(&weather);
+        let focus = self.view.focus(&weather, self.options.city > 0);
         let mut lights = weather.lights(self.options.sun, focus, self.view.lamp());
         if weather.has_lanterns() {
             lights
@@ -160,7 +163,8 @@ impl Game for App {
             let camera = ctx.gfx.camera3d;
             let mut painter = frame.painter(&mut ctx.gfx);
             painter.clear(weather.haze());
-            self.stage.draw(&mut painter, &camera, weather.horizon());
+            self.stage
+                .draw(&mut painter, &camera, weather.horizon(), focus);
         }
 
         let before = self.options;
@@ -206,17 +210,49 @@ impl App {
             self.options.coarse = !detailed;
         }
         if self.options.spec != before.spec {
+            // A building of one's own choice stands alone.
+            self.options.city = 0;
             self.building = Arc::new(Building::generate(self.options.spec));
             self.view.move_to(&self.building);
         }
         if self.options.spec != before.spec || self.options.look != before.look {
             self.stage.replace(&self.building, self.options.look);
-            self.stage
-                .copy(&mut ctx.gfx, &self.building, self.options.copies);
+        }
+        if self.options.city != before.city {
+            self.enter_town(&mut ctx.gfx);
+        } else if self.options.look != before.look {
+            self.stage.repaint_town(&mut ctx.gfx);
         }
         if self.options.walking != before.walking {
             self.view
                 .set_walking(self.options.walking, &self.building, ctx);
+        }
+    }
+
+    /// Put up the city if there should be one, around a building of the chosen type, or else take it
+    /// down.
+    fn enter_town(&mut self, gfx: &mut Graphics) {
+        let Options { city, spec, .. } = self.options;
+        let lot = if city > 0 {
+            self.stage.enter_town(gfx, city, spec.kind)
+        } else {
+            self.stage.leave_town(gfx);
+            None
+        };
+        if let Some(lot) = lot {
+            self.options.spec = lot.spec;
+            self.building = Arc::new(lot.building());
+            self.view.move_to(&self.building);
+        }
+        self.stage.replace(&self.building, self.options.look);
+    }
+
+    /// In the city, the building nearest to the viewer is the one on display.
+    fn move_home(&mut self, gfx: &mut Graphics) {
+        if let Some((building, moved)) = self.stage.move_home(gfx, self.view.middle()) {
+            self.options.spec = building.spec;
+            self.building = Arc::new(building);
+            self.view.shift(-moved, &self.building);
         }
     }
 

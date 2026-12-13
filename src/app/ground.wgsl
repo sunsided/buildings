@@ -1,7 +1,9 @@
 // The ground around a building: lawn, paths to the doors, a service road on the entrance side
 // and the street on the other. `params`: half the building's length and depth, the length of a
 // section, and where in it the door is. `color.a`: where the land has faded, in metres.
-// `data`: the place counted along and across the building from its middle, in metres.
+// `data.xy`: the place counted along and across the building from its middle, in metres; where
+// `data.z` is 1 that from the corner of a city block instead, with `params` as `street_at` takes them.
+// `color.gb`: from the world to the pattern of the ground.
 
 fn hash(p: vec2<f32>) -> f32 {
     var q = vec2<u32>(vec2<i32>(p) + vec2<i32>(65536));
@@ -33,13 +35,14 @@ fn shade(level: f32, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, d: vec3<f32>) -> 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // Texels of 1/8 m; single grains fade out where they would flicker.
-    let texel = floor(in.world.xz * 8.0);
+    let place = in.world.xz + in.color.gb;
+    let texel = floor(place * 8.0);
     let p = (texel + 0.5) / 8.0;
     let reach = max(fwidth(in.world.x), fwidth(in.world.z)) * 8.0;
     let grain = (hash(texel) - 0.5) * clamp(2.0 - reach, 0.0, 1.0);
 
     // The same place as the building sees it, which may be bent.
-    let q = in.data.xy + p - in.world.xz;
+    let q = (floor(in.data.xy * 8.0) + 0.5) / 8.0;
     let off = vec2<f32>(abs(q.x) - in.params.x, abs(q.y) - in.params.y);
     let beyond = max(off.x, off.y);
     let door = abs(fract((q.x + in.params.x - in.params.w) / in.params.z + 0.5) - 0.5) * in.params.z;
@@ -63,6 +66,22 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let asphalt = shade(worn,
         vec3<f32>(0.070, 0.074, 0.085), vec3<f32>(0.092, 0.095, 0.105),
         vec3<f32>(0.120, 0.122, 0.128), vec3<f32>(0.160, 0.158, 0.155));
+    if in.data.z > 0.5 {
+        let road = street_at(q, in.params);
+        if road.paved < 0.0 {
+            color = paving;
+            if any(fract(q) < vec2<f32>(0.125)) { color *= 0.8; }
+        }
+        if road.edge < 0.25 { color = paving * 1.15; }
+        if road.edge < 0.0 {
+            color = asphalt;
+            if road.middle < 0.13 && road.crossing > 6.0 && fract(road.along / 6.0) < 0.5 {
+                color = vec3<f32>(0.62, 0.62, 0.58);
+            }
+        }
+        return seen(in, color);
+    }
+
     let path = yard > 0.0 && yard < 7.0 && door < 1.2 && off.x < 0.0;
     if beyond < 0.9 || path {
         color = paving;
@@ -82,6 +101,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         }
     }
 
+    return seen(in, color);
+}
+
+// Ground of a colour in the light that is there.
+fn seen(in: VsOut, color: vec3<f32>) -> vec4<f32> {
     let up = vec3<f32>(0.0, 1.0, 0.0);
     let lit = color * (scene_light(in.world, up) + lamp(in.world, up));
     // Fade before the land ends.

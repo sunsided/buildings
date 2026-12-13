@@ -11,26 +11,31 @@ use glam::{Mat4, Vec3, Vec4};
 
 use super::workshop::{Job, Workshop};
 use crate::building::Building;
+use crate::city::Lot;
 use crate::mesh::Zone;
 use crate::mesh::bake::{Chunk, Geometry, Grade};
 use crate::spec::{Kind, Look};
 use crate::units::{Dir, float, metres};
 use crate::walk::Walker;
 
-mod copies;
 mod ground;
 mod lanterns;
 mod materials;
+mod town;
 
-use copies::Copies;
 use lanterns::Lanterns;
 use materials::Materials;
+use town::Town;
+pub(super) use town::VIEW;
 
 /// Distance from the facade, in units, at which the rooms behind it get loaded.
 const NEARBY: f32 = 170.0;
 
 /// Beyond this distance from the camera, in metres, rough meshes are good enough.
 const FAR: f32 = 320.0;
+
+/// In the city, the building gets meshes of its own once the walker is this close to it, in units.
+const PREPARED: f32 = 800.0;
 
 /// Buildings with more outside zones than this take long enough to watch them grow.
 const MANY_ZONES: usize = 20;
@@ -113,8 +118,10 @@ pub(super) struct Stage {
     detailed: Option<Materials>,
     /// Only casts the shadows of closed windows.
     blind: MaterialId,
-    /// Further buildings, if any are asked for, and what they are drawn with.
-    copies: Option<(Copies, materials::Parts)>,
+    /// The city around the building, if there is one.
+    town: Option<Town>,
+    /// For houses far away in the city, once there is one.
+    far: Option<MaterialId>,
     /// The materials of shared parts for the looks that were asked for.
     parts: Vec<(Look, materials::Parts)>,
     /// The land, laid out around the building on display.
@@ -145,7 +152,8 @@ impl Stage {
             pixels: Materials::pixels(gfx),
             detailed: None,
             blind: gfx.create_material(&MaterialDesc::new("blind", materials::BLIND)),
-            copies: None,
+            town: None,
+            far: None,
             parts: Vec::new(),
             ground: ground::mesh(gfx, building),
             site: site(building),
@@ -170,26 +178,70 @@ impl Stage {
         self.open = None;
     }
 
-    /// Show `count` buildings in all, the one on display and others of its type, drawn from shared
-    /// parts. Not as voxels; with 0 there is only the one, with meshes of its own.
-    pub fn copy(&mut self, gfx: &mut Graphics, building: &Building, count: u32) {
-        if let Some((old, _)) = self.copies.take() {
+    /// Show the city of `seed` around a building of `kind`. Returns the lot of that building; `None`
+    /// if there is no such city.
+    pub fn enter_town(&mut self, gfx: &mut Graphics, seed: u32, kind: Kind) -> Option<Lot> {
+        self.leave_town(gfx);
+        let paint = self.paint(gfx);
+        let (town, lot) = Town::around(gfx, seed, kind, paint)?;
+        self.town = Some(town);
+
+        Some(lot)
+    }
+
+    /// Draw the city, if there is one, in the look of the building.
+    pub fn repaint_town(&mut self, gfx: &mut Graphics) {
+        if let Some(old) = self.town.take() {
+            let paint = self.paint(gfx);
+            self.town = Some(old.repainted(gfx, paint));
             old.clear(gfx);
         }
-        if count == 0 || self.look == Look::Voxel {
-            return;
+    }
+
+    /// The look of the city, as voxel houses stand among painted ones, with the materials of its parts
+    /// and its far houses.
+    fn paint(&mut self, gfx: &mut Graphics) -> (Look, materials::Parts, MaterialId) {
+        let look = if self.look == Look::Detailed {
+            Look::Detailed
+        } else {
+            Look::Painted
+        };
+        let far = *self.far.get_or_insert_with(|| {
+            let far = MaterialDesc::new("far", materials::FAR).with_texture();
+            gfx.create_material(&far)
+        });
+
+        (look, self.parts_for(gfx, look), far)
+    }
+
+    /// Show the building alone.
+    pub fn leave_town(&mut self, gfx: &mut Graphics) {
+        if let Some(town) = self.town.take() {
+            town.clear(gfx);
+        }
+    }
+
+    /// In the city, go on with the building nearest to `place` if that is another one. Returns it and
+    /// where its middle was, which is the origin now.
+    pub fn move_home(&mut self, gfx: &mut Graphics, place: Vec3) -> Option<(Building, Vec3)> {
+        let (building, moved) = self.town.as_mut()?.move_home(place)?;
+        for old in std::mem::take(&mut self.shown).into_values() {
+            free(gfx, &old);
+        }
+        self.replace(&building, self.look);
+
+        Some((building, moved))
+    }
+
+    /// What shared parts are drawn with in `look`.
+    fn parts_for(&mut self, gfx: &mut Graphics, look: Look) -> materials::Parts {
+        if let Some((_, materials)) = self.parts.iter().find(|(l, _)| *l == look) {
+            return *materials;
         }
 
-        let kept = self.parts.iter().find(|(look, _)| *look == self.look);
-        let materials = if let Some((_, materials)) = kept {
-            *materials
-        } else {
-            let materials = materials::Parts::new(gfx, self.look);
-            self.parts.push((self.look, materials));
-            materials
-        };
-        let copies = Copies::new(building.spec, count, self.look);
-        self.copies = Some((copies, materials));
+        let materials = materials::Parts::new(gfx, look);
+        self.parts.push((look, materials));
+        materials
     }
 
     /// Put up the zones that are finished and begin missing ones. What is close to `eye` comes
@@ -201,8 +253,15 @@ impl Stage {
         walker: Option<&Walker>,
         eye: Vec3,
     ) -> bool {
-        let copies = self.copies.as_mut();
-        let mut has_worked = copies.is_some_and(|(copies, _)| copies.load(gfx));
+        let mut has_worked = false;
+        if let Some(town) = &mut self.town {
+            has_worked = town.load(gfx, eye);
+            let is_near = walker.is_some_and(|w| distance(building, w) < PREPARED);
+            if !is_near {
+                self.open = None;
+                return has_worked;
+            }
+        }
         self.workshop.next_frame();
         loop {
             if let Some(finished) = self.workshop.finished() {
@@ -332,11 +391,15 @@ impl Stage {
         gfx.remove_mesh(self.ground);
         self.ground = ground::mesh(gfx, building);
         self.site = site(building);
-        self.lanterns.move_to(building);
+        self.lanterns.move_to(lanterns::places(building));
     }
 
     /// The light of the street lanterns nearest to `eye`.
-    pub fn lanterns(&self, eye: Vec3) -> Vec<PointLight> {
+    pub fn lanterns(&mut self, eye: Vec3) -> Vec<PointLight> {
+        if let Some(town) = &self.town {
+            self.lanterns.move_to(town.lanterns(eye));
+        }
+
         self.lanterns.lights(eye)
     }
 
@@ -349,8 +412,15 @@ impl Stage {
         self.adapted += (goal - self.adapted) * (1.0 - (-dt / DELAY).exp());
     }
 
-    /// Draw everything in view. The land fades completely within `horizon` metres.
-    pub fn draw(&self, painter: &mut Painter<'_>, camera: &Camera3D, horizon: f32) {
+    /// Draw everything in view. The land fades completely within `horizon` metres. Shadows are cast
+    /// within `focus`, a point and the radius around it.
+    pub fn draw(
+        &self,
+        painter: &mut Painter<'_>,
+        camera: &Camera3D,
+        horizon: f32,
+        focus: (Vec3, f32),
+    ) {
         let eye = camera.eye;
         let frustum = Frustum::new(Mat4::from_cols_array_2d(&camera.view_proj()));
         let open = self.open.map_or([1.0, 0.0, 0.0, 0.0], |o| {
@@ -362,9 +432,12 @@ impl Stage {
         let place = MeshInstance::new(transform::identity(), [adapted, 1.0, 1.0, 1.0]);
         let growing = self.coming.values().filter(|_| self.rising);
         // Whoever is close to the rooms gets to see them.
-        let has_rooms = self.copies.is_none() || self.open.is_some();
-        if let Some((copies, materials)) = &self.copies {
-            copies.draw(painter, materials, has_rooms, adapted);
+        let has_rooms = self.town.is_none() || self.open.is_some();
+        if let Some(town) = &self.town {
+            let view = (eye.into(), &frustum);
+            town.draw(painter, view, focus, (has_rooms, adapted));
+            let horizon = horizon.min(VIEW);
+            town.draw_land(painter, view, (materials.ground, horizon), adapted);
         }
         let own = self.shown.values().chain(growing).filter(|_| has_rooms);
         for zone in own {
@@ -382,12 +455,14 @@ impl Stage {
 
         self.lanterns.draw(painter);
 
-        // A touch below the floors at street level, which would flicker with it otherwise.
-        let land = MeshInstance::new(
-            transform::translation([0.0, -0.02, 0.0]),
-            [adapted, 1.0, 1.0, horizon],
-        );
-        painter.mesh_ex(self.ground, land.with_params(self.site), materials.ground);
+        if self.town.is_none() {
+            // A touch below the floors at street level, which would flicker with it otherwise.
+            let land = MeshInstance::new(
+                transform::translation([0.0, -0.02, 0.0]),
+                [adapted, 0.0, 0.0, horizon],
+            );
+            painter.mesh_ex(self.ground, land.with_params(self.site), materials.ground);
+        }
         let sky = MeshInstance::new(transform::translation(eye), [1.0; 4])
             .with_params([adapted, 0.0, 0.0, 0.0]);
         painter.mesh_ex(self.sky, sky, materials.sky);
@@ -411,15 +486,22 @@ fn site(building: &Building) -> [f32; 4] {
     ]
 }
 
-/// The rooms someone at `walker` can look into; `None` away from the building.
-fn rooms_around(building: &Building, walker: &Walker) -> Option<Open> {
+/// How far someone is from the facades of `building`, in units: negative inside.
+fn distance(building: &Building, walker: &Walker) -> f32 {
     let p = building.bend.to_local(walker.feet);
     let off_x = (-p.x).max(p.x - float(building.length()));
     let off_z = (-p.z).max(p.z - float(building.depth()));
-    if off_x.max(off_z) > NEARBY {
+
+    off_x.max(off_z)
+}
+
+/// The rooms someone at `walker` can look into; `None` away from the building.
+fn rooms_around(building: &Building, walker: &Walker) -> Option<Open> {
+    if distance(building, walker) > NEARBY {
         return None;
     }
 
+    let p = building.bend.to_local(walker.feet);
     let design = &building.design;
     let at = |v: f32, size: i32| crate::units::cell(v / float(size));
     let section = at(p.x, design.section.length()).clamp(0, building.spec.sections - 1);

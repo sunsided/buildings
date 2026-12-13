@@ -8,6 +8,7 @@
 //!   parts --> building[Building]
 //!   building --> mesh[mesh: chunks]
 //!   paint[paint: texels] --> mesh
+//!   city[city: blocks] --> spec
 //!   building --> walk[walk: collision]
 //!   mesh --> app
 //!   walk --> app
@@ -19,6 +20,7 @@ pub mod app;
 pub mod bend;
 pub mod building;
 pub mod catalog;
+pub mod city;
 pub mod index;
 pub mod kit;
 pub mod mesh;

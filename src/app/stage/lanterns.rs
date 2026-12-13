@@ -44,9 +44,9 @@ impl Lanterns {
         }
     }
 
-    /// Put them up for `building` instead.
-    pub fn move_to(&mut self, building: &Building) {
-        self.places = places(building);
+    /// Put them up at `places` instead: from the mesh of one to the world.
+    pub fn move_to(&mut self, places: Vec<Mat4>) {
+        self.places = places;
     }
 
     /// Draw them all.
@@ -86,8 +86,8 @@ fn nearest(mut lamps: Vec<Vec3>, eye: Vec3) -> Vec<(Vec3, f32)> {
     lamps.iter().take(LIT).map(|l| (*l, share(l))).collect()
 }
 
-/// Where they stand: between the entrances, and at both ends.
-fn places(building: &Building) -> Vec<Mat4> {
+/// Where they stand around a building: between the entrances, and at both ends.
+pub(super) fn places(building: &Building) -> Vec<Mat4> {
     let length = building.design.section.length();
     // The ends of a ring are the same place.
     let last = building.spec.sections - i32::from(building.is_closed());

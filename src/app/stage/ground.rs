@@ -7,7 +7,8 @@ use game_toolkit::prelude::{Graphics, MeshId, MeshVertex};
 use glam::{Vec2, Vec3};
 
 use crate::building::Building;
-use crate::units::{float, id, metres};
+use crate::city::{BACK, BLOCK, LANE, Plot, SIDE};
+use crate::units::{cell, float, id, metres};
 
 /// Half the size of the ground, in metres.
 const SIZE: f32 = 700.0;
@@ -15,7 +16,7 @@ const SIZE: f32 = 700.0;
 /// Further off, the land inside a bend would overlap itself.
 const REACH: i32 = 60;
 /// Size of the steps that takes, in metres: small enough for lines to look straight.
-const STEP: i32 = 5;
+const STEP: usize = 5;
 /// Across coordinate of land without any paths.
 const NOWHERE: f32 = 5000.0;
 /// How much lower that lies, in metres, not to flicker through the rest.
@@ -29,8 +30,48 @@ pub(super) fn mesh(gfx: &mut Graphics, building: &Building) -> MeshId {
         land.add_square(|p| (0.0, p));
     } else {
         land.add_square(|_| (-BELOW, Vec2::new(0.0, NOWHERE)));
-        land.add_strips(building, &kinks);
+        let rows: Vec<f32> = (-REACH..=REACH).step_by(STEP).map(float).collect();
+        let beyond = if building.is_closed() { 0.0 } else { 500.0 };
+        land.add_strips(building, &kinks, (beyond, &rows));
     }
+
+    gfx.create_mesh(&land.vertices, &land.indices)
+}
+
+/// The land of `building` in the city, around its middle and not turned.
+pub(super) fn lot(gfx: &mut Graphics, building: &Building) -> MeshId {
+    let plot = Plot::of(building.spec);
+    let mut land = Land::default();
+    let kinks: Vec<i32> = building.bend.kinks().collect();
+    if kinks.is_empty() {
+        let size = plot.size();
+        land.add_rectangle([plot.low, plot.low + size]);
+    } else {
+        let depth = metres(building.depth()) * 0.5;
+        let rows = [-depth - plot.front, depth + BACK];
+        let side = if building.is_closed() { 0.0 } else { SIDE };
+        land.add_strips(building, &kinks, (side, &rows));
+    }
+
+    gfx.create_mesh(&land.vertices, &land.indices)
+}
+
+/// The ground of a whole block with its roads, from its lowest corner on.
+pub(super) fn block(gfx: &mut Graphics) -> MeshId {
+    let mut land = Land::default();
+    land.add_rectangle([Vec2::ZERO, Vec2::splat(BLOCK)]);
+    for vertex in &mut land.vertices {
+        // Tells the shader that these are no places around a building.
+        vertex.data[2] = 1.0;
+    }
+
+    gfx.create_mesh(&land.vertices, &land.indices)
+}
+
+/// A metre of service road, from the facade of its building at 0 on.
+pub(super) fn lane(gfx: &mut Graphics) -> MeshId {
+    let mut land = Land::default();
+    land.add_rectangle([Vec2::new(0.0, -LANE), Vec2::new(1.0, -6.8)]);
 
     gfx.create_mesh(&land.vertices, &land.indices)
 }
@@ -65,34 +106,43 @@ impl Land {
         }));
     }
 
+    /// Add a rectangle given by its lowest and highest corner, which lie where they are.
+    fn add_rectangle(&mut self, [low, high]: [Vec2; 2]) {
+        let corners = [
+            low,
+            Vec2::new(high.x, low.y),
+            high,
+            Vec2::new(low.x, high.y),
+        ];
+        self.add(corners.map(|p| (p, 0.0, p)));
+    }
+
     /// Add strips along each straight piece of a bent building, and beyond its ends unless those
-    /// meet.
-    fn add_strips(&mut self, building: &Building, kinks: &[i32]) {
+    /// meet: they go on there by `beyond` metres. `rows` are the lines between the strips, in metres
+    /// from the middle of the building.
+    fn add_strips(&mut self, building: &Building, kinks: &[i32], (beyond, rows): (f32, &[f32])) {
         let length = building.length();
-        let beyond = if building.is_closed() { 0 } else { 8000 };
+        let beyond = cell(beyond / metres(1));
         let mut lines = vec![-beyond];
         lines.extend(kinks);
         lines.push(length + beyond);
 
         let middle = Vec2::new(metres(length), metres(building.depth())) * 0.5;
-        let corner = |x: i32, off: i32| {
-            let at = Vec2::new(metres(x), float(off) + middle.y);
+        let corner = |x: i32, off: f32| {
+            let at = Vec2::new(metres(x), off + middle.y);
             let world = building
                 .bend
                 .to_world(Vec3::new(at.x, 0.0, at.y) / metres(1));
             (Vec2::new(world.x, world.z), 0.0, at - middle)
         };
         for piece in lines.windows(2) {
-            let mut off = -REACH;
-            while off < REACH {
-                let next = off + STEP;
+            for row in rows.windows(2) {
                 self.add([
-                    corner(piece[0], off),
-                    corner(piece[1], off),
-                    corner(piece[1], next),
-                    corner(piece[0], next),
+                    corner(piece[0], row[0]),
+                    corner(piece[1], row[0]),
+                    corner(piece[1], row[1]),
+                    corner(piece[0], row[1]),
                 ]);
-                off = next;
             }
         }
     }

@@ -64,6 +64,10 @@ pub struct Chunk {
     pub texels: Vec<u8>,
 }
 
+/// By how much the faces of shared parts are larger on each side than what they show, in metres: a
+/// tenth of a painted texel.
+pub const OVERLAP: f32 = 0.006;
+
 /// How far from a surface the painter looks for what casts soft shadows on it, in units.
 const SHADOWS: i32 = 6;
 
@@ -114,9 +118,23 @@ pub(crate) fn part(
             vertex.position = back.transform_point3(vertex.position);
             vertex.normal = back.transform_vector3(vertex.normal);
         }
+        let (faces, _) = geometry.vertices.as_chunks_mut::<4>();
+        faces.iter_mut().for_each(overlap);
     }
 
     chunk
+}
+
+/// Grow a face a little. Parts meet where others have no corners, and rounding would leave gaps of
+/// single pixels there, through which the sky shines.
+fn overlap(face: &mut [Vertex; 4]) {
+    let corners = face.map(|v| v.position);
+    for (i, vertex) in face.iter_mut().enumerate() {
+        for next in [1, 3] {
+            let away = corners[i] - corners[(i + next) % 4];
+            vertex.position += away.normalize_or_zero() * OVERLAP;
+        }
+    }
 }
 
 /// How much care goes into a chunk.

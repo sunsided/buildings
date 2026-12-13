@@ -48,13 +48,31 @@ fn slabs(p: vec2<f32>, size: f32, px: f32) -> vec3<f32> {
     return mix(color, vec3<f32>(0.075, 0.072, 0.060), joint * 0.85);
 }
 
-// `params` and `color.a` are those of `ground.wgsl`, `color.r` how used to the light indoors the eye
+// A block of the city between its roads.
+fn street_fine(q: vec2<f32>, p: vec2<f32>, px: f32, lanes: vec4<f32>) -> vec3<f32> {
+    let road = street_at(q, lanes);
+    let rough = layers(p * 1.1, px * 1.1, 4).x;
+    if road.edge < -px {
+        let dash = below(road.middle, 0.06, px) * step(fract(road.along / 6.0), 0.5) * step(6.0, road.crossing);
+        let worn = smoothstep(-0.5, 0.1, layers(p * 6.0, px * 6.0, 3).x + 0.12);
+        return mix(asphalt_fine(p, px), vec3<f32>(0.60, 0.60, 0.56), dash * worn * 0.85);
+    }
+    var color = vec3<f32>(0.0);
+    let paved = below(road.paved, rough * 0.06, px);
+    if paved < 1.0 { color = lawn(p, px); }
+    if paved > 0.0 { color = mix(color, slabs(q, 0.5, px), paved); }
+    let joint = below(min(fract(road.along), 1.0 - fract(road.along)), 0.006, px);
+    let stone = vec3<f32>(0.42, 0.415, 0.39) * (1.0 - 0.5 * joint) * (1.0 + rough * 0.4);
+    return mix(color, stone, below(road.edge, 0.15, px));
+}
+
+// `params`, `color.gb` and `color.a` are those of `ground.wgsl`, `color.r` how used to the light indoors the eye
 // is.
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // The footprint of a pixel, in metres.
     let px = 0.5 * (length(dpdx(in.world.xz)) + length(dpdy(in.world.xz)));
-    let p = in.world.xz;
+    let p = in.world.xz + in.color.gb;
     let rough = layers(p * 1.1, px * 1.1, 4).x;
     // The same place as the building sees it, which may be bent.
     let q = in.data.xy;
@@ -91,8 +109,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let worn = smoothstep(-0.5, 0.1, layers(p * 6.0, px * 6.0, 3).x + 0.12);
     color = mix(color, vec3<f32>(0.60, 0.60, 0.56), dash * worn * 0.85);
 
-    // Near the walls less sky is left. 
-    let near = 1.0 - 0.45 * exp(-max(beyond, 0.0) * 0.9);
+    if in.data.z > 0.5 { color = street_fine(q, p, px, in.params); }
+
+    // Near the walls less sky is left.
+    let near = 1.0 - 0.45 * exp(-max(beyond, 0.0) * 0.9) * (1.0 - in.data.z);
     let n = vec3<f32>(0.0, 1.0, 0.0);
     let sun = scene.dir_color.rgb * max(scene.dir_direction.y, 0.0) * scene_dir_lit(in.world, n);
     let lit = color * (scene.ambient.rgb * near + sun + lamp(in.world, n) + lanterns(in.world, n));

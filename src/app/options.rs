@@ -4,9 +4,6 @@
 use super::weather::{Time, Weather};
 use crate::spec::{Kind, Look, Spec, Wear};
 
-/// More buildings than this nobody needs to see before there are levels of detail.
-const MOST_COPIES: u32 = 400;
-
 /// The state of all controls.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub(super) struct Options {
@@ -29,9 +26,8 @@ pub(super) struct Options {
     /// Where one looks from at the start: yaw and pitch in degrees, then the distance in metres.
     /// Without a choice, from where the whole building is in view.
     pub view: Option<[f32; 3]>,
-    /// How many buildings there are, drawn from shared parts; 0 for a single one with its own
-    /// meshes.
-    pub copies: u32,
+    /// The seed of the city around the building; 0 for a single one.
+    pub city: u32,
     /// Where one starts walking: `x`, `y` and `z` in building units.
     pub at: Option<[f32; 3]>,
 }
@@ -48,7 +44,7 @@ impl Default for Options {
             walking: false,
             panel: true,
             view: None,
-            copies: 0,
+            city: 0,
             at: None,
         }
     }
@@ -122,7 +118,7 @@ impl Options {
             "sun" => self.sun = number(value)?.rem_euclid(1.0),
             "walk" => self.walking = switch(value)?,
             "panel" => self.panel = switch(value)?,
-            "copies" => self.copies = value.parse().ok().filter(|n| *n <= MOST_COPIES)?,
+            "city" => self.city = value.parse().ok()?,
             "view" => self.view = Some(triple(value)?),
             "at" => self.at = Some(triple(value)?),
             _ => return None,
@@ -201,10 +197,10 @@ mod tests {
     }
 
     #[test]
-    fn there_are_not_too_many_copies() {
-        assert_eq!(Options::parse("").copies, 0);
-        assert_eq!(Options::parse("copies=25").copies, 25);
-        assert_eq!(Options::parse("copies=100000").copies, 0);
+    fn a_city_has_a_seed() {
+        assert_eq!(Options::parse("").city, 0);
+        assert_eq!(Options::parse("city=25").city, 25);
+        assert_eq!(Options::parse("city=here").city, 0);
     }
 
     #[test]

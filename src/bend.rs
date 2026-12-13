@@ -85,6 +85,14 @@ impl Bend {
         }
     }
 
+    /// Turn everything around the world origin by `quarters` of a circle, from `x` to `z`.
+    pub fn turn(&mut self, quarters: u8) {
+        for joint in &mut self.joints {
+            joint.centre = crate::city::turned(joint.centre, quarters);
+            joint.across = crate::city::turned(joint.across, quarters);
+        }
+    }
+
     /// Where the centre line turns, in units, without the two ends: faces must not span these.
     pub fn kinks(&self) -> impl Iterator<Item = i32> + '_ {
         let inner = &self.joints[1..self.joints.len() - 1];

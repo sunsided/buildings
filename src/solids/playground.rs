@@ -46,6 +46,17 @@ impl Plot<'_> {
     }
 }
 
+/// How far playgrounds reach beyond the end of a building of `sections` sections that are `length`
+/// long, in units. The last one may have a single section in front of which to stand.
+#[must_use]
+pub fn overhang(length: i32, sections: i32) -> i32 {
+    /// Half the width of all things side by side.
+    const HALF: i32 = PLOT * 5 / 2;
+    let last = (sections - 1) % EVERY + 1;
+
+    (HALF - last * length / 2).max(0)
+}
+
 /// Build all playgrounds.
 pub fn build(parts: &mut Parts) {
     // shortcut: none inside bends, where their pieces would overlap; needs a site plan first.

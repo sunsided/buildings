@@ -54,32 +54,54 @@ pub fn elevation(building: &Building, limit: [i32; 2]) -> Picture {
 
 /// The colour of the first thing seen at `x` and `y`, transparent if there is none.
 fn pixel(building: &Building, x: i32, y: i32) -> [u8; 4] {
-    let back = if y < building.top() {
-        DEPTH[1]
+    look(building, Dir::ZNeg, [x, y]).map_or([0; 4], |[r, g, b]| [r, g, b, 255])
+}
+
+/// The colour of the first thing seen when looking straight at the side `dir` of the building, at a
+/// place along the [tangents](Dir::tangents) of `dir`, in units.
+#[must_use]
+pub fn look(building: &Building, dir: Dir, [u, v]: [i32; 2]) -> Option<[u8; 3]> {
+    let axis = dir.axis();
+    let size = IVec3::new(building.length(), building.crown(), building.depth());
+    let [near, far] = if axis != 1 && v >= building.top() {
+        [DEPTH[0], size[axis] / 2]
     } else {
-        building.depth() / 2
+        DEPTH
     };
-    let ray = IBox::new([x, x + 1], [y, y + 1], [DEPTH[0], back]);
+    let mut ray = IBox::new([0, 1], [0, 1], [0, 1]);
+    [ray.min[axis], ray.max[axis]] = if dir.positive() {
+        [size[axis] - far, size[axis] - near]
+    } else {
+        [near, far]
+    };
+    for (axis, at) in dir.tangents().into_iter().zip([u, v]) {
+        [ray.min[axis], ray.max[axis]] = [at, at + 1];
+    }
+
     let hits = building.index.touching(&ray).into_iter().filter_map(|i| {
         let solid = &building.solids[i as usize];
         let seen = solid.bounds.intersect(&ray)?;
-        (solid.material.opacity() != Opacity::Cutout).then_some((seen.min.z, solid))
+        let place = if dir.positive() {
+            1 - seen.max[axis]
+        } else {
+            seen.min[axis]
+        };
+        (solid.material.opacity() != Opacity::Cutout).then_some((place, solid))
     });
-    let Some((z, solid)) = hits.min_by_key(|(z, _)| *z) else {
-        return [0; 4];
-    };
+    let (place, solid) = hits.min_by_key(|(place, _)| *place)?;
 
+    let mut cell = ray.min;
+    cell[axis] = if dir.positive() { -place } else { place };
     let texel = Texel {
         building,
         solid,
-        dir: Dir::ZNeg,
+        dir,
         room: None,
-        cell: IVec3::new(x, y, z),
+        cell,
         size: 1,
         part: None,
     };
-    let paint::Rgba(mut color) = paint::texel(&texel, |p| building.is_opaque(p));
-    color[3] = if color[3] < GLASS { 0 } else { 255 };
+    let paint::Rgba([rgb @ .., alpha]) = paint::texel(&texel, |p| building.is_opaque(p));
 
-    color
+    (alpha >= GLASS).then_some(rgb)
 }

@@ -55,6 +55,9 @@ const PART_BLIND: &str = concat!(
     include_str!("../blind.wgsl")
 );
 
+/// Houses far away.
+pub(super) const FAR: &str = include_str!("../far.wgsl");
+
 /// The sources of a set of materials.
 struct Sources {
     /// For [`Materials::solid`].
@@ -81,7 +84,11 @@ const PAINTED: &str = concat!(
 const PIXELS: Sources = Sources {
     solid: PAINTED,
     open: PAINTED,
-    ground: concat!(include_str!("../lamp.wgsl"), include_str!("../ground.wgsl")),
+    ground: concat!(
+        include_str!("../street.wgsl"),
+        include_str!("../lamp.wgsl"),
+        include_str!("../ground.wgsl")
+    ),
     sky: concat!(include_str!("../night.wgsl"), include_str!("../sky.wgsl")),
 };
 
@@ -91,6 +98,7 @@ const DETAILED: Sources = Sources {
     open: detail_own!("../detail_open.wgsl"),
     ground: concat!(
         include_str!("../noise.wgsl"),
+        include_str!("../street.wgsl"),
         include_str!("../lamp.wgsl"),
         include_str!("../ground_fine.wgsl")
     ),
@@ -249,6 +257,7 @@ mod tests {
         check("blind", BLIND, false);
         check("lantern", include_str!("../lantern.wgsl"), false);
         check("part blind", PART_BLIND, false);
+        check("far", FAR, true);
         for look in [Look::Painted, Look::Detailed] {
             for source in part_sources(look) {
                 check(&format!("part {look:?}"), &source, true);
