@@ -169,14 +169,33 @@ impl View {
     /// The middle and radius, in metres, of the part with shadows. Beyond it the sun shines through
     /// everything, so it holds the whole building wherever one stands, unless that is too long or
     /// `in_city`, where others stand next to it.
-    pub fn focus(&self, weather: &Conditions, in_city: bool) -> (Vec3, f32) {
+    ///
+    /// In the rooms of `building` it is far smaller: shadows begin a few texels of their map behind
+    /// what casts them, so in a coarse one light from upstairs comes through the ceilings. It then
+    /// lies `toward` the sun, from where others still cast shadows through the windows.
+    ///
+    /// shortcut: far things outside have no shadows then, until there are cascaded maps.
+    pub fn focus(
+        &self,
+        weather: &Conditions,
+        toward: Vec3,
+        building: &Building,
+        in_city: bool,
+    ) -> (Vec3, f32) {
+        /// The radius around someone indoors, in metres.
+        const INDOORS: f32 = 40.0;
+        let feet = self.walker.feet;
+        if self.walking && building.is_indoors(building.bend.to_local(feet)) {
+            return (feet + toward * INDOORS * 0.5, INDOORS);
+        }
+
         let crisp = weather.crisp();
         let (middle, radius) = shadows(self.extent, weather.sun_height());
         let radius = if in_city { VIEW } else { radius };
         if radius <= crisp {
             (middle, radius)
         } else if self.walking {
-            (self.walker.feet, crisp)
+            (feet, crisp)
         } else {
             let radius = self.orbit.distance.clamp(crisp, radius);
             (self.orbit.centre, radius)

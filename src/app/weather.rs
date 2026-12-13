@@ -182,11 +182,17 @@ impl Conditions {
         [self.shades, 0.0, 0.0, 0.0]
     }
 
+    /// The direction towards the sun or moon at `turn`, 0 to 1 once around the sky in plan.
+    pub fn toward(&self, turn: f32) -> Vec3 {
+        let around = Vec2::from_angle(turn * std::f32::consts::TAU);
+
+        Vec3::new(around.x, self.sun_height, around.y).normalize()
+    }
+
     /// The light with the sun or moon at `turn`, 0 to 1 once around the sky in plan. Shadows are cast
     /// within `focus`, a point and the radius around it. `lamp` is where a flashlight is and a point
     /// it shines at; `lamp.wgsl` makes it out of two lights that are dark themselves.
     pub fn lights(&self, turn: f32, focus: (Vec3, f32), lamp: Option<[Vec3; 2]>) -> Lights {
-        let around = Vec2::from_angle(turn * std::f32::consts::TAU);
         let (center, radius) = focus;
         let points = lamp.into_iter().flatten().map(|place| PointLight {
             position: place.to_array(),
@@ -200,7 +206,7 @@ impl Conditions {
             ambient: self.sky_color,
             ambient_intensity: self.sky,
             directional: Some(DirectionalLight {
-                direction: [around.x, self.sun_height, around.y],
+                direction: self.toward(turn).to_array(),
                 color: self.sun_color,
                 intensity: self.sun,
                 shadow: Some(DirectionalShadow {

@@ -147,7 +147,9 @@ impl Game for App {
         let aside = self.hidden_share(&ctx.gfx);
         self.view.aim(&mut ctx.gfx.camera3d, aside);
         let weather = self.options.weather.at(self.options.time);
-        let focus = self.view.focus(&weather, self.options.city > 0);
+        let toward = weather.toward(self.options.sun);
+        let in_city = self.options.city > 0;
+        let focus = self.view.focus(&weather, toward, &self.building, in_city);
         let mut lights = weather.lights(self.options.sun, focus, self.view.lamp());
         if weather.has_lanterns() {
             lights
