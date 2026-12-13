@@ -3,11 +3,11 @@
 use super::palette::{self, ENAMELS, Rgb, WALLS};
 use super::{Rgba, Texel};
 use crate::noise;
-use crate::units::{Dir, IBox};
+use crate::units::{Dir, IBox, Rect};
 
 /// The outer wall: concrete panels one bay wide and one storey high, with sealed joints.
 pub(super) fn wall(t: &Texel) -> Rgb {
-    let ramp = noise::pick(noise::mix(t.building.spec.seed, 30), &WALLS);
+    let ramp = wall_paint(t);
     let panel = Panel::of(t);
     // Panels were cast on different days.
     let batch = noise::unit(noise::at(
@@ -24,6 +24,52 @@ pub(super) fn wall(t: &Texel) -> Rgb {
     }
 
     t.rough(&ramp, level, 33)
+}
+
+/// What the panels of this building are covered with.
+pub(super) fn wall_paint(t: &Texel) -> palette::Ramp {
+    noise::pick(noise::mix(t.building.spec.seed, 30), &WALLS)
+}
+
+/// The panel `t` is on, from joint to joint.
+pub(super) fn panel_frame(t: &Texel) -> Rect {
+    let [along, up] = t.at();
+    let design = &t.building.design;
+    let section = &design.section;
+    let gable = t.dir.axis() == 0;
+    let widths = if gable { section.rows } else { section.cols };
+    let length: i32 = widths.iter().sum();
+    let start = along.div_euclid(length) * length;
+    let (mut from, mut to, mut line) = (start, start + length, start);
+    for width in widths {
+        line += width;
+        let joint = is_panel_line(widths, line - start);
+        if gable && line - start != length / 2 || !joint {
+            continue;
+        }
+        if line <= along {
+            from = from.max(line);
+        } else {
+            to = to.min(line);
+        }
+    }
+
+    // The last panel reaches up to the roof.
+    let base = design.plinth - 2;
+    let storey = (up - base).div_euclid(design.storey_height);
+    let last = storey >= design.storeys - 1;
+    let storey = storey.min(design.storeys - 1);
+    let bottom = base + storey * design.storey_height;
+    let top = if last {
+        t.building.top()
+    } else {
+        bottom + design.storey_height
+    };
+
+    Rect {
+        min: [from, bottom],
+        max: [to, top],
+    }
 }
 
 /// The place of a texel within the panels of a wall.
@@ -147,7 +193,7 @@ pub(super) fn slats(t: &Texel) -> Rgb {
 }
 
 /// The colours balcony fronts come in here: the original one, and what tenants painted over.
-fn balcony_paint(t: &Texel) -> palette::Ramp {
+pub(super) fn balcony_paint(t: &Texel) -> palette::Ramp {
     let building = noise::mix(t.building.spec.seed, 46);
     let own = noise::mix(t.solid.seed, 47);
     let seed = if noise::chance(own, 0.22) {
@@ -198,6 +244,6 @@ pub(super) fn bars(t: &Texel) -> Rgba {
 }
 
 /// Whether a railing is a banister: those stand inside the facades.
-fn in_stairwell(bounds: &IBox, t: &Texel) -> bool {
+pub(super) fn in_stairwell(bounds: &IBox, t: &Texel) -> bool {
     bounds.min.z >= 0 && bounds.max.z <= t.building.depth()
 }

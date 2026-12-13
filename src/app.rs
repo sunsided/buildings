@@ -20,6 +20,17 @@ use stage::Stage;
 /// Window height in canvas rows when the picture is coarse.
 const COARSE_ROWS: u32 = 300;
 
+/// How many pixels, in quarters, the detailed look draws per pixel of the window each way: the
+/// more, the smoother its edges. It starts with the first that [`MANY_PIXELS`] allows, and goes on
+/// to the next when that is too slow.
+const SMOOTHING: [u32; 4] = [8, 6, 4, 3];
+/// More pixels than this are only drawn if the window itself has that many.
+const MANY_PIXELS: u32 = 4_200_000;
+/// Frames longer than this, in seconds, are slow: below 45 per second.
+const SLOW: f32 = 1.0 / 45.0;
+/// Slow frames for this long, in seconds, are no coincidence.
+const PATIENCE: f32 = 0.8;
+
 /// Run the viewer until its window closes.
 ///
 /// # Errors
@@ -40,6 +51,19 @@ pub fn start() -> Result<()> {
     })
 }
 
+/// What determines the canvas.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+struct Canvas {
+    /// Width of the window in pixels.
+    width: u32,
+    /// Its height.
+    height: u32,
+    /// Coarse pixels.
+    coarse: bool,
+    /// Pixels drawn per pixel of the window each way, in quarters.
+    smoothing: u32,
+}
+
 /// The running viewer.
 struct App {
     /// What the user chose.
@@ -54,8 +78,12 @@ struct App {
     panel: Panel,
     /// Reduces the colours of the coarse picture.
     dither: PostEffectId,
-    /// Picture size and coarseness the canvas was last set up for.
-    canvas: (u32, u32, bool),
+    /// Index into [`SMOOTHING`].
+    smoothing: usize,
+    /// For how long all frames have been slow, in seconds.
+    slow: f32,
+    /// What the canvas was last set up for.
+    canvas: Option<Canvas>,
 }
 
 impl Game for App {
@@ -75,7 +103,9 @@ impl Game for App {
             view: View::new(&options, &building),
             panel: Panel::new(&ctx.gfx, &options)?,
             dither: ctx.gfx.add_post_effect(PostStage::Canvas, effect),
-            canvas: (0, 0, false),
+            smoothing: 0,
+            slow: 0.0,
+            canvas: None,
             options,
             building,
         })
@@ -90,6 +120,8 @@ impl Game for App {
         self.view.update(ctx, &self.building, dt);
         self.stage
             .load(&mut ctx.gfx, &self.building, self.view.walker());
+        self.stage.adapt(&self.building, self.view.walker(), dt);
+        self.watch_speed(dt);
         self.fit_canvas(&mut ctx.gfx);
     }
 
@@ -126,7 +158,8 @@ impl App {
         }
         if ctx.input.key_pressed(Key::KeyV) {
             self.options.look = match self.options.look {
-                Look::Painted => Look::Voxel,
+                Look::Painted => Look::Detailed,
+                Look::Detailed => Look::Voxel,
                 Look::Voxel => Look::Painted,
             };
         }
@@ -142,6 +175,10 @@ impl App {
 
     /// React to what changed since `before`.
     fn apply(&mut self, before: Options, ctx: &mut Context) {
+        let detailed = self.options.look == Look::Detailed;
+        if detailed != (before.look == Look::Detailed) {
+            self.options.coarse = !detailed;
+        }
         if self.options.spec != before.spec {
             self.building = Building::generate(self.options.spec);
             self.view.move_to(&self.building);
@@ -167,18 +204,62 @@ impl App {
         covered * 0.5 / window.y
     }
 
-    /// Match the canvas to the window: full size, or a fraction of it for coarse pixels.
+    /// Settle for rougher edges if this computer cannot keep up.
+    fn watch_speed(&mut self, dt: f32) {
+        // A single long one, as while compiling shaders, says little.
+        self.slow = if dt > SLOW {
+            self.slow + dt.min(0.2)
+        } else {
+            0.0
+        };
+        let detailed = self.options.look == Look::Detailed && !self.options.coarse;
+        if self.slow > PATIENCE && detailed && self.smoothing + 1 < SMOOTHING.len() {
+            self.smoothing += 1;
+            self.slow = 0.0;
+            log::info!("drawing {} / 4 pixels per pixel", SMOOTHING[self.smoothing]);
+        }
+    }
+
+    /// Match the canvas to the window: full size, a fraction of it for coarse pixels, or more for
+    /// smooth edges.
     fn fit_canvas(&mut self, gfx: &mut Graphics) {
         let (width, height) = gfx.window_size();
-        let wanted = (width, height, self.options.coarse);
-        if self.canvas == wanted {
+        let Options { coarse, look, .. } = self.options;
+        let detailed = look == Look::Detailed && !coarse;
+        if detailed {
+            let fits = |s: &u32| *s <= 4 || width * height / 16 * s * s <= MANY_PIXELS;
+            let first = SMOOTHING.iter().position(fits).unwrap_or_default();
+            self.smoothing = self.smoothing.max(first);
+        }
+        let smoothing = if detailed {
+            SMOOTHING[self.smoothing]
+        } else {
+            4
+        };
+        let wanted = Canvas {
+            width,
+            height,
+            coarse,
+            smoothing,
+        };
+        if self.canvas == Some(wanted) {
             return;
         }
 
-        self.canvas = wanted;
+        self.canvas = Some(wanted);
         let scale = (height / COARSE_ROWS).max(1);
         let small = (width.div_ceil(scale), height.div_ceil(scale));
-        gfx.set_virtual_resolution(self.options.coarse.then_some(small));
-        gfx.set_post_effect_enabled(self.dither, self.options.coarse);
+        let size = if coarse {
+            Some(small)
+        } else {
+            (smoothing != 4).then_some((width * smoothing / 4, height * smoothing / 4))
+        };
+        gfx.set_virtual_resolution(size);
+        gfx.set_scale_filter(if coarse {
+            ScaleFilter::Nearest
+        } else {
+            ScaleFilter::Linear
+        });
+        gfx.set_post_effect_enabled(self.dither, coarse);
     }
 }

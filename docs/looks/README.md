@@ -24,3 +24,8 @@ What makes the look:
 - `src/paint` and `src/catalog`: textures and the building itself.
 
 Compare with these pictures after changing any of the last two.
+
+## The detailed look
+
+Not pinned, still changing: `look=detailed`, for example with `panel=0&view=20,5,20`. Its edges
+get rougher on computers that cannot keep up, so pictures of it are not exactly repeatable.

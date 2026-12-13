@@ -21,11 +21,15 @@ pub struct Vertex {
     pub normal: Vec3,
     /// Position in the texture, in texels.
     pub texel: [f32; 2],
-    /// The face's rectangle in the texture, in texels: `[u0, v0, u1, v1]`.
+    /// The face's rectangle in the texture, in texels: `[u0, v0, u1, v1]`. In the detailed look
+    /// the place within the pattern instead, then the size of the pattern, both in metres.
     pub area: [f32; 4],
     /// `[room, section, storey]`: whether it faces a room, and which flat it belongs to. The
     /// storey is -1 for stairwell windows, which go with every storey.
     pub place: [f32; 3],
+    /// The number of its record at the start of the texture; only in the detailed look, see
+    /// [`Chunk::texels`].
+    pub record: f32,
 }
 
 /// Triangles.
@@ -44,9 +48,14 @@ pub struct Chunk {
     pub solid: Geometry,
     /// Surfaces with glass or holes.
     pub open: Geometry,
+    /// The glazed ones of `open` once more, as seen from the street: what has to keep the sun out
+    /// as long as there are no rooms behind them.
+    pub glazing: Geometry,
     /// Width and height of the texture, in texels.
     pub size: [u32; 2],
-    /// The texture: sRGB rows, see [`paint`] for the meaning of alpha.
+    /// The texture: sRGB rows, see [`paint`] for the meaning of alpha. In the detailed look it
+    /// starts with one record per face, saying what it is made of; the rest holds in alpha how
+    /// much of the sky each place sees.
     pub texels: Vec<u8>,
 }
 
@@ -54,16 +63,29 @@ impl Chunk {
     /// Build the chunk of `zone`.
     #[must_use]
     pub fn new(building: &Building, zone: Zone, look: Look) -> Self {
+        if look == Look::Detailed {
+            return super::detailed::chunk(building, zone);
+        }
+
         let faces = split_at_kinks(building, super::faces(building, zone, look));
-        let atlas = Atlas::pack(&faces, look.texel());
+        let sizes: Vec<_> = faces
+            .iter()
+            .map(|f| texels(&f.rect, look.texel()))
+            .collect();
+        let atlas = Atlas::pack(&sizes);
         let mut chunk = Self {
             solid: Geometry::default(),
             open: Geometry::default(),
+            glazing: Geometry::default(),
             size: atlas.size.map(i32::cast_unsigned),
             texels: vec![0; index(atlas.size[0] * atlas.size[1]) * 4],
         };
         for (face, &corner) in faces.iter().zip(&atlas.corners) {
             let opacity = building.solids[face.solid as usize].material.opacity();
+            if opacity == Opacity::Glass && face.room.is_none() {
+                add_quad(&mut chunk.glazing, building, face, corner, look.texel());
+            }
+
             let geometry = match opacity {
                 Opacity::Opaque => &mut chunk.solid,
                 Opacity::Glass | Opacity::Cutout => &mut chunk.open,
@@ -77,7 +99,7 @@ impl Chunk {
 }
 
 /// Cut faces where a bent building turns, so each stays flat in the world.
-fn split_at_kinks(building: &Building, faces: Vec<Face>) -> Vec<Face> {
+pub(super) fn split_at_kinks(building: &Building, faces: Vec<Face>) -> Vec<Face> {
     let kinks: Vec<i32> = building.bend.kinks().collect();
     let mut out = Vec::with_capacity(faces.len());
     for mut face in faces {
@@ -99,17 +121,16 @@ fn split_at_kinks(building: &Building, faces: Vec<Face>) -> Vec<Face> {
 }
 
 /// Where each face's texels go.
-struct Atlas {
+pub(super) struct Atlas {
     /// Width and height.
-    size: [i32; 2],
+    pub size: [i32; 2],
     /// The lowest corner of each face.
-    corners: Vec<[i32; 2]>,
+    pub corners: Vec<[i32; 2]>,
 }
 
 impl Atlas {
-    /// Place the faces on shelves, tallest first.
-    fn pack(faces: &[Face], texel: i32) -> Self {
-        let sizes: Vec<[i32; 2]> = faces.iter().map(|f| texels(&f.rect, texel)).collect();
+    /// Place rectangles of the given sizes on shelves, tallest first.
+    pub fn pack(sizes: &[[i32; 2]]) -> Self {
         let area: i32 = sizes.iter().map(|s| s[0] * s[1]).sum();
         let widest = sizes.iter().map(|s| s[0]).max().unwrap_or(1);
         let mut width = 64;
@@ -117,9 +138,9 @@ impl Atlas {
             width *= 2;
         }
 
-        let mut order: Vec<usize> = (0..faces.len()).collect();
+        let mut order: Vec<usize> = (0..sizes.len()).collect();
         order.sort_by_key(|&i| (-sizes[i][1], i));
-        let mut corners = vec![[0; 2]; faces.len()];
+        let mut corners = vec![[0; 2]; sizes.len()];
         let (mut x, mut y, mut shelf) = (0, 0, 0);
         for i in order {
             let [w, h] = sizes[i];
@@ -142,12 +163,18 @@ impl Atlas {
 }
 
 /// Size of `rect` in texels. Rectangles that do not fit the texel grid get a partial last one.
-fn texels(rect: &Rect, texel: i32) -> [i32; 2] {
+pub(super) fn texels(rect: &Rect, texel: i32) -> [i32; 2] {
     [0, 1].map(|axis| (rect.max[axis] - rect.min[axis] + texel - 1) / texel)
 }
 
 /// Add the two triangles of `face`, whose texels start at `corner`.
-fn add_quad(out: &mut Geometry, building: &Building, face: &Face, corner: [i32; 2], texel: i32) {
+pub(super) fn add_quad(
+    out: &mut Geometry,
+    building: &Building,
+    face: &Face,
+    corner: [i32; 2],
+    texel: i32,
+) {
     let [u, v] = face.dir.tangents();
     let middle = float(face.rect.min[0] + face.rect.max[0]) * 0.5;
     let along = if u == 0 { middle } else { float(face.plane) };
@@ -184,6 +211,7 @@ fn add_quad(out: &mut Geometry, building: &Building, face: &Face, corner: [i32; 
             texel: [area[0] + offset[0], area[1] + offset[1]],
             area,
             place,
+            record: 0.0,
         });
     }
 
@@ -191,7 +219,7 @@ fn add_quad(out: &mut Geometry, building: &Building, face: &Face, corner: [i32; 
 }
 
 /// See [`Vertex::place`].
-fn place(building: &Building, face: &Face) -> [f32; 3] {
+pub(super) fn place(building: &Building, face: &Face) -> [f32; 3] {
     let design = &building.design;
     let bounds = building.solids[face.solid as usize].bounds;
     let middle = (bounds.min + bounds.max) / 2;

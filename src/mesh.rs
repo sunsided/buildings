@@ -7,18 +7,23 @@
 //!   painted --> faces[faces of a zone]
 //!   voxel --> faces
 //!   faces --> bake[bake: pack and paint texels]
+//!   faces --> detailed[detailed: describe materials and shadows]
 //!   bake --> chunk[Chunk]
+//!   detailed --> chunk
 //! ```
 //!
-//! Both looks only differ in how they find the visible faces. Painting, packing and bending to
-//! the world are shared.
+//! The painted look and the voxels only differ in how they find the visible faces. The detailed
+//! look has the faces of the painted one, but leaves the painting to its shader. Packing and
+//! bending to the world are shared.
 
 use crate::building::Building;
 use crate::spec::Look;
 use crate::units::{Dir, IBox, Rect};
 
 pub mod bake;
+mod detailed;
 mod painted;
+mod space;
 mod voxel;
 
 /// Storeys sharing one outside chunk.
@@ -146,7 +151,7 @@ pub struct Face {
 #[must_use]
 pub fn faces(building: &Building, zone: Zone, look: Look) -> Vec<Face> {
     match look {
-        Look::Painted => painted::faces(building, zone),
+        Look::Painted | Look::Detailed => painted::faces(building, zone),
         Look::Voxel => voxel::faces(building, zone),
     }
 }

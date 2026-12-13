@@ -20,7 +20,7 @@ use crate::solids::Material;
 use crate::units::IBox;
 
 /// Height of a step, in units: one voxel.
-const RISE: i32 = 2;
+pub(crate) const RISE: i32 = 2;
 /// Depth of a step, in units.
 const TREAD: i32 = 4;
 /// Depth of the half landing, in units.
@@ -29,6 +29,11 @@ const HALF_LANDING: i32 = 20;
 const GAP: i32 = 2;
 /// Height of the banister above a step, in units.
 const BANISTER: i32 = 15;
+
+/// The seed of a banister piece whose flight climbs away from the entrance side.
+pub(crate) const CLIMBS_IN: u32 = 1;
+/// The seed of one whose flight climbs towards it. Level pieces have 0.
+pub(crate) const CLIMBS_OUT: u32 = 2;
 
 /// Height of a flight: half a storey.
 #[must_use]
@@ -118,16 +123,19 @@ fn add_storey(parts: &mut Parts, well: &Well, storey: i32) {
     for step in 0..half / RISE {
         let up = (step + 1) * RISE;
         let z = well.run[1] - (step + 1) * TREAD;
-        add_step(parts, well.a, well.a[1], [z, z + TREAD], floor + up);
+        let rail = (well.a[1], CLIMBS_OUT);
+        add_step(parts, well.a, rail, [z, z + TREAD], floor + up);
         let z = well.run[0] + step * TREAD;
-        add_step(parts, well.b, well.b[0] - 1, [z, z + TREAD], middle + up);
+        let rail = (well.b[0] - 1, CLIMBS_IN);
+        add_step(parts, well.b, rail, [z, z + TREAD], middle + up);
     }
 }
 
-/// One step with its top at `top`, and the piece of banister on it at `rail`.
-fn add_step(parts: &mut Parts, lane: [i32; 2], rail: i32, z: [i32; 2], top: i32) {
+/// One step with its top at `top`, and the piece of banister on it, given where that is and which
+/// way it climbs.
+fn add_step(parts: &mut Parts, lane: [i32; 2], (rail, climb): (i32, u32), z: [i32; 2], top: i32) {
     let step = IBox::new(lane, [top - 2 * RISE, top], z);
     parts.add(Material::Stair, step, 0);
     let banister = IBox::new([rail, rail + 1], [top, top + BANISTER], z);
-    parts.add(Material::Bars, banister, 0);
+    parts.add(Material::Bars, banister, climb);
 }

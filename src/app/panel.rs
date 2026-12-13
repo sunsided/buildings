@@ -165,10 +165,10 @@ fn show_controls(ui: &mut egui::Ui, rect: Rect, options: &mut Options) {
     options.spec.sections =
         widgets::stepper(ui, control, "Stairwells", options.spec.sections, 1..=8);
 
-    let control = widgets::label(ui, row(1.0), "Built from");
+    let control = widgets::label(ui, row(1.0), "Finish");
     let names = Look::ALL.map(Look::name);
-    let chosen = usize::from(options.look == Look::Voxel);
-    options.look = Look::ALL[widgets::switch(ui, control, "Built from", names, chosen)];
+    let chosen = Look::ALL.iter().position(|l| *l == options.look);
+    options.look = Look::ALL[widgets::switch(ui, control, "Finish", names, chosen.unwrap_or(0))];
 
     let control = widgets::label(ui, row(2.0), "Picture");
     let chosen = usize::from(!options.coarse);

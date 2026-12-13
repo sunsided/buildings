@@ -15,6 +15,10 @@ use crate::spec::Look;
 use crate::units::{Dir, float, metres};
 use crate::walk::Walker;
 
+mod materials;
+
+use materials::Materials;
+
 /// Distance from the facade, in units, at which the rooms behind it get loaded.
 const NEARBY: f32 = 170.0;
 
@@ -27,7 +31,9 @@ struct Loaded {
     solid: Option<MeshId>,
     /// The surfaces with glass or holes.
     open: Option<MeshId>,
-    /// What both are painted with.
+    /// What keeps the sun out of closed windows.
+    glazing: Option<MeshId>,
+    /// What the first two are painted with.
     texture: TextureId,
     /// The corners of the box around it, in the world.
     bounds: [Vec3; 2],
@@ -55,38 +61,39 @@ pub(super) struct Stage {
     queue: VecDeque<Zone>,
     /// The rooms around the walker.
     open: Option<Open>,
-    /// Draws painted surfaces.
-    surface: MaterialId,
-    /// The same without shadows, for glass and bars.
-    pane: MaterialId,
-    /// The ground and its material.
-    ground: (MeshId, MaterialId),
-    /// The sky and its material.
-    sky: (MeshId, MaterialId),
+    /// The look of what is on display; `look` is that of what is being built.
+    shown_look: Look,
+    /// How used to the light indoors the eye is, 0 to 1. Only the detailed look shows it.
+    adapted: f32,
+    /// For the looks made of texels.
+    pixels: Materials,
+    /// For the detailed look, once it has been asked for.
+    detailed: Option<Materials>,
+    /// Only casts the shadows of closed windows.
+    blind: MaterialId,
+    /// The land.
+    ground: MeshId,
+    /// A cube to draw the sky on.
+    sky: MeshId,
 }
 
 impl Stage {
     /// Set up for `building` and queue its meshes.
     pub fn new(gfx: &mut Graphics, building: &Building, look: Look) -> Self {
-        let surface = MaterialDesc::new("surface", include_str!("surface.wgsl")).with_texture();
-        let ground = MaterialDesc::new("ground", include_str!("ground.wgsl"));
-        let sky = MaterialDesc::new("sky", include_str!("sky.wgsl"));
+        let blind = concat!(include_str!("rooms.wgsl"), include_str!("blind.wgsl"));
         let mut stage = Self {
             look,
+            shown_look: look,
             shown: BTreeMap::new(),
             coming: BTreeMap::new(),
             queue: VecDeque::new(),
             open: None,
-            pane: gfx.create_material(&surface.clone().with_casts_shadows(false)),
-            surface: gfx.create_material(&surface),
-            ground: (
-                ground_mesh(gfx),
-                gfx.create_material(&ground.with_casts_shadows(false)),
-            ),
-            sky: (
-                sky_mesh(gfx),
-                gfx.create_material(&sky.with_casts_shadows(false)),
-            ),
+            adapted: 0.0,
+            pixels: Materials::pixels(gfx),
+            detailed: None,
+            blind: gfx.create_material(&MaterialDesc::new("blind", blind)),
+            ground: ground_mesh(gfx),
+            sky: sky_mesh(gfx),
         };
         stage.replace(building, look);
 
@@ -132,16 +139,33 @@ impl Stage {
                 free(gfx, &old);
             }
         }
+        if self.look == Look::Detailed && self.detailed.is_none() {
+            self.detailed = Some(Materials::detailed(gfx));
+        }
         if let Some(zone) = self.queue.pop_front() {
             let chunk = Chunk::new(building, zone, self.look);
             self.coming.insert(zone, upload(gfx, &chunk));
         }
         if self.queue.is_empty() {
+            self.shown_look = self.look;
             let last = std::mem::replace(&mut self.shown, std::mem::take(&mut self.coming));
             for old in last.into_values() {
                 free(gfx, &old);
             }
         }
+    }
+
+    /// Let the eye get used to the light where it is, over `dt` seconds.
+    pub fn adapt(&mut self, building: &Building, walker: Option<&Walker>, dt: f32) {
+        /// How long most of that takes, in seconds.
+        const DELAY: f32 = 0.35;
+        let inside = walker.is_some_and(|w| {
+            let p = building.bend.to_local(w.feet);
+            let along = (0.0..float(building.length())).contains(&p.x);
+            along && (0.0..float(building.depth())).contains(&p.z)
+        });
+        let goal = if inside { 1.0 } else { 0.0 };
+        self.adapted += (goal - self.adapted) * (1.0 - (-dt / DELAY).exp());
     }
 
     /// Draw everything in view. The land fades completely within `horizon` metres.
@@ -154,28 +178,39 @@ impl Stage {
     ) {
         let eye = camera.eye;
         let frustum = Frustum::new(Mat4::from_cols_array_2d(&camera.view_proj()));
-        let place = MeshInstance::new(transform::identity(), [1.0; 4]);
         let open = self.open.map_or([1.0, 0.0, 0.0, 0.0], |o| {
             [o.sections[0], o.sections[1], o.storeys[0], o.storeys[1]].map(float)
         });
+        let detailed = self.detailed.filter(|_| self.shown_look == Look::Detailed);
+        let materials = detailed.unwrap_or(self.pixels);
+        let adapted = detailed.map_or(1.0, |_| self.adapted);
+        let place = MeshInstance::new(transform::identity(), [adapted, 1.0, 1.0, 1.0]);
         for zone in self.shown.values() {
-            // Hidden walls may still cast shadows into view.
+            // What is out of view may still cast shadows into it.
             if let Some(mesh) = zone.solid {
-                painter.mesh_textured(mesh, place.with_params(open), self.surface, zone.texture);
+                painter.mesh_textured(mesh, place.with_params(open), materials.solid, zone.texture);
+            }
+            if let Some(mesh) = zone.glazing {
+                painter.mesh_ex(mesh, place.with_params(open), self.blind);
             }
             if let Some(mesh) = zone.open.filter(|_| frustum.sees(zone.bounds)) {
-                painter.mesh_textured(mesh, place.with_params(open), self.pane, zone.texture);
+                painter.mesh_textured(mesh, place.with_params(open), materials.open, zone.texture);
             }
         }
 
-        let land = MeshInstance::new(transform::identity(), [1.0, 1.0, 1.0, horizon]);
-        painter.mesh_ex(
-            self.ground.0,
-            land.with_params(site(building)),
-            self.ground.1,
+        // A touch below the floors at street level, which would flicker with it otherwise.
+        let land = MeshInstance::new(
+            transform::translation([0.0, -0.02, 0.0]),
+            [adapted, 1.0, 1.0, horizon],
         );
-        let sky = MeshInstance::new(transform::translation(eye), [1.0; 4]);
-        painter.mesh_ex(self.sky.0, sky, self.sky.1);
+        painter.mesh_ex(
+            self.ground,
+            land.with_params(site(building)),
+            materials.ground,
+        );
+        let sky = MeshInstance::new(transform::translation(eye), [1.0; 4])
+            .with_params([adapted, 0.0, 0.0, 0.0]);
+        painter.mesh_ex(self.sky, sky, materials.sky);
     }
 }
 
@@ -245,6 +280,7 @@ fn upload(gfx: &mut Graphics, chunk: &Chunk) -> Loaded {
     Loaded {
         solid: upload_mesh(gfx, &chunk.solid),
         open: upload_mesh(gfx, &chunk.open),
+        glazing: upload_mesh(gfx, &chunk.glazing),
         texture: gfx.create_texture_rgba(width, height, &chunk.texels, Some("chunk")),
         bounds: [low, high],
     }
@@ -257,7 +293,7 @@ fn upload_mesh(gfx: &mut Graphics, geometry: &Geometry) -> Option<MeshId> {
         MeshVertex::new(v.position.to_array(), v.normal.to_array())
             .with_uv(v.texel)
             .with_data(v.area)
-            .with_color([room, section, storey, 1.0])
+            .with_color([room, section, storey, v.record])
     };
     let vertices: Vec<MeshVertex> = geometry.vertices.iter().map(vertex).collect();
 
@@ -266,7 +302,7 @@ fn upload_mesh(gfx: &mut Graphics, geometry: &Geometry) -> Option<MeshId> {
 
 /// Remove a zone from the GPU.
 fn free(gfx: &mut Graphics, zone: &Loaded) {
-    for mesh in [zone.solid, zone.open].into_iter().flatten() {
+    for mesh in [zone.solid, zone.open, zone.glazing].into_iter().flatten() {
         gfx.remove_mesh(mesh);
     }
 

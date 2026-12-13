@@ -10,7 +10,7 @@ use crate::units::Dir;
 /// Height of the oil paint in the stairwell, in units above the floor.
 const OIL_PAINT: i32 = 24;
 /// Height of kitchen tiles, in units above the floor.
-const TILES: i32 = 22;
+pub(super) const TILES: u8 = 22;
 
 /// A wall, floor or ceiling as the room in front of it has it.
 pub(super) fn room(t: &Texel) -> Rgb {
@@ -28,7 +28,7 @@ pub(super) fn room(t: &Texel) -> Rgb {
         _ => match room.kind {
             RoomKind::Stair => oil_paint(t, t.at()[1] - stair_level(t)),
             RoomKind::Bath => tiles(t, 2.8, taste(room, 81)),
-            RoomKind::Kitchen if up < TILES => tiles(t, 3.0, taste(room, 82)),
+            RoomKind::Kitchen if up < i32::from(TILES) => tiles(t, 3.0, taste(room, 82)),
             RoomKind::Kitchen => t.rough(&taste(room, 83), 3.4, 84),
             _ => wallpaper(t, room),
         },
@@ -78,13 +78,13 @@ pub(super) fn leaf(t: &Texel) -> Rgb {
 }
 
 /// Floor level of `room` at `t`.
-fn floor(t: &Texel, room: &Room) -> i32 {
+pub(super) fn floor(t: &Texel, room: &Room) -> i32 {
     let design = &t.building.design;
     design.plinth + room.storey.unwrap_or(0) * design.storey_height
 }
 
 /// The level the stairwell paint is measured from: each half storey, as landings are.
-fn stair_level(t: &Texel) -> i32 {
+pub(super) fn stair_level(t: &Texel) -> i32 {
     let design = &t.building.design;
     let up = t.cell.y - design.plinth;
     // The lobby below the ground floor is painted like the ground floor.
@@ -93,9 +93,14 @@ fn stair_level(t: &Texel) -> i32 {
     design.plinth + storey * design.storey_height
 }
 
+/// The colour of the oil paint.
+pub(super) fn stair_paint(t: &Texel) -> Ramp {
+    noise::pick(noise::mix(t.building.spec.seed, 88), &ENAMELS[..3])
+}
+
 /// Stairwell walls: oil paint up to chest height, a thin line, whitewash above.
 fn oil_paint(t: &Texel, up: i32) -> Rgb {
-    let paint = noise::pick(noise::mix(t.building.spec.seed, 88), &ENAMELS[..3]);
+    let paint = stair_paint(t);
     if t.hits(up, OIL_PAINT) {
         return ENAMELS[3].at(1.5);
     }
@@ -107,7 +112,7 @@ fn oil_paint(t: &Texel, up: i32) -> Rgb {
 }
 
 /// A colour this household chose for `key`.
-fn taste(room: &Room, key: u32) -> Ramp {
+pub(super) fn taste(room: &Room, key: u32) -> Ramp {
     let flat = room.flat.unwrap_or(0);
     noise::pick(noise::mix(flat, key), &palette::WALLS)
 }
@@ -123,12 +128,23 @@ fn tiles(t: &Texel, level: f32, ramp: Ramp) -> Rgb {
     ramp.at(level + noise::unit(noise::at(91, tile)) * 0.9)
 }
 
+/// The number of the motif on a room's wallpaper (stripes, diamonds, sprigs), and its colours.
+pub(super) fn paper(room: &Room) -> (u8, Ramp) {
+    let seed = noise::mix(room.flat.unwrap_or(0), 92 + room.kind as u32);
+    let motif = match noise::mix(seed, 1) % 3 {
+        0 => 0,
+        1 => 1,
+        _ => 2,
+    };
+
+    (motif, noise::pick(seed, &palette::WALLS))
+}
+
 /// Wallpaper: stripes, diamonds or sprigs, one pattern per room.
 fn wallpaper(t: &Texel, room: &Room) -> Rgb {
     let [along, up] = t.at();
-    let seed = noise::mix(room.flat.unwrap_or(0), 92 + room.kind as u32);
-    let ramp = noise::pick(seed, &palette::WALLS);
-    let motif = match noise::mix(seed, 1) % 3 {
+    let (motif, ramp) = paper(room);
+    let motif = match motif {
         0 => along.rem_euclid(8) < 4,
         1 => {
             let diamond = (along.rem_euclid(12) - 6).abs() + (up.rem_euclid(12) - 6).abs();

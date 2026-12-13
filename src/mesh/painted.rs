@@ -125,16 +125,19 @@ impl Scene<'_> {
     }
 
     /// The parts of a side covered by other boxes: those in front of it, and later ones that
-    /// replace the surface itself.
+    /// replace the surface itself. See-through boxes cover only each other: where two touch, as the
+    /// pieces of a banister do, both sides would be drawn in the same place.
     fn hidden(&self, solid: u32, layer: &IBox, dir: Dir) -> Vec<Rect> {
         let own = IBox {
             min: layer.min - dir.step(),
             max: layer.max - dir.step(),
         };
+        let solid_itself =
+            self.building.solids[solid as usize].material.opacity() == Opacity::Opaque;
         let near = self.building.index.touching(&layer.union(&own));
         let others = near.into_iter().filter(|&i| i != solid).filter_map(|i| {
             let other: &Solid = &self.building.solids[i as usize];
-            if other.material.opacity() != Opacity::Opaque {
+            if solid_itself && other.material.opacity() != Opacity::Opaque {
                 return None;
             }
 

@@ -14,6 +14,7 @@ use crate::solids::{Material, Solid};
 use crate::units::Dir;
 
 mod facade;
+pub mod finish;
 mod inside;
 pub mod palette;
 mod window;

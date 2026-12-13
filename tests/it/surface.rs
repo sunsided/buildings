@@ -2,42 +2,37 @@
 
 use buildings::building::Building;
 use buildings::mesh::bake::Chunk;
-use buildings::mesh::{self, Zone};
+use buildings::mesh::{self, Face, Zone};
 use buildings::spec::{Look, Spec};
-use buildings::units::{IBox, Rect};
+use buildings::units::IBox;
 
 use crate::samples;
 
+/// Two faces in the same place flicker, whichever way they look and whatever they are made of:
+/// back faces are drawn as well.
 #[test]
-fn faces_of_one_plane_do_not_overlap() {
+fn no_two_faces_are_in_the_same_place() {
     let building = Building::generate(Spec {
         sections: 1,
         ..Spec::default()
     });
     for look in Look::ALL {
-        for zone in zones(&building) {
-            let mut faces = mesh::faces(&building, zone, look);
-            faces.retain(|f| {
-                let material = building.solids[f.solid as usize].material;
-                material.opacity() == buildings::solids::Opacity::Opaque
-            });
-            faces.sort_by_key(|f| (f.dir.axis(), f.dir.positive(), f.plane));
-            for plane in faces.chunk_by(|a, b| (a.dir, a.plane) == (b.dir, b.plane)) {
-                assert_disjoint(
-                    &plane.iter().map(|f| f.rect).collect::<Vec<_>>(),
-                    zone,
-                    look,
-                );
-            }
+        let mut faces: Vec<_> = zones(&building)
+            .into_iter()
+            .flat_map(|zone| mesh::faces(&building, zone, look))
+            .collect();
+        faces.sort_by_key(|f| (f.dir.axis(), f.plane));
+        for plane in faces.chunk_by(|a, b| (a.dir.axis(), a.plane) == (b.dir.axis(), b.plane)) {
+            assert_disjoint(plane, look);
         }
     }
 }
 
-/// Fails if two of `rects` share a cell.
-fn assert_disjoint(rects: &[Rect], zone: Zone, look: Look) {
-    for (i, a) in rects.iter().enumerate() {
-        for b in &rects[i + 1..] {
-            assert_eq!(a.intersect(b), None, "{zone:?} {look:?}: {a:?} and {b:?}");
+/// Fails if two of `faces`, all in one plane, share a cell.
+fn assert_disjoint(faces: &[Face], look: Look) {
+    for (i, a) in faces.iter().enumerate() {
+        for b in &faces[i + 1..] {
+            assert_eq!(a.rect.intersect(&b.rect), None, "{look:?}: {a:?} and {b:?}");
         }
     }
 }
@@ -54,7 +49,7 @@ fn zones(building: &Building) -> Vec<Zone> {
 #[test]
 fn both_looks_have_the_same_bounds() {
     for building in samples() {
-        let [painted, voxel] = Look::ALL.map(|look| outline(&building, look));
+        let [painted, voxel] = [Look::Painted, Look::Voxel].map(|look| outline(&building, look));
         let off = (painted.min - voxel.min)
             .abs()
             .max((painted.max - voxel.max).abs());
@@ -101,6 +96,28 @@ fn chunks_fit_webgl2_textures() {
                 (chunk.size[0] * chunk.size[1] * 4) as usize
             );
             assert_ne!(chunk.solid.indices.len(), 0, "{zone:?}");
+        }
+    }
+}
+
+/// The detailed look's shader finds what to draw by the record number of each vertex.
+#[test]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "record numbers and texture sizes are small whole numbers"
+)]
+fn detailed_vertices_have_records() {
+    let building = Building::generate(Spec::default());
+    for zone in zones(&building) {
+        let chunk = Chunk::new(&building, zone, Look::Detailed);
+        for vertex in chunk.solid.vertices.iter().chain(&chunk.open.vertices) {
+            // Eight texels each, the first with the number of a pattern in alpha.
+            let pattern = chunk.texels[vertex.record as usize * 8 * 4 + 3];
+
+            assert!((1..=23).contains(&pattern), "{zone:?}: {vertex:?}");
+            assert!(vertex.texel[1] < chunk.size[1] as f32, "{zone:?}");
         }
     }
 }

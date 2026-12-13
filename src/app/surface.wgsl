@@ -10,13 +10,6 @@ fn vs_main(in: MeshVertexIn) -> VsOut {
     return out;
 }
 
-// Whether the rooms behind this pane are on display.
-fn is_open(place: vec3<f32>, open: vec4<f32>) -> bool {
-    let section = place.y > open.x - 0.5 && place.y < open.y + 0.5;
-    let storey = place.z > open.z - 0.5 && place.z < open.w + 0.5;
-    return section && (storey || place.z < -0.5);
-}
-
 // Light inside: daylight bounced around, a bit darker towards the floor, plus sun patches.
 fn room_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let bounced = 0.70 + 0.10 * n.y + 0.07 * abs(n.x);

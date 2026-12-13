@@ -1,6 +1,6 @@
 //! Glazed openings: frames, glass, curtains, and the street door.
 
-use super::palette::{self, ENAMELS, Rgb};
+use super::palette::{self, ENAMELS, Ramp, Rgb};
 use super::{GLASS, Rgba, Texel};
 use crate::noise;
 
@@ -24,11 +24,10 @@ pub(super) fn window(t: &Texel) -> Rgba {
     };
     let [width, height] = t.extent();
     let stairwell = t.building.in_stairwell(&t.solid.bounds);
-    let parts = if width >= 24 { 3 } else { 2 };
+    let (parts, vent) = casements(t);
+    let [parts, vent] = [parts, vent].map(i32::from);
     let part = width / parts;
     let mullion = (1..parts).any(|i| t.hits(along, i * part) || t.hits(along, i * part - 1));
-    // The airing pane sits in the top of one casement.
-    let vent = noise::mix(t.solid.seed, 60).cast_signed().rem_euclid(parts);
     let transom = !stairwell && along / part == vent && t.hits(up, height - 9);
     if is_border(t) || mullion || transom {
         return frame(t, if up < 2 { 1.6 } else { 3.2 }).into();
@@ -39,6 +38,16 @@ pub(super) fn window(t: &Texel) -> Rgba {
     }
 
     pane(t, [along, up], [width, height])
+}
+
+/// How many casements a window has, and which of them has the airing pane in its top.
+pub(super) fn casements(t: &Texel) -> (u8, u8) {
+    let parts = if t.extent()[0] >= 24 { 3 } else { 2 };
+    let vent = noise::mix(t.solid.seed, 60)
+        .cast_signed()
+        .rem_euclid(i32::from(parts));
+
+    (parts, u8::try_from(vent).unwrap_or(0))
 }
 
 /// A balcony door: glass above, a wooden panel below.
@@ -63,7 +72,7 @@ pub(super) fn balcony_door(t: &Texel) -> Rgba {
 pub(super) fn street_door(t: &Texel) -> Rgba {
     let [along, up] = t.local();
     let [width, height] = t.extent();
-    let paint = noise::pick(noise::mix(t.solid.seed, 61), &ENAMELS[..4]);
+    let paint = street_door_paint(t);
     let half = width / 2;
     let in_leaf = along.rem_euclid(half);
     let seam = t.hits(along, half) || is_border(t);
@@ -83,6 +92,11 @@ pub(super) fn street_door(t: &Texel) -> Rgba {
     Rgba([r, g, b, GLASS])
 }
 
+/// What the street door is painted with.
+pub(super) fn street_door_paint(t: &Texel) -> Ramp {
+    noise::pick(noise::mix(t.solid.seed, 61), &ENAMELS[..4])
+}
+
 /// The position on the pane, if the texel is on its front or back rather than its rim.
 fn front(t: &Texel) -> Option<[i32; 2]> {
     (t.dir.axis() == 2).then(|| t.local())
@@ -98,8 +112,8 @@ fn is_border(t: &Texel) -> bool {
 
 /// The frame's paint. Some tenants chose brown.
 fn frame(t: &Texel, level: f32) -> Rgb {
-    let brown = noise::chance(noise::mix(t.solid.seed, 63), 0.18);
-    let ramp = if brown { palette::WOOD } else { palette::CHALK };
+    let ramp = frame_paint(t);
+    let brown = ramp == palette::WOOD;
     let peeling = if noise::chance(t.noise(64), 0.08) {
         1.0
     } else {
@@ -109,14 +123,34 @@ fn frame(t: &Texel, level: f32) -> Rgb {
     ramp.at(level - if brown { 1.2 } else { 0.0 } - peeling)
 }
 
-/// Glass with whatever hangs behind it.
-fn pane(t: &Texel, [along, up]: [i32; 2], [width, height]: [i32; 2]) -> Rgba {
+/// What the frame is painted with.
+pub(super) fn frame_paint(t: &Texel) -> Ramp {
+    let brown = noise::chance(noise::mix(t.solid.seed, 63), 0.18);
+
+    if brown { palette::WOOD } else { palette::CHALK }
+}
+
+/// What hangs behind a window, and the colour of drapes. As a number: 0 nothing, 1 a net, 2
+/// drapes, 3 a short curtain, 4 nothing as in stairwells, whose windows have no airing pane
+/// either.
+pub(super) fn curtain(t: &Texel) -> (u8, Rgb) {
+    let (curtain, cloth) = hangings(t);
+    if t.building.in_stairwell(&t.solid.bounds) {
+        return (4, cloth);
+    }
+
+    let number = match curtain {
+        Curtain::None => 0,
+        Curtain::Net => 1,
+        Curtain::Drapes => 2,
+        Curtain::Half => 3,
+    };
+    (number, cloth)
+}
+
+/// What hangs behind a window, and the colour of drapes.
+fn hangings(t: &Texel) -> (Curtain, Rgb) {
     let seed = noise::mix(t.solid.seed, 65);
-    let glass = reflection(t, [along, up], height);
-    let cloth = noise::pick(noise::mix(seed, 1), &DRAPES);
-    let side = along.min(width - 1 - along);
-    // Cloth widens towards the top, where it is gathered.
-    let drape = 3 + width / 8 + up * 2 / height;
     let curtain = noise::pick(
         seed,
         &[
@@ -128,6 +162,17 @@ fn pane(t: &Texel, [along, up]: [i32; 2], [width, height]: [i32; 2]) -> Rgba {
             Curtain::Half,
         ],
     );
+
+    (curtain, noise::pick(noise::mix(seed, 1), &DRAPES))
+}
+
+/// Glass with whatever hangs behind it.
+fn pane(t: &Texel, [along, up]: [i32; 2], [width, height]: [i32; 2]) -> Rgba {
+    let glass = reflection(t, [along, up], height);
+    let (curtain, cloth) = hangings(t);
+    let side = along.min(width - 1 - along);
+    // Cloth widens towards the top, where it is gathered.
+    let drape = 3 + width / 8 + up * 2 / height;
     match curtain {
         Curtain::Drapes if side < drape => cloth
             .mix(

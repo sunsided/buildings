@@ -11,7 +11,7 @@ pub(super) struct Options {
     pub spec: Spec,
     /// How it is drawn.
     pub look: Look,
-    /// Large pixels and few colours.
+    /// Large pixels and few colours. Without a choice, whatever suits the look.
     pub coarse: bool,
     /// Light and air.
     pub weather: Weather,
@@ -47,15 +47,22 @@ impl Options {
     /// The defaults, changed by what the program was started with. Example:
     /// `seed=5 look=voxel view=200,10,40`.
     pub fn from_start() -> Self {
+        Self::parse(&start_text())
+    }
+
+    /// The defaults, changed by the pairs in `text`.
+    fn parse(text: &str) -> Self {
         let mut options = Self::default();
-        for pair in start_text()
-            .split(['&', ' '])
-            .filter_map(|p| p.split_once('='))
-        {
+        let mut coarse = None;
+        for pair in text.split(['&', ' ']).filter_map(|p| p.split_once('=')) {
             if options.set(pair.0, pair.1).is_none() {
                 log::warn!("ignoring start option {}={}", pair.0, pair.1);
             }
+            if pair.0 == "coarse" {
+                coarse = Some(options.coarse);
+            }
         }
+        options.coarse = coarse.unwrap_or(options.look != Look::Detailed);
 
         options
     }
@@ -72,6 +79,7 @@ impl Options {
             "look" => {
                 self.look = match value {
                     "painted" => Look::Painted,
+                    "detailed" => Look::Detailed,
                     "voxel" => Look::Voxel,
                     _ => return None,
                 };
@@ -133,5 +141,17 @@ mod tests {
         assert_eq!(options.set("sun", "inf"), None);
         assert_eq!(options.set("sections", "900"), Some(()));
         assert_eq!(options.spec.sections, 8);
+    }
+
+    #[test]
+    fn the_look_decides_how_coarse_only_if_nobody_does() {
+        for (text, coarse) in [
+            ("", true),
+            ("look=detailed", false),
+            ("coarse=1&look=detailed", true),
+            ("coarse=0 look=painted", false),
+        ] {
+            assert_eq!(Options::parse(text).coarse, coarse, "{text}");
+        }
     }
 }

@@ -80,6 +80,7 @@ pub struct Solid {
     pub bounds: IBox,
     /// What it is made of.
     pub material: Material,
-    /// Varies its look among others of the same material.
+    /// Varies its look among others of the same material; for pieces of banister, which way they
+    /// climb.
     pub seed: u32,
 }

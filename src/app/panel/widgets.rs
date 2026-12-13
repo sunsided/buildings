@@ -145,27 +145,27 @@ fn add_sheen(ui: &egui::Ui, plate: Rect) {
     painter.add(Shape::convex_polygon(gleam, white, Stroke::NONE));
 }
 
-/// One of two options, side by side in a trough. Returns the chosen one.
-pub(super) fn switch(
+/// One of a few options, side by side in a trough. Returns the chosen one.
+pub(super) fn switch<const N: usize>(
     ui: &egui::Ui,
     rect: Rect,
     name: &str,
-    options: [&str; 2],
+    options: [&str; N],
     chosen: usize,
 ) -> usize {
     ui.painter()
         .rect_filled(rect, CornerRadius::same(ROUND), theme::OIL_PAINT_DEEP);
-    let half = vec2(rect.width() * 0.5, rect.height());
+    let share = vec2(rect.width() / units(N), rect.height());
     let mut result = chosen;
-    let slide = ui
-        .ctx()
-        .animate_bool(ui.scope_id().with((name, "slide")), chosen == 1);
-    let knob = Rect::from_min_size(rect.min + vec2(half.x * slide, 0.0), half).shrink(3.0);
+    let slide =
+        ui.ctx()
+            .animate_value_with_time(ui.scope_id().with((name, "slide")), units(chosen), 0.1);
+    let knob = Rect::from_min_size(rect.min + vec2(share.x * slide, 0.0), share).shrink(3.0);
     ui.painter()
         .rect_filled(knob, CornerRadius::same(2), theme::WHITEWASH);
     for (i, option) in options.into_iter().enumerate() {
-        let left = rect.left() + if i == 0 { 0.0 } else { half.x };
-        let part = Rect::from_min_size(pos2(left, rect.top()), half);
+        let left = rect.left() + share.x * units(i);
+        let part = Rect::from_min_size(pos2(left, rect.top()), share);
         let response = interact(ui, part, Role::RadioButton, option);
         if response.clicked() {
             result = i;
@@ -187,6 +187,11 @@ pub(super) fn switch(
     }
 
     result
+}
+
+/// A small count for layout.
+fn units(n: usize) -> f32 {
+    u8::try_from(n).map_or(0.0, f32::from)
 }
 
 /// A number with buttons for one less and one more. Returns the new number.

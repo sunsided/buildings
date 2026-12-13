@@ -34,29 +34,32 @@ pub enum Look {
     /// Flat surfaces with painted texels of 6.25 cm.
     #[default]
     Painted,
-    /// Cubes of 12.5 cm.
+    /// Flat surfaces with materials computed per pixel, as fine as the screen.
+    Detailed,
+    /// Cubes of 12.5 cm. An experiment.
     Voxel,
 }
 
 impl Look {
-    /// Both looks.
-    pub const ALL: [Self; 2] = [Self::Painted, Self::Voxel];
+    /// Every look, in display order.
+    pub const ALL: [Self; 3] = [Self::Painted, Self::Detailed, Self::Voxel];
 
     /// The name shown on its switch.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
             Self::Painted => "Painted",
+            Self::Detailed => "Detailed",
             Self::Voxel => "Voxels",
         }
     }
 
-    /// Edge length of a texel, in units.
+    /// Edge length of a texel, in units. Detailed surfaces only keep soft shadows in texels.
     #[must_use]
     pub const fn texel(self) -> i32 {
         match self {
             Self::Painted => 1,
-            Self::Voxel => crate::units::VOXEL,
+            Self::Detailed | Self::Voxel => crate::units::VOXEL,
         }
     }
 }
