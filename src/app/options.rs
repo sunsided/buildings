@@ -206,8 +206,8 @@ mod tests {
     #[test]
     fn a_type_decides_how_many_sections_there_can_be() {
         for (text, kind, sections) in [
-            ("", Kind::Khrushchyovka, 4),
-            ("sections=900", Kind::Khrushchyovka, 8),
+            ("", Kind::Kt, 2),
+            ("sections=900", Kind::Kt, 8),
             ("sections=2&type=wbs70", Kind::Wbs70, 2),
             ("type=RingHouse&sections=3", Kind::RingHouse, 26),
             ("type=Falowiec", Kind::Falowiec, 5),

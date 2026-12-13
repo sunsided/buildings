@@ -30,16 +30,21 @@ pub(super) fn add(parts: &mut Parts, far: bool, x: [i32; 2], storey: i32, seed: 
         Material::Bars
     };
     match parts.design.balcony {
-        Balcony::Open | Balcony::Shared => {
+        Balcony::Open | Balcony::Shared(_) => {
             add_open(parts, (far, x, floor), (material, is_glazed), seed);
         }
         Balcony::Loggia => add_loggia(parts, (far, x, storey), (material, is_glazed), seed),
     }
 }
 
-/// The stretch of a balcony in front of the room at `front`. It goes on before the next room of the
-/// same flat; partitions stand between flats and at the ends of the building.
-pub(super) fn add_shared(parts: &mut Parts, front: &Front, section: i32, storey: i32) {
+/// The stretch of a balcony in front of the room at `front`, with a front of `material`. It goes on
+/// before the next room of the same flat if that has a balcony, too; elsewhere it ends at a wall.
+pub(super) fn add_shared(
+    parts: &mut Parts,
+    front: &Front,
+    (section, storey): (i32, i32),
+    material: Material,
+) {
     let depth = parts.design.balcony_depth;
     let start = parts.section_start(section);
     let [floor, next] = [0, 1].map(|s| parts.floor(storey + s));
@@ -48,16 +53,20 @@ pub(super) fn add_shared(parts: &mut Parts, front: &Front, section: i32, storey:
     parts.add(Material::Concrete, slab, 0);
 
     let flat = |front: &Front| parts.design.section.room(front.key).0;
+    let has_balcony = |front: &Front| parts.design.section.balconies.contains(front.key);
     let fronts = &parts.layout(section, storey).fronts;
-    let before = fronts
-        .iter()
-        .find(|f| f.far == front.far && f.run[1] + INNER == front.run[0]);
+    let beside = |end: i32, start: i32| {
+        let mut same_side = fronts.iter().filter(|f| f.far == front.far);
+        same_side.find(|f| f.run[1] == end || f.run[0] == start)
+    };
+    let before = beside(front.run[0] - INNER, i32::MIN).filter(|f| has_balcony(f));
+    let ends_here = beside(i32::MIN, front.run[1] + INNER).is_some_and(|f| !has_balcony(f));
     let mut partitions = Vec::new();
     if before.is_none_or(|f| flat(f) != flat(front)) {
         partitions.push([x[0], x[0] + INNER]);
         x[0] += INNER;
     }
-    if x[1] == parts.length() {
+    if ends_here || x[1] == parts.length() {
         partitions.push([x[1] - INNER, x[1]]);
         x[1] -= INNER;
     }
@@ -67,7 +76,7 @@ pub(super) fn add_shared(parts: &mut Parts, front: &Front, section: i32, storey:
         parts.add(Material::Concrete, wall, 0);
     }
     let railing = parts.outside(front.far, x, [floor, floor + PARAPET], [depth - 1, depth]);
-    parts.add(Material::Bars, railing, 0);
+    parts.add(material, railing, 0);
 }
 
 /// Front and sides of a balcony that hangs free, and the box tenants made of it if it is glazed.

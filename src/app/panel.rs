@@ -181,11 +181,12 @@ const fn next_number(number: u32) -> u32 {
 /// The register of all types beside the panel. A choice closes it.
 fn show_register(ctx: &egui::Context, options: &mut Options, open: &mut bool) {
     /// Where each part of the register starts, with its heading.
-    const PARTS: [(usize, &str); 4] = [
-        (0, "Soviet Union"),
-        (6, "East Germany"),
-        (10, "Poland, Latvia, Armenia"),
-        (14, "East Asia"),
+    const PARTS: [(usize, &str); 5] = [
+        (0, "Ukraine"),
+        (2, "Soviet Union"),
+        (8, "East Germany"),
+        (12, "Poland, Latvia, Armenia"),
+        (16, "East Asia"),
     ];
     /// Width of the register.
     const BOARD: f32 = 344.0;

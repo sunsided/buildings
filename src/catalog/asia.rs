@@ -64,6 +64,7 @@ use super::{Balcony, Cladding, Design, Roof, cm};
 use crate::paint::palette;
 use crate::plan::RoomKind::{Bath, Bedroom, Hall, Kitchen, Lift, Living, Stair};
 use crate::plan::SectionPlan;
+use crate::solids::Material;
 
 /// Two flats of type 2DK. `M` is the room on the side of the stairs, with the closet, `W` the toilet
 /// and washroom, `B` the bath, `D` the kitchen.
@@ -102,7 +103,7 @@ pub(super) fn danchi() -> Design {
         stair_bay: cm(101),
         cladding: Cladding::Cast,
         walls: &palette::DANCHI,
-        balcony: Balcony::Shared,
+        balcony: Balcony::Shared(Material::Bars),
         balcony_depth: cm(110),
         balconies_from: 0,
         roof: Roof::Parapet(4),

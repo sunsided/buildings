@@ -62,7 +62,7 @@ fn the_khrushchyovka_stays_as_it_is() {
 /// can tell about that.
 #[test]
 fn the_paint_of_the_khrushchyovka_stays_as_it_is() {
-    let building = Building::generate(Spec::default());
+    let building = Building::generate(Spec::usual(Kind::Khrushchyovka, 17));
     let zones = [
         Zone::Outside {
             section: 0,

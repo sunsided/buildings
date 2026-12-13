@@ -31,6 +31,8 @@ pub enum RoomKind {
     Bath,
     /// Kitchen in the middle of the house, without a window.
     InnerKitchen,
+    /// Storeroom of a flat, without a window.
+    Store,
     /// The cabin of a lift, waiting at every storey.
     Lift,
     /// A way through the house on the ground floor, open at both ends.
@@ -50,7 +52,12 @@ impl RoomKind {
     pub const fn is_lit(self) -> bool {
         !matches!(
             self,
-            Self::Stair | Self::InnerKitchen | Self::Lift | Self::Passage | Self::Tower
+            Self::Stair
+                | Self::InnerKitchen
+                | Self::Store
+                | Self::Lift
+                | Self::Passage
+                | Self::Tower
         )
     }
 }

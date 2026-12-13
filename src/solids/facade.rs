@@ -233,8 +233,8 @@ fn add_room_openings(parts: &mut Parts, front: &Front, section: i32, storey: i32
             out: 0,
             seed,
         });
-        if parts.design.balcony == Balcony::Shared {
-            balcony::add_shared(parts, front, section, storey);
+        if let Balcony::Shared(material) = parts.design.balcony {
+            balcony::add_shared(parts, front, (section, storey), material);
             return;
         }
 

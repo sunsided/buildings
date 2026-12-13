@@ -161,6 +161,12 @@ pub const AGGREGATE: [Ramp; 4] = [
     WALLS[1],
 ];
 
+/// Fine gravel on the panels of Kyiv: olive, sand.
+pub const KYIV: [Ramp; 2] = [
+    Ramp::new([0x6f_6a58, 0x86_806b, 0x9c_957e, 0xaf_a890, 0xc3_bda6]),
+    AGGREGATE[1],
+];
+
 /// Small tiles of Moscow towers: white, pale blue, sand.
 pub const TILES_MOSCOW: [Ramp; 3] = [
     Ramp::new([0x93_9a9f, 0xae_b4b6, 0xc6_cac9, 0xd8_dad6, 0xe8_e8e2]),

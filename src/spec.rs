@@ -5,6 +5,10 @@ use std::ops::RangeInclusive;
 /// A building type of the catalogue.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
+    /// The tall panel block of Kyiv, with stairwells that stand out.
+    Kt,
+    /// Five-storey panel block of series 1-464 as built in Kyiv.
+    Khrushchivka,
     /// Five-storey panel block of series 1-464, the typical "Khrushchyovka".
     Khrushchyovka,
     /// Nine-storey panel block of series 1-515/9 with a lift, a "Brezhnevka".
@@ -43,7 +47,9 @@ pub enum Kind {
 
 impl Kind {
     /// Every type, in catalogue order.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 19] = [
+        Self::Kt,
+        Self::Khrushchivka,
         Self::Khrushchyovka,
         Self::Brezhnevka,
         Self::Stalinka,
@@ -67,6 +73,8 @@ impl Kind {
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
+            Self::Kt => "KT",
+            Self::Khrushchivka => "Khrushchivka",
             Self::Khrushchyovka => "Khrushchyovka",
             Self::Brezhnevka => "Brezhnevka",
             Self::Stalinka => "Stalinka",
@@ -91,6 +99,8 @@ impl Kind {
     #[must_use]
     pub const fn origin(self) -> &'static str {
         match self {
+            Self::Kt => "Series 111-161, Kyiv, from 1975",
+            Self::Khrushchivka => "Series 1-464, Kyiv, 1960s",
             Self::Khrushchyovka => "Series 1-464, Soviet Union, from 1960",
             Self::Brezhnevka => "Series 1-515/9, Soviet Union, 1970s",
             Self::Stalinka => "Brick and stucco, Soviet Union, until 1950s",
@@ -129,7 +139,7 @@ impl Kind {
             Self::RingHouse => 26,
             Self::Falowiec => 5,
             Self::FrankfurterTor => 1,
-            Self::HdbSlab => 2,
+            Self::Kt | Self::HdbSlab => 2,
             Self::Stalinka
             | Self::Kommunalka
             | Self::P44
@@ -253,6 +263,6 @@ impl Spec {
 
 impl Default for Spec {
     fn default() -> Self {
-        Self::usual(Kind::Khrushchyovka, 17)
+        Self::usual(Kind::Kt, 17)
     }
 }

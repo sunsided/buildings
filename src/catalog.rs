@@ -5,12 +5,14 @@ use crate::bend::Bend;
 use crate::noise;
 use crate::paint::palette::{Ramp, WALLS};
 use crate::plan::{self, SectionPlan};
+use crate::solids::Material;
 use crate::spec::{Kind, Spec};
 use crate::units::{PER_METRE, float, id};
 
 mod asia;
 mod gdr;
 mod khrushchyovka;
+mod kyiv;
 mod layouts;
 mod regional;
 mod soviet;
@@ -41,8 +43,9 @@ pub enum Balcony {
     Open,
     /// Stacked between walls as high as the storey.
     Loggia,
-    /// One along all rooms of a flat, with a partition to the neighbours and a railing of bars.
-    Shared,
+    /// One along neighbouring rooms of a flat, between walls as high as the storey, with a front of
+    /// this material.
+    Shared(Material),
 }
 
 /// How the top of the facade ends.
@@ -143,6 +146,8 @@ impl Design {
     #[must_use]
     pub fn of(spec: Spec) -> Self {
         match spec.kind {
+            Kind::Kt => kyiv::kt(spec.seed),
+            Kind::Khrushchivka => kyiv::khrushchivka(),
             Kind::Khrushchyovka => khrushchyovka::design(),
             Kind::Brezhnevka => soviet::brezhnevka(),
             Kind::Stalinka => soviet::stalinka(spec.seed),
