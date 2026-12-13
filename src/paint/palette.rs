@@ -1,6 +1,7 @@
 //! The colours everything is painted with: short ramps from dark to light, as a pixel artist
 //! would set them up, with shadows leaning to blue and lights to yellow.
 
+use super::part::Slot;
 use crate::units::{cell, index};
 
 /// An sRGB colour.
@@ -13,6 +14,13 @@ impl Rgb {
     pub const fn hex(code: u32) -> Self {
         let [_, r, g, b] = code.to_be_bytes();
         Self([r, g, b])
+    }
+
+    /// What [`super::OPEN`] describes, if this is a shade of [`Ramp::open`].
+    pub(super) fn open_code(self) -> Option<u8> {
+        let Self([r, g, b]) = self;
+
+        (r == 255 && g == 0).then_some(b)
     }
 
     /// The colour darkened to `share` (`0.0..=1.0`) of its values.
@@ -58,6 +66,38 @@ impl Ramp {
         }
 
         Self(shades)
+    }
+
+    /// Stands for the paint that each copy of a part brings along: no real colours, see
+    /// [`Rgb::open_code`].
+    pub(super) const fn open(slot: Slot) -> Self {
+        let first = slot as u8 * 5 + 1;
+
+        Self([
+            Rgb([255, 0, first]),
+            Rgb([255, 0, first + 1]),
+            Rgb([255, 0, first + 2]),
+            Rgb([255, 0, first + 3]),
+            Rgb([255, 0, first + 4]),
+        ])
+    }
+
+    /// Its colours, dark to light.
+    #[must_use]
+    pub const fn shades(&self) -> [Rgb; 5] {
+        self.0
+    }
+
+    /// The shades of a cloth: behind glass in its folds, then between them, and the cloth itself.
+    pub(super) fn cloth(cloth: Rgb) -> Self {
+        let [fold, open] = [0.38, 0.18].map(|share| cloth.mix(Rgb::hex(0x1d_2430), share));
+
+        Self([fold, open, cloth, cloth, cloth])
+    }
+
+    /// The same, `steps` shades darker.
+    pub(super) fn darker(self, steps: usize) -> Self {
+        Self(std::array::from_fn(|i| self.0[i.saturating_sub(steps)]))
     }
 
     /// The shade nearest to `level`, from 0 (dark) to 4 (light). Never in between, which is what
@@ -153,6 +193,13 @@ pub const TENEMENT: [Ramp; 3] = [
 pub const WHITEWASH: [Ramp; 2] = [
     Ramp::new([0x8b_9093, 0xa8_acac, 0xc1_c4c1, 0xd5_d6d0, 0xe6_e5dd]),
     WALLS[1],
+];
+
+/// Sprayed coats of Japanese estates: off-white, cream, pale grey.
+pub const DANCHI: [Ramp; 3] = [
+    Ramp::new([0x93_9490, 0xae_aea8, 0xc7_c6be, 0xd9_d7cd, 0xe8_e5da]),
+    WALLS[1],
+    Ramp::new([0x83_898d, 0x9c_a1a3, 0xb3_b6b5, 0xc5_c7c3, 0xd6_d6d0]),
 ];
 
 /// White and brown grit of Riga's estates.

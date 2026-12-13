@@ -82,7 +82,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         }
     }
 
-    let lit = color * scene_light(in.world, vec3<f32>(0.0, 1.0, 0.0));
+    let up = vec3<f32>(0.0, 1.0, 0.0);
+    let lit = color * (scene_light(in.world, up) + lamp(in.world, up));
     // Fade before the land ends.
     let away = distance(in.world, scene.eye_time.xyz);
     let faded = smoothstep(in.color.a * 0.15, in.color.a, away);

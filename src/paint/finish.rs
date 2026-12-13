@@ -5,13 +5,16 @@
 //! in every look.
 
 use super::palette::{self, CHALK, CONCRETE, ENAMELS, Ramp, Rgb, WOOD};
+use super::part::{self, Slot};
 use super::{Texel, cladding, facade, inside, window};
+use crate::building::Building;
 use crate::catalog::Cladding;
 use crate::noise;
 use crate::plan::RoomKind;
 use crate::solids::Material;
 use crate::spec::Wear;
 use crate::units::{Dir, Rect};
+use glam::IVec3;
 
 /// The patterns `detail.wgsl` can draw. The numbers are shared with it.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -97,6 +100,8 @@ pub struct Finish {
     pub wear: Wear,
     /// The rectangle the pattern is fitted to, on the surface's plane in building units.
     pub frame: Rect,
+    /// Where patterns that run on across boxes are measured from.
+    start: [i32; 2],
 }
 
 impl Finish {
@@ -110,8 +115,7 @@ impl Finish {
             Material::Leaf => leaf(t),
             Material::Stair => Self::new(t, Pattern::Stair, CONCRETE).accents(CHALK, CHALK),
             Material::Wood => {
-                let paint = noise::pick(t.solid.seed, &ENAMELS);
-                Self::new(t, Pattern::Slats, paint).accents(WOOD, WOOD)
+                Self::new(t, Pattern::Slats, facade::slats_paint(t)).accents(WOOD, WOOD)
             }
             _ if t.room.is_some() => room(t),
             Material::Facade | Material::Inner => wall(t),
@@ -144,8 +148,9 @@ impl Finish {
     fn new(t: &Texel, pattern: Pattern, ramp: Ramp) -> Self {
         let bounds = t.solid.bounds;
         let [u, v] = t.dir.tangents();
+        let origin = t.part.map_or(IVec3::ZERO, |part| part.origin);
 
-        Self {
+        let finish = Self {
             pattern,
             shades: [1.0, 2.0, 3.0].map(|level| ramp.at(level)),
             accents: [Rgb([0; 3]); 2],
@@ -156,7 +161,25 @@ impl Finish {
                 min: [bounds.min[u], bounds.min[v]],
                 max: [bounds.max[u], bounds.max[v]],
             },
+            start: [origin[u], origin[v]],
+        };
+        // A shared part does not know how far its boxes go on beyond it.
+        if t.part.is_some() && !part::is_fixture(t.solid.material) {
+            return finish.endless();
         }
+
+        finish
+    }
+
+    /// Which of its colours each copy of a shared part brings along: one more than the [`Slot`] of
+    /// the shades, then of both accents, as digits to the base 5; 0 for a colour of its own.
+    ///
+    /// [`Slot`]: super::part::Slot
+    pub(crate) fn open(&self) -> u8 {
+        let [shades, first, second] = [self.shades[0], self.accents[0], self.accents[1]]
+            .map(|colour| colour.open_code().map_or(0, |code| (code - 1) / 5 + 1));
+
+        shades + 5 * first + 25 * second
     }
 
     /// With the medium shades of two more colours.
@@ -180,8 +203,8 @@ impl Finish {
     /// Running on across all boxes, measured from the height (or depth) `origin`.
     fn above(self, origin: i32) -> Self {
         let frame = Rect {
-            min: [0, origin],
-            max: [4096, origin + 4096],
+            min: [self.start[0], self.start[1] + origin],
+            max: [self.start[0] + 4096, self.start[1] + origin + 4096],
         };
 
         Self { frame, ..self }
@@ -191,7 +214,7 @@ impl Finish {
 /// The outer wall, as its cladding has it.
 fn wall(t: &Texel) -> Finish {
     let ramp = facade::wall_paint(t);
-    let seed = t.building.spec.seed;
+    let seed = t.seed();
     let coat = |pattern| Finish::new(t, pattern, ramp).accents(CONCRETE, palette::BRICK);
     match t.building.design.cladding {
         Cladding::Panels => panel(t),
@@ -211,6 +234,12 @@ fn wall(t: &Texel) -> Finish {
 
             finish
         }
+        Cladding::Cast => Finish {
+            seed,
+            // Where it flakes there is concrete below, not brick.
+            ..coat(Pattern::Stucco).accents(CONCRETE, CONCRETE)
+        }
+        .endless(),
         Cladding::Brick => coat(Pattern::Brick).endless(),
         Cladding::Ceramic => coat(Pattern::Ceramic).endless(),
         Cladding::Tuff => Finish {
@@ -224,22 +253,31 @@ fn wall(t: &Texel) -> Finish {
 /// A wall panel: every panel was cast on a different day.
 fn panel(t: &Texel) -> Finish {
     let ramp = facade::wall_paint(t);
-    let frame = facade::panel_frame(t);
-    let place = glam::IVec3::new(frame.min[0], frame.min[1], t.dir.step().x + 2);
+    let finish = Finish::new(t, Pattern::Panel, ramp);
+    let mut frame = facade::panel_frame(t);
+    let place = IVec3::new(frame.min[0], frame.min[1], t.dir.step().x + 2);
+    for corner in [&mut frame.min, &mut frame.max] {
+        *corner = [0, 1].map(|i| corner[i] + finish.start[i]);
+    }
+
+    Finish {
+        seed: noise::at(noise::mix(t.seed(), 31), place),
+        frame,
+        ..finish
+            .accents(CONCRETE, CONCRETE)
+            .details([u8::from(is_painted(t.building)), 0])
+    }
+}
+
+/// Whether the panels of `building` are painted rather than covered with grit.
+pub(crate) fn is_painted(building: &Building) -> bool {
     let bare = [
         palette::WALLS[0],
         palette::AGGREGATE[1],
         palette::AGGREGATE[2],
     ];
-    let painted = !bare.contains(&ramp);
 
-    Finish {
-        seed: noise::at(noise::mix(t.building.spec.seed, 31), place),
-        frame,
-        ..Finish::new(t, Pattern::Panel, ramp)
-            .accents(CONCRETE, CONCRETE)
-            .details([u8::from(painted), 0])
-    }
+    !bare.contains(&facade::own_wall_paint(building))
 }
 
 /// Windows and outer doors; their narrow sides are plain wood.
@@ -252,8 +290,9 @@ fn glazed(t: &Texel) -> Finish {
     let (curtain, cloth) = window::curtain(t);
     let hung = |pattern, first| {
         let finish = Finish::new(t, pattern, frame).details([first, curtain]);
+        let cloth = t.paint(Slot::Cloth, || Ramp::cloth(cloth));
         Finish {
-            accents: [cloth, CHALK.at(3.0)],
+            accents: [cloth.at(3.0), CHALK.at(3.0)],
             ..finish
         }
     };

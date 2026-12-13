@@ -2,6 +2,10 @@
 
 use game_toolkit::prelude::{Graphics, MaterialDesc, MaterialId};
 
+use crate::paint::palette::Ramp;
+use crate::paint::{OPEN, Rgb, part};
+use crate::spec::Look;
+
 /// The materials of everything in view.
 #[derive(Copy, Clone, Debug)]
 pub(super) struct Materials {
@@ -15,11 +19,10 @@ pub(super) struct Materials {
     pub sky: MaterialId,
 }
 
-/// What the two surface shaders of the detailed look share, with one of them.
+/// What the surface shaders of the detailed look share, with one more file.
 macro_rules! detail {
     ($own:literal) => {
         concat!(
-            include_str!("../rooms.wgsl"),
             include_str!("../noise.wgsl"),
             include_str!("../sky_fine.wgsl"),
             include_str!("../detail.wgsl"),
@@ -28,9 +31,29 @@ macro_rules! detail {
     };
 }
 
+/// The same for buildings with meshes of their own.
+macro_rules! detail_own {
+    ($own:literal) => {
+        concat!(
+            include_str!("../rooms.wgsl"),
+            include_str!("../pattern.wgsl"),
+            include_str!("../night.wgsl"),
+            include_str!("../lamp.wgsl"),
+            include_str!("../detail_own.wgsl"),
+            detail!($own)
+        )
+    };
+}
+
 /// Keeps the sun out of closed windows.
 pub(super) const BLIND: &str =
     concat!(include_str!("../rooms.wgsl"), include_str!("../blind.wgsl"));
+
+/// The same for parts that many buildings share.
+const PART_BLIND: &str = concat!(
+    include_str!("../closed.wgsl"),
+    include_str!("../blind.wgsl")
+);
 
 /// The sources of a set of materials.
 struct Sources {
@@ -47,6 +70,10 @@ struct Sources {
 /// Solid and open surfaces made of texels.
 const PAINTED: &str = concat!(
     include_str!("../rooms.wgsl"),
+    include_str!("../pattern.wgsl"),
+    include_str!("../night.wgsl"),
+    include_str!("../lamp.wgsl"),
+    include_str!("../own.wgsl"),
     include_str!("../surface.wgsl")
 );
 
@@ -54,27 +81,110 @@ const PAINTED: &str = concat!(
 const PIXELS: Sources = Sources {
     solid: PAINTED,
     open: PAINTED,
-    ground: include_str!("../ground.wgsl"),
-    sky: include_str!("../sky.wgsl"),
+    ground: concat!(include_str!("../lamp.wgsl"), include_str!("../ground.wgsl")),
+    sky: concat!(include_str!("../night.wgsl"), include_str!("../sky.wgsl")),
 };
 
 /// Everything computed per pixel.
 const DETAILED: Sources = Sources {
-    solid: detail!("../detail_solid.wgsl"),
-    open: detail!("../detail_open.wgsl"),
+    solid: detail_own!("../detail_solid.wgsl"),
+    open: detail_own!("../detail_open.wgsl"),
     ground: concat!(
         include_str!("../noise.wgsl"),
+        include_str!("../lamp.wgsl"),
         include_str!("../ground_fine.wgsl")
     ),
     sky: concat!(
+        include_str!("../night.wgsl"),
         include_str!("../noise.wgsl"),
         include_str!("../sky_fine.wgsl"),
         "@fragment fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let dir = normalize(in.world - scene.eye_time.xyz);
-            return vec4<f32>(sky_fine(dir, 6) * daylight(in.params.x), 1.0);
+            // At night there are too few shades for an even glow: grains hide the steps.
+            let grain = (hash_cell(in.clip.xy).x - 0.5) * 0.0016 * night();
+            let color = sky_fine(dir, 6, length(fwidth(dir)) * 0.6) + grain;
+            return vec4<f32>(color * daylight(in.params.x), 1.0);
         }"
     ),
 };
+
+/// The sources for solid and open surfaces of parts that copies bring their own colours to.
+fn part_sources(look: Look) -> [String; 2] {
+    let ramps = part::ramps();
+    let shades = ramps.iter().flat_map(Ramp::shades);
+    let colours: Vec<String> = shades
+        .map(|Rgb(rgb)| {
+            let [r, g, b] = rgb.map(linear);
+            format!("vec3<f32>({r:.6}, {g:.6}, {b:.6})")
+        })
+        .collect();
+    let palette = format!(
+        "const OPEN: i32 = {OPEN};\nconst RAMPS = array({});\n",
+        colours.join(", ")
+    );
+    let shared = [
+        &palette,
+        include_str!("../closed.wgsl"),
+        include_str!("../pattern.wgsl"),
+        include_str!("../night.wgsl"),
+        include_str!("../lamp.wgsl"),
+    ]
+    .concat();
+    if look == Look::Detailed {
+        let detail = detail!("../detail_kit.wgsl");
+        return [
+            include_str!("../detail_solid.wgsl"),
+            include_str!("../detail_open.wgsl"),
+        ]
+        .map(|own| [&shared, detail, own].concat());
+    }
+
+    let painted = [
+        &shared,
+        include_str!("../kit.wgsl"),
+        include_str!("../surface.wgsl"),
+    ]
+    .concat();
+    [painted.clone(), painted]
+}
+
+/// The light that an sRGB component stands for.
+fn linear(component: u8) -> f32 {
+    let c = f32::from(component) / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// The materials of parts that many buildings share.
+#[derive(Copy, Clone, Debug)]
+pub(super) struct Parts {
+    /// Solid surfaces.
+    pub solid: MaterialId,
+    /// Windows and railings, which cast no shadows.
+    pub open: MaterialId,
+    /// Only casts the shadows of windows.
+    pub blind: MaterialId,
+}
+
+impl Parts {
+    /// Compile them for `look`.
+    pub fn new(gfx: &mut Graphics, look: Look) -> Self {
+        let [solid, open] = part_sources(look);
+        let solid = MaterialDesc::new("part solid", &solid).with_texture();
+        let open = MaterialDesc::new("part open", &open)
+            .with_texture()
+            .with_casts_shadows(false);
+
+        Self {
+            solid: gfx.create_material(&solid),
+            open: gfx.create_material(&open),
+            blind: gfx.create_material(&MaterialDesc::new("part blind", PART_BLIND)),
+        }
+    }
+}
 
 impl Materials {
     /// Surfaces made of texels, under a drawn sky.
@@ -137,6 +247,13 @@ mod tests {
     #[test]
     fn all_shaders_compile() {
         check("blind", BLIND, false);
+        check("lantern", include_str!("../lantern.wgsl"), false);
+        check("part blind", PART_BLIND, false);
+        for look in [Look::Painted, Look::Detailed] {
+            for source in part_sources(look) {
+                check(&format!("part {look:?}"), &source, true);
+            }
+        }
         for (look, sources) in [("pixels", PIXELS), ("detailed", DETAILED)] {
             check(&format!("{look} solid"), sources.solid, true);
             check(&format!("{look} open"), sources.open, true);

@@ -18,7 +18,7 @@ pub(super) fn mirrored(side: &[i32], stair: i32) -> Vec<i32> {
 
 /// The legend of a symmetric section: `rooms` with their flats, then their mirror images in the
 /// flats `flats + 1 - flat`, then the shared spaces.
-fn legend(rooms: &[(char, u8, RoomKind)], flats: u8) -> Vec<(char, u8, RoomKind)> {
+pub(super) fn legend(rooms: &[(char, u8, RoomKind)], flats: u8) -> Vec<(char, u8, RoomKind)> {
     let shared = [
         ('S', 0, Stair),
         ('E', 0, Lift),

@@ -88,6 +88,7 @@ mod tests {
         };
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn threads_make_what_was_asked_for_last() {
         check_workshop!(threads::Workshop::new());

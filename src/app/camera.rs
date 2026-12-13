@@ -4,6 +4,7 @@ use game_toolkit::prelude::{Camera3D, Context, Key, MouseButton};
 use glam::{Vec2, Vec3};
 
 use super::options::Options;
+use super::weather::Conditions;
 use crate::building::Building;
 use crate::units::{float, metres};
 use crate::walk::{EYE, Walker};
@@ -12,9 +13,6 @@ use crate::walk::{EYE, Walker};
 const STEEPEST: f32 = 1.5;
 /// Field of view while circling, from top to bottom in degrees.
 const CIRCLING: f32 = 42.0;
-/// The largest radius in which shadows are still crisp enough, in metres: their map has the same
-/// number of texels for any.
-const CRISP_SHADOWS: f32 = 150.0;
 /// Walking speed, in metres per second.
 const WALK: f32 = 1.9;
 /// Running speed, in metres per second.
@@ -34,8 +32,10 @@ pub(super) struct View {
     eyes: f32,
     /// The mouse is captured for looking around.
     captured: bool,
-    /// See [`shadows`].
-    shadows: (Vec3, f32),
+    /// The flashlight is on.
+    lamp: bool,
+    /// See [`extent`].
+    extent: Vec2,
 }
 
 /// A camera circling a point.
@@ -77,14 +77,15 @@ impl View {
             eyes: walker.feet.y + EYE,
             walker,
             captured: false,
-            shadows: shadows(building),
+            lamp: false,
+            extent: extent(building),
         }
     }
 
     /// Another building has taken the place of the last.
     pub fn move_to(&mut self, building: &Building) {
         self.orbit.centre = centre(building);
-        self.shadows = shadows(building);
+        self.extent = extent(building);
         let overview = overview(building);
         if (overview - self.orbit.overview).abs() > 1.0 {
             self.orbit.distance = overview;
@@ -140,16 +141,24 @@ impl View {
             .storey
     }
 
+    /// Where the flashlight is and a point it shines at, if it is on: one carries it at the eye.
+    pub fn lamp(&self) -> Option<[Vec3; 2]> {
+        let eye = self.walker.feet.with_y(self.eyes);
+
+        (self.walking && self.lamp).then(|| [eye, eye + gaze_direction(self.gaze)])
+    }
+
     /// The middle and radius, in metres, of the part with shadows. Beyond it the sun shines through
     /// everything, so it holds the whole building wherever one stands, unless that is too long.
-    pub fn focus(&self) -> (Vec3, f32) {
-        let (_, radius) = self.shadows;
-        if radius <= CRISP_SHADOWS {
-            self.shadows
+    pub fn focus(&self, weather: &Conditions) -> (Vec3, f32) {
+        let crisp = weather.crisp();
+        let (middle, radius) = shadows(self.extent, weather.sun_height());
+        if radius <= crisp {
+            (middle, radius)
         } else if self.walking {
-            (self.walker.feet, CRISP_SHADOWS)
+            (self.walker.feet, crisp)
         } else {
-            let radius = self.orbit.distance.clamp(CRISP_SHADOWS, radius);
+            let radius = self.orbit.distance.clamp(crisp, radius);
             (self.orbit.centre, radius)
         }
     }
@@ -157,6 +166,10 @@ impl View {
     /// Move by mouse and keyboard.
     pub fn update(&mut self, ctx: &Context, building: &Building, dt: f32) {
         if self.walking {
+            if ctx.input.key_pressed(Key::KeyF) {
+                self.lamp = !self.lamp;
+            }
+
             self.look(ctx);
             self.ride(ctx, building);
             self.step(ctx, building, dt);
@@ -311,10 +324,8 @@ fn overview(building: &Building) -> f32 {
     (reach * 2.07).max(metres(building.crown()) * 1.7 + 12.0)
 }
 
-/// The middle and radius, in metres, of what holds `building` and its shadow on the ground, seen from
-/// the sun of any [`Weather`](super::weather::Weather), which stands about 36 degrees high. The middle
-/// lies below the ground, as the shadow reaches further than the building.
-fn shadows(building: &Building) -> (Vec3, f32) {
+/// How far `building` reaches from the middle in plan, and its height, in metres.
+fn extent(building: &Building) -> Vec2 {
     let corners = building.solids.iter().flat_map(|solid| {
         let [low, high] = solid.bounds.corners();
         let ends = [
@@ -328,9 +339,23 @@ fn shadows(building: &Building) -> (Vec3, f32) {
     let (reach, height) = corners.fold((0.0_f32, 0.0_f32), |(reach, height), p| {
         (reach.max(Vec2::new(p.x, p.z).length()), height.max(p.y))
     });
+
+    Vec2::new(reach, height)
+}
+
+/// The middle and radius, in metres, of what holds a building of that [`extent`] and its shadow on the
+/// ground, whatever side the light comes from. `sun` is the height of the sun or moon, relative to its
+/// distance in plan. The middle lies below the ground, as the shadow reaches further than the
+/// building.
+fn shadows(extent: Vec2, sun: f32) -> (Vec3, f32) {
+    let [reach, height] = extent.to_array();
+    let light = Vec2::new(1.0, sun).normalize();
+    // Along the light from the top of the building, and to the end of its shadow.
+    let above = 1.5 * light.y;
+    let below = 1.0 / light.y - above;
     // Sideways, along the light and across it. The map is a box, so no corner needs all three.
-    let along = reach.mul_add(0.82, height * 0.9);
-    let across = reach.mul_add(0.62, height * 1.25);
+    let along = reach.mul_add(light.x, height * above.max(below));
+    let across = reach.mul_add(light.y, height * 1.5 * light.x);
 
     (Vec3::Y * height * -0.5, reach.max(along).max(across))
 }
@@ -351,7 +376,7 @@ fn visitor(building: &Building) -> Walker {
 
 #[cfg(test)]
 mod tests {
-    use super::super::weather::Weather;
+    use super::super::weather::{Time, Weather};
     use super::*;
     use crate::spec::{Kind, Spec};
 
@@ -368,14 +393,13 @@ mod tests {
     fn whole_buildings_and_their_shadows_are_mapped() {
         for kind in Kind::ALL {
             let building = Building::generate(Spec::usual(kind, 17));
-            let area = shadows(&building);
-            assert!(area.1 <= CRISP_SHADOWS, "{kind:?}: {area:?}");
-
-            for (weather, turn) in Weather::ALL
+            let skies = Weather::ALL
                 .into_iter()
-                .flat_map(|w| [0.0, 0.2, 0.62].map(|t| (w, t)))
-            {
-                let light = weather.lights(turn, area).directional;
+                .flat_map(|w| Time::ALL.map(|time| w.at(time)));
+            for (weather, turn) in skies.flat_map(|w| [0.0, 0.2, 0.62].map(|t| (w.clone(), t))) {
+                let area = shadows(extent(&building), weather.sun_height());
+                assert!(area.1 <= weather.crisp(), "{kind:?}: {area:?}");
+                let light = weather.lights(turn, area, None).directional;
                 let sun = light.map_or(Vec3::Y, |l| Vec3::from(l.direction).normalize());
                 for corner in building.solids.iter().flat_map(|s| s.bounds.corners()) {
                     let p = building.bend.to_world(corner);

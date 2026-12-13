@@ -5,6 +5,7 @@
 use crate::units::IBox;
 
 mod balcony;
+mod bay;
 pub mod facade;
 pub mod inside;
 pub mod playground;

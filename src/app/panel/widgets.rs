@@ -429,8 +429,8 @@ fn add_sign(ui: &egui::Ui, at: Pos2, plus: bool, color: Color32) {
     }
 }
 
-/// A slider moving the sun around the sky; `turn` is 0 to 1.
-pub(super) fn sun(ui: &egui::Ui, rect: Rect, turn: &mut f32) {
+/// A slider moving the sun, or the moon, around the sky; `turn` is 0 to 1.
+pub(super) fn sun(ui: &egui::Ui, rect: Rect, is_moon: bool, turn: &mut f32) {
     let response = ui.interact(rect, ui.scope_id().with("sun"), Sense::click_and_drag());
     let response = response.on_hover_cursor(CursorIcon::Grab);
     let track = rect.shrink2(vec2(10.0, 0.0));
@@ -445,7 +445,12 @@ pub(super) fn sun(ui: &egui::Ui, rect: Rect, turn: &mut f32) {
         *turn = (*turn + step * 0.04).clamp(0.0, 1.0);
     }
 
-    response.widget_info(|| WidgetInfo::slider(true, f64::from(*turn), "Sun"));
+    let (name, color) = if is_moon {
+        ("Moon", theme::MOON)
+    } else {
+        ("Sun", theme::SUN)
+    };
+    response.widget_info(|| WidgetInfo::slider(true, f64::from(*turn), name));
     let painter = ui.painter();
     let trough = Rect::from_center_size(rect.center(), vec2(rect.width(), 6.0));
     painter.rect_filled(trough, CornerRadius::same(3), theme::OIL_PAINT_DEEP);
@@ -455,13 +460,13 @@ pub(super) fn sun(ui: &egui::Ui, rect: Rect, turn: &mut f32) {
     } else {
         0.0
     };
-    for i in 0..8_u8 {
+    for i in 0..if is_moon { 0 } else { 8_u8 } {
         let ray = egui::Vec2::angled(f32::from(i) * std::f32::consts::FRAC_PI_4);
         let ends = [at + ray * (8.5 + grown), at + ray * (12.0 + grown)];
-        painter.line_segment(ends, Stroke::new(1.5, theme::SUN));
+        painter.line_segment(ends, Stroke::new(1.5, color));
     }
 
-    painter.circle_filled(at, 6.5 + grown, theme::SUN);
+    painter.circle_filled(at, 6.5 + grown, color);
     focus_ring(ui, &response, rect);
 }
 

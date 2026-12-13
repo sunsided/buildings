@@ -130,7 +130,7 @@ fn openness(uv: vec2<f32>) -> f32 {
 // bounced between the walls.
 fn around(n: vec3<f32>, inside: bool) -> vec3<f32> {
     if inside {
-        return vec3<f32>(0.98, 0.94, 0.86) * (0.66 + 0.10 * n.y + 0.06 * abs(n.x));
+        return vec3<f32>(0.98, 0.94, 0.86) * indoors() * (0.66 + 0.10 * n.y + 0.06 * abs(n.x));
     }
     let ground = scene.ambient.rgb * 0.30 + scene.dir_color.rgb * vec3<f32>(0.070, 0.072, 0.045);
     return mix(ground, scene.ambient.rgb * 1.08, 0.5 + 0.5 * n.y);
@@ -184,6 +184,7 @@ fn draw(in: VsOut) -> vec4<f32> {
     let adapted = 2.0 * (in.color.x - select(0.0, 1.0, s.inside));
     let bright = daylight(adapted);
     s.open = is_open(in.color.xyz, in.params);
+    s = tinted(s, number, in.params);
     let look = surface(s, kind, flat_normal.y);
 
     let n = normalize(flat_normal - u * look.slope.x - v * look.slope.y);
@@ -210,12 +211,17 @@ fn draw(in: VsOut) -> vec4<f32> {
         let mirror = 0.09 + 0.91 * pow(1.0 - max(dot(m, eye), 0.0), 5.0);
         let r = reflect(-eye, m);
         var seen = scene.ambient.rgb * vec3<f32>(0.24, 0.27, 0.18);
-        if r.y > 0.0 { seen = sky_fine(normalize(r), 4); }
+        if r.y > 0.0 { seen = sky_fine(normalize(r), 4, 0.0); }
         let day = scene.ambient.rgb * 0.75 * bright * free + sun * max(dot(flat_normal, toward), 0.0) * 0.6;
-        let back = look.behind * mix(vec3<f32>(0.34), day, look.cloth);
+        let back = look.behind * mix(vec3<f32>(0.34) * indoors(), day, look.cloth);
         let glass = mix(back, seen * bright * (0.4 + 0.6 * free), mirror);
         color = mix(color, glass, look.glass);
     }
+    var lamps = lamp(in.world, n);
+    // Without shadows they would shine through the walls into rooms.
+    if !s.inside { lamps += lanterns(in.world, n) * bright; }
+    color += look.color * lamps * mix(1.0, free, 0.3) * (1.0 - 0.6 * look.glass);
     let haze = scene.fog.rgb * bright;
-    return vec4<f32>(mix(rolled(color), haze, scene_fog_amount(in.world)), look.cover);
+    let fog = scene_fog_amount(in.world) * misty(s.inside);
+    return vec4<f32>(mix(rolled(color), haze, fog), look.cover);
 }

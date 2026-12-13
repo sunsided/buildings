@@ -1,8 +1,11 @@
 //! What the user can choose, and how a start state is given: on the command line or in the
 //! page's address, as `name=value` pairs.
 
-use super::weather::Weather;
+use super::weather::{Time, Weather};
 use crate::spec::{Kind, Look, Spec, Wear};
+
+/// More buildings than this nobody needs to see before there are levels of detail.
+const MOST_COPIES: u32 = 400;
 
 /// The state of all controls.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -15,7 +18,9 @@ pub(super) struct Options {
     pub coarse: bool,
     /// Light and air.
     pub weather: Weather,
-    /// Where the sun stands, 0 to 1 around the sky.
+    /// Day or night.
+    pub time: Time,
+    /// Where the sun or moon stands, 0 to 1 around the sky.
     pub sun: f32,
     /// On foot rather than flying around.
     pub walking: bool,
@@ -24,6 +29,9 @@ pub(super) struct Options {
     /// Where one looks from at the start: yaw and pitch in degrees, then the distance in metres.
     /// Without a choice, from where the whole building is in view.
     pub view: Option<[f32; 3]>,
+    /// How many buildings there are, drawn from shared parts; 0 for a single one with its own
+    /// meshes.
+    pub copies: u32,
     /// Where one starts walking: `x`, `y` and `z` in building units.
     pub at: Option<[f32; 3]>,
 }
@@ -35,10 +43,12 @@ impl Default for Options {
             look: Look::default(),
             coarse: true,
             weather: Weather::default(),
+            time: Time::default(),
             sun: 0.62,
             walking: false,
             panel: true,
             view: None,
+            copies: 0,
             at: None,
         }
     }
@@ -105,9 +115,14 @@ impl Options {
                 let same = |w: &Weather| w.name().eq_ignore_ascii_case(value);
                 self.weather = Weather::ALL.into_iter().find(same)?;
             }
+            "time" => {
+                let same = |t: &Time| t.name().eq_ignore_ascii_case(value);
+                self.time = Time::ALL.into_iter().find(same)?;
+            }
             "sun" => self.sun = number(value)?.rem_euclid(1.0),
             "walk" => self.walking = switch(value)?,
             "panel" => self.panel = switch(value)?,
+            "copies" => self.copies = value.parse().ok().filter(|n| *n <= MOST_COPIES)?,
             "view" => self.view = Some(triple(value)?),
             "at" => self.at = Some(triple(value)?),
             _ => return None,
@@ -176,6 +191,20 @@ mod tests {
         assert_eq!(options.set("walk", "1"), Some(()));
         assert_eq!(options.set("walk", "true"), None);
         assert!(options.walking);
+    }
+
+    #[test]
+    fn the_time_is_day_or_night() {
+        assert_eq!(Options::parse("").time, Time::Day);
+        assert_eq!(Options::parse("time=night").time, Time::Night);
+        assert_eq!(Options::parse("time=noon").time, Time::Day);
+    }
+
+    #[test]
+    fn there_are_not_too_many_copies() {
+        assert_eq!(Options::parse("").copies, 0);
+        assert_eq!(Options::parse("copies=25").copies, 25);
+        assert_eq!(Options::parse("copies=100000").copies, 0);
     }
 
     #[test]

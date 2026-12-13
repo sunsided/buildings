@@ -1,7 +1,7 @@
 //! The roof and what stands on it.
 
 use crate::building::Parts;
-use crate::catalog::Roof;
+use crate::catalog::{Cladding, Roof};
 use crate::noise;
 use crate::plan::OUTER;
 use crate::solids::Material;
@@ -108,10 +108,14 @@ fn add_shafts(parts: &mut Parts, section: i32, level: i32) {
     let start = parts.section_start(section);
     let length = parts.design.section.length();
     let z = parts.depth() / 2;
+    let material = match parts.design.cladding {
+        Cladding::Cast => Material::Concrete,
+        _ => Material::Brick,
+    };
     for x in [start + length / 4, start + length * 3 / 4] {
         let x = x / 2 * 2;
         let shaft = IBox::new([x - 10, x + 10], [level, level + 18], [z - 6, z + 6]);
-        parts.add(Material::Brick, shaft, 0);
+        parts.add(material, shaft, 0);
         let cap = IBox::new([x - 12, x + 12], [level + 18, level + 20], [z - 8, z + 8]);
         parts.add(Material::Concrete, cap, 0);
     }

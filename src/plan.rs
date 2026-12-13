@@ -42,7 +42,7 @@ pub enum RoomKind {
 impl RoomKind {
     /// Whether other rooms of the flat may be entered through it.
     const fn leads_on(self) -> bool {
-        matches!(self, Self::Hall | Self::Living)
+        matches!(self, Self::Hall | Self::Living | Self::Kitchen)
     }
 
     /// Whether it can have a window.
@@ -275,6 +275,8 @@ fn door_rank(plan: &SectionPlan, from: char, to: char) -> Option<u8> {
         RoomKind::Stair => matches!(to_kind, RoomKind::Hall | RoomKind::Lift).then_some(0),
         _ if from_flat != to_flat || !from_kind.leads_on() => None,
         RoomKind::Hall => Some(1),
+        // Only where there is no other way.
+        RoomKind::Kitchen => Some(3),
         _ => Some(2),
     }
 }

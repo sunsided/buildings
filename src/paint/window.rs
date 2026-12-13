@@ -1,8 +1,10 @@
 //! Glazed openings: frames, glass, curtains, and the street door.
 
 use super::palette::{self, ENAMELS, Ramp, Rgb};
-use super::{GLASS, Rgba, Texel};
+use super::part::Slot;
+use super::{Rgba, Texel};
 use crate::noise;
+use crate::solids::Solid;
 
 /// What hangs behind a window.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -43,11 +45,30 @@ pub(super) fn window(t: &Texel) -> Rgba {
 /// How many casements a window has, and which of them has the airing pane in its top.
 pub(super) fn casements(t: &Texel) -> (u8, u8) {
     let parts = if t.extent()[0] >= 24 { 3 } else { 2 };
-    let vent = noise::mix(t.solid.seed, 60)
+
+    (parts, vent(t.solid.seed, parts))
+}
+
+/// Which of `parts` casements has the airing pane.
+fn vent(seed: u32, parts: u8) -> u8 {
+    let vent = noise::mix(seed, 60)
         .cast_signed()
         .rem_euclid(i32::from(parts));
 
-    (parts, u8::try_from(vent).unwrap_or(0))
+    u8::try_from(vent).unwrap_or(0)
+}
+
+/// The lowest seed that gives the same curtain and airing pane as that of `solid`, and about the
+/// same reflection. There are few of those.
+pub(super) fn plain_seed(solid: &Solid) -> u32 {
+    let size = solid.bounds.size();
+    let parts = if size.x.max(size.z) >= 24 { 3 } else { 2 };
+    let look = |seed| (hung(seed), vent(seed, parts), shine(seed) / 12);
+    let wanted = look(solid.seed);
+
+    (0..4096)
+        .find(|seed| look(*seed) == wanted)
+        .unwrap_or_default()
 }
 
 /// A balcony door: glass above, a wooden panel below.
@@ -88,13 +109,14 @@ pub(super) fn street_door(t: &Texel) -> Rgba {
         paint.at(1.8 - if up < 5 { 0.8 } else { 0.0 } + t.grain(62, 6) * 0.6)
     };
 
-    let Rgb([r, g, b]) = color;
-    Rgba([r, g, b, GLASS])
+    Rgba::glass(color)
 }
 
 /// What the street door is painted with.
 pub(super) fn street_door_paint(t: &Texel) -> Ramp {
-    noise::pick(noise::mix(t.solid.seed, 61), &ENAMELS[..4])
+    t.paint(Slot::Enamel, || {
+        noise::pick(noise::mix(t.solid.seed, 61), &ENAMELS[..4])
+    })
 }
 
 /// A window of many small panes: their frame and the sky in the glass.
@@ -154,7 +176,8 @@ fn frame(t: &Texel, level: f32) -> Rgb {
 pub(super) fn frame_paint(t: &Texel) -> Ramp {
     let brown = noise::chance(noise::mix(t.solid.seed, 63), 0.18);
 
-    if brown { palette::WOOD } else { palette::CHALK }
+    let own = if brown { palette::WOOD } else { palette::CHALK };
+    t.paint(Slot::Frame, || own)
 }
 
 /// What hangs behind a window, and the colour of drapes. As a number: 0 nothing, 1 a net, 2
@@ -178,8 +201,17 @@ pub(super) fn curtain(t: &Texel) -> (u8, Rgb) {
 /// What hangs behind a window, and the colour of drapes.
 fn hangings(t: &Texel) -> (Curtain, Rgb) {
     let seed = noise::mix(t.solid.seed, 65);
-    let curtain = noise::pick(
-        seed,
+
+    (
+        hung(t.solid.seed),
+        noise::pick(noise::mix(seed, 1), &DRAPES),
+    )
+}
+
+/// What hangs behind the window with that `seed`.
+fn hung(seed: u32) -> Curtain {
+    noise::pick(
+        noise::mix(seed, 65),
         &[
             Curtain::None,
             Curtain::Net,
@@ -188,9 +220,7 @@ fn hangings(t: &Texel) -> (Curtain, Rgb) {
             Curtain::Drapes,
             Curtain::Half,
         ],
-    );
-
-    (curtain, noise::pick(noise::mix(seed, 1), &DRAPES))
+    )
 }
 
 /// Glass with whatever hangs behind it.
@@ -201,12 +231,11 @@ fn pane(t: &Texel, [along, up]: [i32; 2], [width, height]: [i32; 2]) -> Rgba {
     // Cloth widens towards the top, where it is gathered.
     let drape = 3 + width / 8 + up * 2 / height;
     match curtain {
-        Curtain::Drapes if side < drape => cloth
-            .mix(
-                Rgb::hex(0x1d_2430),
-                if along.rem_euclid(3) == 0 { 0.38 } else { 0.18 },
-            )
-            .into(),
+        Curtain::Drapes if side < drape => {
+            let between = f32::from(u8::from(along.rem_euclid(3) != 0));
+            let cloth = t.paint(Slot::Cloth, || Ramp::cloth(cloth));
+            cloth.at(between).into()
+        }
         Curtain::Half if up < height / 2 => palette::CHALK
             .at(if along.rem_euclid(3) == 0 { 1.0 } else { 2.2 })
             .into(),
@@ -219,7 +248,7 @@ fn pane(t: &Texel, [along, up]: [i32; 2], [width, height]: [i32; 2]) -> Rgba {
 }
 
 /// Curtain colours.
-const DRAPES: [Rgb; 6] = [
+pub(super) const DRAPES: [Rgb; 6] = [
     Rgb::hex(0xb8_5c48),
     Rgb::hex(0xc9_a253),
     Rgb::hex(0x6f_8f6a),
@@ -227,6 +256,11 @@ const DRAPES: [Rgb; 6] = [
     Rgb::hex(0xd8_cdb4),
     Rgb::hex(0x9c_6b86),
 ];
+
+/// Where the streaks of a reflection start, 0 to 23.
+fn shine(seed: u32) -> i32 {
+    noise::mix(seed, 66).cast_signed().rem_euclid(24)
+}
 
 /// The sky in a dark pane: lighter at the top, with a diagonal streak.
 fn reflection(t: &Texel, [along, up]: [i32; 2], height: i32) -> Rgb {
@@ -236,8 +270,7 @@ fn reflection(t: &Texel, [along, up]: [i32; 2], height: i32) -> Rgb {
         Rgb::hex(0x4b_6073),
         Rgb::hex(0x7c_95a3),
     ];
-    let offset = noise::mix(t.solid.seed, 66).cast_signed().rem_euclid(24);
-    let streak = (along + up + offset).rem_euclid(24);
+    let streak = (along + up + shine(t.solid.seed)).rem_euclid(24);
     let high = usize::from(up * 3 > height * 2);
     let shine = match streak {
         0..3 => 2,

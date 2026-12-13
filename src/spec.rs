@@ -33,11 +33,13 @@ pub enum Kind {
     TuffHouse,
     /// Armenian nine-storey block.
     Series111,
+    /// Walk-up block of the Japan Housing Corporation's standard designs of 1967.
+    Danchi,
 }
 
 impl Kind {
     /// Every type, in catalogue order.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Khrushchyovka,
         Self::Brezhnevka,
         Self::Stalinka,
@@ -52,6 +54,7 @@ impl Kind {
         Self::Series119,
         Self::TuffHouse,
         Self::Series111,
+        Self::Danchi,
     ];
 
     /// The name people use for it.
@@ -72,6 +75,7 @@ impl Kind {
             Self::Series119 => "Series 119",
             Self::TuffHouse => "Tuff house",
             Self::Series111 => "Series 111",
+            Self::Danchi => "Danchi",
         }
     }
 
@@ -93,6 +97,7 @@ impl Kind {
             Self::Series119 => "Stacked loggias, Latvia, 1980s",
             Self::TuffHouse => "Volcanic stone, Armenia, around 1960",
             Self::Series111 => "Frame and panels, Armenia, from 1975",
+            Self::Danchi => "Kodan type 67, Japan, from 1967",
         }
     }
 

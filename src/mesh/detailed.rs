@@ -10,6 +10,7 @@ use super::bake::{
 use super::space::Space;
 use crate::building::Building;
 use crate::paint::finish::Finish;
+use crate::paint::part::{Part, plain};
 use crate::paint::{Rgb, Texel};
 use crate::solids::sheet::Sheet;
 use crate::solids::{Material, Opacity};
@@ -25,11 +26,15 @@ pub(super) const REACH: i32 = 15;
 const RECORD: i32 = 8;
 
 /// The faces to draw, with what they are made of: whole banisters, and outer walls in panels.
-pub(super) fn prepare(building: &Building, mut faces: Vec<Face>) -> (Vec<Face>, Vec<Finish>) {
+pub(super) fn prepare(
+    building: &Building,
+    mut faces: Vec<Face>,
+    part: Option<Part>,
+) -> (Vec<Face>, Vec<Finish>) {
     faces.retain(|f| banister::is_banister(building, f) || !is_back_of_bars(building, f));
     let faces = banister::with_whole_banisters(building, faces);
-    let faces = split_at_panels(building, faces);
-    let finishes = faces.iter().map(|f| finish(building, f)).collect();
+    let faces = split_at_panels(building, faces, part);
+    let finishes = faces.iter().map(|f| finish(building, f, part)).collect();
 
     (faces, finishes)
 }
@@ -82,7 +87,7 @@ pub(super) fn add(
 fn put_record(chunk: &mut Chunk, number: u32, finish: &Finish) -> i32 {
     let number = number.cast_signed();
     let at = index(number * RECORD) * 4;
-    chunk.texels[at..at + 24].copy_from_slice(&record(finish));
+    chunk.texels[at..at + 28].copy_from_slice(&record(finish));
 
     number
 }
@@ -91,7 +96,7 @@ fn put_record(chunk: &mut Chunk, number: u32, finish: &Finish) -> i32 {
 /// lies open.
 pub(super) fn add_sheet(
     chunk: &mut Chunk,
-    building: &Building,
+    (building, part): (&Building, Option<Part>),
     sheet: &Sheet,
     number: u32,
     open: [f32; 2],
@@ -104,6 +109,7 @@ pub(super) fn add_sheet(
         room: building.tower().filter(|_| sheet.inside),
         cell: low,
         size: 1,
+        part,
     });
     let number = put_record(chunk, number, &finish);
     let Rect { min, max } = finish.frame;
@@ -142,11 +148,11 @@ fn is_back_of_bars(building: &Building, face: &Face) -> bool {
 }
 
 /// Cut outer walls at the joints between panels, or where one coat ends and the next begins.
-fn split_at_panels(building: &Building, faces: Vec<Face>) -> Vec<Face> {
+fn split_at_panels(building: &Building, faces: Vec<Face>, part: Option<Part>) -> Vec<Face> {
     let mut out = Vec::with_capacity(faces.len());
     let mut left = faces;
     while let Some(face) = left.pop() {
-        let panel = finish(building, &face).frame;
+        let panel = finish(building, &face, part).frame;
         let wall = building.solids[face.solid as usize].material == Material::Facade;
         let Some(rect) = face
             .rect
@@ -167,25 +173,29 @@ fn split_at_panels(building: &Building, faces: Vec<Face>) -> Vec<Face> {
 }
 
 /// What `face` is made of.
-fn finish(building: &Building, face: &Face) -> Finish {
+fn finish(building: &Building, face: &Face, part: Option<Part>) -> Finish {
     let [u, v] = face.dir.tangents();
     let mut cell = IVec3::ZERO;
     cell[face.dir.axis()] = face.plane - i32::from(face.dir.positive());
     cell[u] = face.rect.min[0];
     cell[v] = face.rect.min[1];
 
+    let solid = building.solids[face.solid as usize];
+    let solid = part.map_or(solid, |_| plain(&solid));
     Finish::of(&Texel {
         building,
-        solid: &building.solids[face.solid as usize],
+        solid: &solid,
         dir: face.dir,
         room: face.room.map(|r| &building.rooms[r as usize]),
         cell,
         size: 1,
+        part,
     })
 }
 
-/// The first six texels of a record: colours, with the numbers in alpha.
-fn record(finish: &Finish) -> [u8; 24] {
+/// The first seven texels of a record: colours, with the numbers in alpha. The last one says which
+/// colours are left open, see [`Finish::open`].
+fn record(finish: &Finish) -> [u8; 28] {
     let [seed_low, seed_high, ..] = finish.seed.to_le_bytes();
     let [dark, medium, light] = finish.shades;
     let [first, second] = finish.accents;
@@ -196,9 +206,10 @@ fn record(finish: &Finish) -> [u8; 24] {
         (first, finish.details[0]),
         (second, finish.details[1]),
         (Rgb([0; 3]), finish.wear as u8),
+        (Rgb([0; 3]), finish.open()),
     ];
 
-    let mut bytes = [0; 24];
+    let mut bytes = [0; 28];
     let (out, _) = bytes.as_chunks_mut();
     for (out, (Rgb([r, g, b]), number)) in out.iter_mut().zip(texels) {
         *out = [r, g, b, number];

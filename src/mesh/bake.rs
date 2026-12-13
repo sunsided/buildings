@@ -1,11 +1,12 @@
 //! Packs the faces of a zone into one texture, paints every texel and builds the triangles.
 
-use glam::{IVec3, Vec3};
+use glam::{IVec3, Mat4, Vec3};
 
 use super::space::Space;
 use super::{Face, Zone, detailed};
 use crate::building::Building;
 use crate::paint::finish::Finish;
+use crate::paint::part::{self, Part};
 use crate::paint::{self, Rgba, Texel};
 use crate::plan::RoomKind;
 use crate::solids::Opacity;
@@ -94,6 +95,30 @@ impl Chunk {
     }
 }
 
+/// Bake `faces` and `sheets` of `building` as a part that others share, with its corners in metres
+/// from `frame`.
+pub(crate) fn part(
+    building: &Building,
+    (faces, sheets): (Vec<Face>, Vec<u32>),
+    look: Look,
+    (frame, part): (Mat4, Part),
+) -> Chunk {
+    let mut making = Making::of(building, (faces, sheets), (look, Grade::Fine), Some(part));
+    let mut unlimited = i32::MAX;
+    making.work(building, &mut unlimited);
+
+    let mut chunk = making.finish();
+    let back = frame.inverse();
+    for geometry in [&mut chunk.solid, &mut chunk.open, &mut chunk.glazing] {
+        for vertex in &mut geometry.vertices {
+            vertex.position = back.transform_point3(vertex.position);
+            vertex.normal = back.transform_vector3(vertex.normal);
+        }
+    }
+
+    chunk
+}
+
 /// How much care goes into a chunk.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Grade {
@@ -114,8 +139,8 @@ pub struct Making {
     /// Its sheets, as indices into [`Building::sheets`]. They come after the faces, but for
     /// `finishes`.
     sheets: Vec<u32>,
-    /// What each is made of; only for the detailed look.
-    finishes: Vec<Finish>,
+    /// What each is made of; `None` but for the detailed look.
+    finishes: Option<Vec<Finish>>,
     /// Size of each in the texture.
     sizes: Vec<[i32; 2]>,
     /// Lowest corner of each in the texture.
@@ -124,6 +149,8 @@ pub struct Making {
     space: Option<Space>,
     /// Edge length of a texel, in units.
     texel: i32,
+    /// Set if this becomes a part that many buildings share.
+    part: Option<Part>,
     /// The next face to add.
     next: usize,
 }
@@ -137,8 +164,20 @@ impl Making {
             Look::Voxel => Vec::new(),
             Look::Painted | Look::Detailed => zone.sheets(building),
         };
+
+        Self::of(building, (faces, sheets), (look, grade), None)
+    }
+
+    /// Lay out the texture for `faces` and `sheets`. If they are a `part` that others share, they
+    /// are painted as such.
+    fn of(
+        building: &Building,
+        (faces, sheets): (Vec<Face>, Vec<u32>),
+        (look, grade): (Look, Grade),
+        part: Option<Part>,
+    ) -> Self {
         if look == Look::Detailed {
-            return Self::detailed(building, faces, sheets, grade);
+            return Self::detailed(building, (faces, sheets), grade, part);
         }
 
         let texel = match grade {
@@ -149,14 +188,20 @@ impl Making {
         let rects = faces.iter().map(|f| f.rect).chain(sheets.iter().map(flat));
         let sizes: Vec<_> = rects.map(|r| texels(&r, texel)).collect();
         let atlas = Atlas::pack(&sizes);
+        let atlas = if part.is_some() {
+            atlas.trimmed(&sizes)
+        } else {
+            atlas
+        };
 
         Self {
             chunk: Chunk::empty(atlas.size, 0),
-            finishes: Vec::new(),
+            finishes: None,
             sizes,
             corners: atlas.corners,
             space: Some(Space::around(building, &faces, SHADOWS)),
             texel,
+            part,
             next: 0,
             faces,
             sheets,
@@ -164,8 +209,13 @@ impl Making {
     }
 
     /// The same for the detailed look, whose texture starts with a record per face.
-    fn detailed(building: &Building, faces: Vec<Face>, sheets: Vec<u32>, grade: Grade) -> Self {
-        let (faces, finishes) = detailed::prepare(building, faces);
+    fn detailed(
+        building: &Building,
+        (faces, sheets): (Vec<Face>, Vec<u32>),
+        grade: Grade,
+        part: Option<Part>,
+    ) -> Self {
+        let (faces, finishes) = detailed::prepare(building, faces, part);
         let texel = Look::Detailed.texel();
         let fine = grade == Grade::Fine;
         // A rim around each face lets the shader blend neighbouring texels.
@@ -180,11 +230,12 @@ impl Making {
 
         Self {
             chunk: Chunk::empty([width, records + height], 255),
-            finishes,
+            finishes: Some(finishes),
             sizes,
             corners: atlas.corners.into_iter().map(corner).collect(),
             space: fine.then(|| Space::around(building, &faces, detailed::REACH)),
             texel,
+            part,
             next: 0,
             faces,
             sheets,
@@ -196,11 +247,14 @@ impl Making {
         let all = self.faces.len() + self.sheets.len();
         while self.next < all && *budget > 0 {
             *budget -= PER_FACE + self.texels_of_next();
-            match (self.finishes.is_empty(), self.next < self.faces.len()) {
-                (true, true) => self.add_painted(building),
-                (true, false) => self.add_painted_sheet(building),
-                (false, true) => self.add_detailed(building),
-                (false, false) => self.add_detailed_sheet(building),
+            match (&self.finishes, self.next < self.faces.len()) {
+                (None, true) => self.add_painted(building),
+                (None, false) => self.add_painted_sheet(building),
+                (Some(finishes), true) => {
+                    let finish = finishes[self.next];
+                    self.add_detailed(building, &finish);
+                }
+                (Some(_), false) => self.add_detailed_sheet(building),
             }
 
             self.next += 1;
@@ -212,10 +266,10 @@ impl Making {
     /// The work for the texels of the next face or sheet.
     fn texels_of_next(&self) -> i32 {
         let area = self.sizes.get(self.next).map_or(0, |[w, h]| w * h);
-        match (self.finishes.is_empty(), &self.space) {
-            (true, _) => area,
-            (false, Some(_)) if self.next < self.faces.len() => area * PER_SHADOW,
-            (false, _) => 0,
+        match (&self.finishes, &self.space) {
+            (None, _) => area,
+            (Some(_), Some(_)) if self.next < self.faces.len() => area * PER_SHADOW,
+            (Some(_), _) => 0,
         }
     }
 
@@ -246,14 +300,20 @@ impl Making {
         };
         add_quad(geometry, building, face, corner, self.texel);
         if let Some(space) = &self.space {
-            paint_face(chunk, (building, space), face, corner, self.texel);
+            paint_face(
+                chunk,
+                (building, space, self.part),
+                face,
+                corner,
+                self.texel,
+            );
         }
     }
 
     /// Add the next face with its record and soft shadows.
-    fn add_detailed(&mut self, building: &Building) {
+    fn add_detailed(&mut self, building: &Building, finish: &Finish) {
         let i = self.next;
-        let (face, finish) = (&self.faces[i], &self.finishes[i]);
+        let face = &self.faces[i];
         let shadows = match &self.space {
             Some(space) => Ok((space, self.corners[i], self.sizes[i])),
             None => Err(self.open_place()),
@@ -282,7 +342,7 @@ impl Making {
             add_sheet(out, building, sheet, |p| (place(p), area, 0.0));
         }
 
-        paint_sheet(&mut self.chunk, building, sheet, corner, texel);
+        paint_sheet(&mut self.chunk, (building, self.part), sheet, corner, texel);
     }
 
     /// Add the next sheet with its record.
@@ -290,7 +350,8 @@ impl Making {
         let number = self.sheets[self.next - self.faces.len()];
         let sheet = &building.sheets[number as usize];
         let open = self.open_place();
-        detailed::add_sheet(&mut self.chunk, building, sheet, id(self.next), open);
+        let place = (building, self.part);
+        detailed::add_sheet(&mut self.chunk, place, sheet, id(self.next), open);
     }
 }
 
@@ -345,7 +406,7 @@ pub(super) fn add_sheet(
 /// Paint all texels of `sheet`, whose place in the texture starts at `corner`.
 fn paint_sheet(
     chunk: &mut Chunk,
-    building: &Building,
+    (building, part): (&Building, Option<Part>),
     sheet: &Sheet,
     corner: [i32; 2],
     texel: i32,
@@ -362,6 +423,7 @@ fn paint_sheet(
                 room: building.tower().filter(|_| sheet.inside),
                 cell: low + IVec3::new(a * texel, b * texel, 0),
                 size: texel,
+                part,
             };
             let Rgba(color) = paint::texel(&place, |_| false);
             let at = index((corner[1] + b) * width + corner[0] + a) * 4;
@@ -371,7 +433,7 @@ fn paint_sheet(
 }
 
 /// Cut faces where a bent building turns, so each stays flat in the world.
-pub(super) fn split_at_kinks(building: &Building, faces: Vec<Face>) -> Vec<Face> {
+pub(crate) fn split_at_kinks(building: &Building, faces: Vec<Face>) -> Vec<Face> {
     let kinks: Vec<i32> = building.bend.kinks().collect();
     let mut out = Vec::with_capacity(faces.len());
     for mut face in faces {
@@ -430,6 +492,16 @@ impl Atlas {
         Self {
             size: [width, (y + shelf).max(1)],
             corners,
+        }
+    }
+
+    /// The same without the columns that stay empty. `sizes` are what it was packed from.
+    fn trimmed(self, sizes: &[[i32; 2]]) -> Self {
+        let ends = self.corners.iter().zip(sizes).map(|(c, s)| c[0] + s[0]);
+
+        Self {
+            size: [ends.max().unwrap_or(1), self.size[1]],
+            ..self
         }
     }
 }
@@ -507,7 +579,7 @@ pub(super) fn place(building: &Building, face: &Face) -> [f32; 3] {
 /// Paint all texels of `face`.
 fn paint_face(
     chunk: &mut Chunk,
-    (building, space): (&Building, &Space),
+    (building, space, part): (&Building, &Space, Option<Part>),
     face: &Face,
     corner: [i32; 2],
     texel: i32,
@@ -517,13 +589,16 @@ fn paint_face(
     let width = chunk.size[0].cast_signed();
     let mut cell = IVec3::ZERO;
     cell[face.dir.axis()] = face.plane - i32::from(face.dir.positive());
+    let solid = building.solids[face.solid as usize];
+    let solid = part.map_or(solid, |_| part::plain(&solid));
     let first = Texel {
         building,
-        solid: &building.solids[face.solid as usize],
+        solid: &solid,
         dir: face.dir,
         room: face.room.map(|r| &building.rooms[r as usize]),
         cell,
         size: texel,
+        part,
     };
     for b in 0..h {
         for a in 0..w {

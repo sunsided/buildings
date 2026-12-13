@@ -8,7 +8,7 @@ use crate::bend::Bend;
 use crate::catalog::{Design, Roof, Shape};
 use crate::index::Index;
 use crate::noise;
-use crate::plan::{self, INNER, Layout, OUTER, RoomKind};
+use crate::plan::{INNER, Layout, OUTER, RoomKind};
 use crate::solids::sheet::Sheet;
 use crate::solids::{Material, Solid, facade, inside, playground, roof, stairs};
 use crate::spec::Spec;
@@ -59,6 +59,8 @@ pub struct Opening {
     pub x: [i32; 2],
     /// Extent above the street.
     pub y: [i32; 2],
+    /// How far the wall it is in stands out of the facade.
+    pub out: i32,
     /// Varies its look.
     pub seed: u32,
 }
@@ -160,17 +162,14 @@ impl Building {
     #[must_use]
     pub fn in_stairwell(&self, bounds: &IBox) -> bool {
         let design = &self.design;
-        let [x, z] = plan::stairwell(&design.section);
+        let [x, z] = design.stairwell();
         let length = design.section.length();
         let start = (bounds.min.x + bounds.size().x / 2).div_euclid(length) * length;
         // On the ground floor, stairs within the house are reached through a lobby.
         let lobby = bounds.min.y < design.plinth + design.storey_height;
-        let front = if lobby { 0 } else { z[0] };
-        let well = IBox::new(
-            x.map(|x| start + x),
-            [0, self.top()],
-            [front.max(OUTER - 1), z[1]],
-        );
+        let front = if lobby { z[0].min(0) } else { z[0] };
+        let front = if front > 0 { front } else { front + OUTER - 1 };
+        let well = IBox::new(x.map(|x| start + x), [0, self.top()], [front, z[1]]);
 
         well.intersect(&bounds.grown(1)).is_some()
     }
@@ -183,7 +182,11 @@ impl Building {
         } else {
             self.depth()
         };
-        let at = if opening.far { size - OUTER } else { OUTER - 1 };
+        let at = if opening.far {
+            size - OUTER
+        } else {
+            OUTER - 1 - opening.out
+        };
         let layer = [at, at + 1];
         if opening.end {
             IBox::new(layer, opening.y, opening.x)
@@ -499,6 +502,9 @@ impl Parts {
         let well = [0, self.floor(self.design.storeys) - ceiling];
         let mut volumes = self.volumes(key, section, 1, well);
         let [_, depth] = self.stairwell();
+        for volume in &mut volumes {
+            volume.min.z = volume.min.z.min(stairs::front(depth) - 1);
+        }
         if depth[0] > 0 {
             let low = [0, self.floor(1) - INNER];
             let way = self.volumes(key, section, 0, low).into_iter();
@@ -548,6 +554,6 @@ impl Parts {
     /// Where the stairwell lies within a section, `[x, z]` from grid line to grid line.
     #[must_use]
     pub fn stairwell(&self) -> [[i32; 2]; 2] {
-        plan::stairwell(&self.design.section)
+        self.design.stairwell()
     }
 }

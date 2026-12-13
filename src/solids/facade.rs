@@ -1,10 +1,10 @@
 //! Outer walls with their openings, balconies, and what hangs on them.
 
 use crate::building::{Door, Opening, OpeningKind, Parts};
-use crate::catalog::Cladding;
+use crate::catalog::{Balcony, Cladding};
 use crate::noise;
 use crate::plan::{DOOR_HEIGHT, DOOR_WIDTH, Front, OUTER, RoomKind};
-use crate::solids::{Material, balcony, porch, stairs, stone, trim};
+use crate::solids::{Material, balcony, bay, porch, stairs, stone, trim};
 use crate::units::{IBox, Rect};
 
 /// How deep panes sit behind the facade, in units.
@@ -40,6 +40,9 @@ pub fn build(parts: &mut Parts) {
 
     for section in 0..parts.spec.sections {
         add_walls(parts, section);
+        if parts.design.stair_bay > 0 {
+            bay::build(parts, section);
+        }
         add_entrance(parts, section);
     }
 
@@ -108,6 +111,7 @@ fn add_stair_opening(parts: &mut Parts, kind: OpeningKind, section: i32, storey:
         far: false,
         x: [middle - width / 2, middle + width / 2],
         y,
+        out: parts.design.stair_bay,
         seed: parts.seed(key, section, storey),
     });
 }
@@ -127,6 +131,7 @@ fn add_gallery_door(parts: &mut Parts, front: &Front, section: i32, storey: i32)
         far: false,
         x,
         y,
+        out: 0,
         seed: parts.seed(u32::from(front.key), section, storey),
     });
     parts.doors.push(Door {
@@ -171,6 +176,7 @@ fn add_room_openings(parts: &mut Parts, front: &Front, section: i32, storey: i32
         far: front.far,
         x: [window, window + width],
         y: [floor + parts.design.sill, floor + parts.design.head],
+        out: 0,
         seed,
     });
     if has_balcony {
@@ -181,8 +187,14 @@ fn add_room_openings(parts: &mut Parts, front: &Front, section: i32, storey: i32
             far: front.far,
             x: [x, x + door],
             y: [floor + 2, floor + parts.design.head],
+            out: 0,
             seed,
         });
+        if parts.design.balcony == Balcony::Shared {
+            balcony::add_shared(parts, front, section, storey);
+            return;
+        }
+
         let reach = [x0 - 4, x0 + width + door + 4];
         balcony::add(parts, front.far, reach, storey, seed);
     }
@@ -205,6 +217,7 @@ fn add_end_openings(parts: &mut Parts) {
                 far: front.far,
                 x: centred(front.run, SIDE_WINDOW),
                 y: [floor + parts.design.sill, floor + parts.design.head],
+                out: 0,
                 seed: noise::mix(parts.seed(u32::from(front.key), section, storey), 9),
             });
         }
@@ -236,7 +249,8 @@ fn add_walls(parts: &mut Parts, section: i32) {
     let base = parts.design.plinth - 2;
     let top = wall_top(parts);
     for far in [false, true] {
-        let holes = holes(parts, far, x);
+        let mut holes = holes(parts, far, x);
+        holes.extend(bay::hole(parts, section).filter(|_| !far));
         for (material, y) in [
             (Material::Plinth, [0, base]),
             (Material::Facade, [base, top]),
@@ -318,9 +332,10 @@ fn add_entrance(parts: &mut Parts, section: i32) {
     let seed = parts.seed(4, section, 0);
     let canopy = [middle - 18, middle + 18];
     let porch = parts.design.porch;
+    let out = parts.design.stair_bay;
     parts.add(
         Material::Concrete,
-        IBox::new(canopy, [porch + 36, porch + 38], [-20, 0]),
+        IBox::new(canopy, [porch + 36, porch + 38], [-20 - out, -out]),
         seed,
     );
     if porch > 0 {
@@ -346,7 +361,8 @@ fn add_entrance(parts: &mut Parts, section: i32) {
 fn add_street_leaves(parts: &mut Parts, opening: &Opening) {
     let [left, right] = opening.x;
     let y = [opening.y[0], opening.y[1] - 1];
-    let z = [OUTER, OUTER + STREET_DOOR / 2];
+    let front = OUTER - opening.out;
+    let z = [front, front + STREET_DOOR / 2];
     for x in [[left, left + 1], [right - 1, right]] {
         // The seeds 0 and 1 are for other doors.
         let seed = opening.seed.max(2);
@@ -362,6 +378,7 @@ fn add_filling(parts: &mut Parts, opening: &Opening) {
         far,
         x,
         y,
+        out,
         seed,
     } = opening;
     let material = match kind {
@@ -369,7 +386,7 @@ fn add_filling(parts: &mut Parts, opening: &Opening) {
         OpeningKind::BalconyDoor => Material::BalconyDoor,
         OpeningKind::StreetDoor | OpeningKind::GalleryDoor => Material::StreetDoor,
     };
-    let pane = parts.against((end, far), x, y, [-RECESS - 1, -RECESS]);
+    let pane = parts.against((end, far), x, y, [out - RECESS - 1, out - RECESS]);
     parts.add(material, pane, seed);
     // Gallery doors of flats are narrower, and have a leaf of their own.
     if material == Material::StreetDoor && x[1] - x[0] == STREET_DOOR {
@@ -377,7 +394,7 @@ fn add_filling(parts: &mut Parts, opening: &Opening) {
     }
 
     if material == Material::Window {
-        let ledge = parts.against((end, far), x, [y[0] - 1, y[0]], [0, 1]);
+        let ledge = parts.against((end, far), x, [y[0] - 1, y[0]], [out, out + 1]);
         parts.add(Material::Metal, ledge, seed);
     }
 }

@@ -3,6 +3,7 @@
 use super::Texel;
 use super::facade::{Panel, wall_paint};
 use super::palette::{self, CHALK, Ramp, Rgb};
+use super::part::Slot;
 use crate::catalog::Cladding;
 use crate::noise;
 use crate::solids::Material;
@@ -23,7 +24,7 @@ pub(super) fn tiles(t: &Texel) -> Rgb {
 
     let [along, up] = t.at();
     let tile = glam::IVec3::new(along.div_euclid(2), up.div_euclid(2), t.dir.step().x);
-    let own = noise::unit(noise::at(noise::mix(t.building.spec.seed, 34), tile));
+    let own = noise::unit(noise::at(noise::mix(t.seed(), 34), tile));
     if own < t.wear().share(0.006) {
         return palette::CONCRETE.at(1.6);
     }
@@ -60,7 +61,7 @@ pub(super) fn stucco(t: &Texel) -> Rgb {
         return t.rough(&ramp, 2.2, 37);
     }
 
-    let seed = noise::mix(t.building.spec.seed, 38);
+    let seed = noise::mix(t.seed(), 38);
     let bare = match t.wear() {
         Wear::New => f32::INFINITY,
         Wear::Worn => 0.95,
@@ -88,7 +89,7 @@ pub(super) fn ceramic(t: &Texel) -> Rgb {
         up.div_euclid(TILE[1]),
         t.dir.step().x,
     );
-    let seed = noise::mix(t.building.spec.seed, 58);
+    let seed = noise::mix(t.seed(), 58);
     let own = noise::unit(noise::at(seed, tile));
     let patch = noise::blobs(seed, [tile.x, tile.y], 5);
     if patch * 0.7 + own * 0.3 > 1.0 - t.wear().share(0.10) {
@@ -109,7 +110,7 @@ pub(super) fn tuff(t: &Texel, ramp: &Ramp) -> Rgb {
     }
 
     let block = glam::IVec3::new(along.div_euclid(2 * COURSE), course, t.dir.step().x);
-    let own = noise::unit(noise::at(noise::mix(t.building.spec.seed, 51), block));
+    let own = noise::unit(noise::at(noise::mix(t.seed(), 51), block));
     t.rough(ramp, 1.5 + own * 1.9, 52)
 }
 
@@ -135,11 +136,13 @@ pub(super) fn seamed_paint(t: &Texel) -> Ramp {
         return palette::COPPER;
     }
 
-    let seed = noise::mix(t.building.spec.seed, 55);
-    noise::pick(
-        seed,
-        &[palette::ENAMELS[3], palette::ENAMELS[1], palette::METAL],
-    )
+    let seed = noise::mix(t.seed(), 55);
+    t.paint(Slot::Enamel, || {
+        noise::pick(
+            seed,
+            &[palette::ENAMELS[3], palette::ENAMELS[1], palette::METAL],
+        )
+    })
 }
 
 /// Sheet metal with standing seams that run up the slope.
@@ -148,7 +151,7 @@ pub(super) fn seamed(t: &Texel) -> Rgb {
     const SEAM: i32 = 10;
     let along = t.at()[0];
     let rust = t.wear().share(0.05);
-    let seed = noise::mix(t.building.spec.seed, 56);
+    let seed = noise::mix(t.seed(), 56);
     let is_bare = t.solid.material == Material::Tin && noise::blobs(seed, t.at(), 9) > 1.0 - rust;
     let ramp = if is_bare {
         palette::BRICK

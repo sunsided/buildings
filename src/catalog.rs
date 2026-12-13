@@ -4,10 +4,11 @@
 use crate::bend::Bend;
 use crate::noise;
 use crate::paint::palette::{Ramp, WALLS};
-use crate::plan::SectionPlan;
+use crate::plan::{self, SectionPlan};
 use crate::spec::{Kind, Spec};
 use crate::units::{PER_METRE, float, id};
 
+mod asia;
 mod gdr;
 mod khrushchyovka;
 mod layouts;
@@ -27,6 +28,8 @@ pub enum Cladding {
     Brick,
     /// Squared blocks of tuff.
     Tuff,
+    /// Concrete cast in place, under a sprayed coat without joints.
+    Cast,
     /// Large glazed tiles as from Meissen, above and between dressed stone.
     Ceramic,
 }
@@ -38,6 +41,8 @@ pub enum Balcony {
     Open,
     /// Stacked between walls as high as the storey.
     Loggia,
+    /// One along all rooms of a flat, with a partition to the neighbours and a railing of bars.
+    Shared,
 }
 
 /// How the top of the facade ends.
@@ -117,6 +122,8 @@ pub struct Design {
     /// Width of the open galleries along the entrance side that lead to the flats, if there are
     /// any. The stairs then start at the facade.
     pub gallery: Option<i32>,
+    /// How far the stairwells stand out of the facade. Even, and more than the wall is thick, or 0.
+    pub stair_bay: i32,
     /// What covers the outer walls.
     pub cladding: Cladding,
     /// The colours they come in.
@@ -150,6 +157,7 @@ impl Design {
             Kind::Series119 => regional::series119(),
             Kind::TuffHouse => regional::tuff_house(spec.seed),
             Kind::Series111 => regional::series111(),
+            Kind::Danchi => asia::danchi(),
         }
     }
 
@@ -172,6 +180,7 @@ impl Design {
             balconies_from: 1,
             glazed: 0.0,
             gallery: None,
+            stair_bay: 0,
             cladding: Cladding::Panels,
             walls: &WALLS,
             roof: Roof::Eaves,
@@ -194,6 +203,15 @@ impl Design {
         ground
             .filter(|_| storey == 0 && self.has_own_ground(section))
             .unwrap_or(&self.section)
+    }
+
+    /// Where the stairwell lies within a section, `[x, z]` from grid line to grid line. If it stands
+    /// out, its depth starts below 0.
+    #[must_use]
+    pub fn stairwell(&self) -> [[i32; 2]; 2] {
+        let [x, [front, back]] = plan::stairwell(&self.section);
+
+        [x, [front - self.stair_bay, back]]
     }
 
     /// Place `sections` sections in the world.

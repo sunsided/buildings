@@ -1,7 +1,9 @@
 //! The outside: panels and their joints, plinth, balconies, roof.
 
 use super::palette::{self, ENAMELS, Rgb};
+use super::part::Slot;
 use super::{Rgba, Texel, cladding};
+use crate::building::Building;
 use crate::catalog::Cladding;
 use crate::noise;
 use crate::units::{Dir, IBox, Rect};
@@ -12,6 +14,7 @@ pub(super) fn wall(t: &Texel) -> Rgb {
         Cladding::Panels => panels(t),
         Cladding::Tiles => cladding::tiles(t),
         Cladding::Stucco => cladding::stucco(t),
+        Cladding::Cast => cast(t),
         Cladding::Brick => brick(t, &wall_paint(t)),
         Cladding::Tuff => cladding::tuff(t, &wall_paint(t)),
         Cladding::Ceramic => cladding::ceramic(t),
@@ -24,7 +27,7 @@ fn panels(t: &Texel) -> Rgb {
     let panel = Panel::of(t);
     // Panels were cast on different days.
     let batch = noise::unit(noise::at(
-        noise::mix(t.building.spec.seed, 31),
+        noise::mix(t.seed(), 31),
         glam::IVec3::new(panel.bay, panel.storey, i32::from(t.dir.positive())),
     ));
     let level = 2.6 + (batch - 0.5) * 0.9;
@@ -39,12 +42,27 @@ fn panels(t: &Texel) -> Rgb {
     t.rough(&ramp, level, 33)
 }
 
+/// A sprayed coat, with streaks below each floor where water has run down.
+fn cast(t: &Texel) -> Rgb {
+    let [along, up] = t.at();
+    let design = &t.building.design;
+    let below = -(up - design.plinth).rem_euclid(design.storey_height) + design.storey_height;
+    let seed = noise::mix(t.seed(), 67);
+    let streak = noise::blobs(seed, [along, up.div_euclid(design.storey_height) * 64], 5);
+    let reach = 14.0 * t.wear().share(1.0);
+    let is_wet = crate::units::float(below) < (streak - 0.55) * 2.0 * reach;
+
+    t.rough(&wall_paint(t), if is_wet { 1.9 } else { 2.9 }, 33)
+}
+
 /// What the panels of this building are covered with.
 pub(super) fn wall_paint(t: &Texel) -> palette::Ramp {
-    noise::pick(
-        noise::mix(t.building.spec.seed, 30),
-        t.building.design.walls,
-    )
+    t.paint(Slot::Wall, || own_wall_paint(t.building))
+}
+
+/// The same, whatever is being painted.
+pub(super) fn own_wall_paint(building: &Building) -> palette::Ramp {
+    noise::pick(noise::mix(building.spec.seed, 30), building.design.walls)
 }
 
 /// The panel `t` is on, from joint to joint.
@@ -145,7 +163,7 @@ impl Panel {
 /// The grid lines between `widths` that are also joints, without both ends: narrow rooms share a
 /// panel, so those where the columns around add up to panels of at least 2.4 m from the last joint.
 /// A `gable` has at most one, in its middle.
-fn panel_lines(widths: &[i32], gable: bool) -> impl Iterator<Item = i32> {
+pub(super) fn panel_lines(widths: &[i32], gable: bool) -> impl Iterator<Item = i32> {
     /// The narrowest panel, in units.
     const NARROWEST: i32 = 38;
     let total: i32 = widths.iter().sum();
@@ -198,7 +216,7 @@ pub(super) fn brick(t: &Texel, ramp: &palette::Ramp) -> Rgb {
 
 /// Painted slats of a bench.
 pub(super) fn slats(t: &Texel) -> Rgb {
-    let paint = noise::pick(t.solid.seed, &ENAMELS);
+    let paint = slats_paint(t);
     if noise::chance(t.noise(45), t.wear().share(0.12)) {
         return palette::WOOD.at(2.0);
     }
@@ -210,9 +228,14 @@ pub(super) fn slats(t: &Texel) -> Rgb {
     })
 }
 
+/// What a bench is painted with.
+pub(super) fn slats_paint(t: &Texel) -> palette::Ramp {
+    t.paint(Slot::Enamel, || noise::pick(t.solid.seed, &ENAMELS))
+}
+
 /// The colours balcony fronts come in here: the original one, and what tenants painted over.
 pub(super) fn balcony_paint(t: &Texel) -> palette::Ramp {
-    let building = noise::mix(t.building.spec.seed, 46);
+    let building = noise::mix(t.seed(), 46);
     let own = noise::mix(t.solid.seed, 47);
     let seed = if noise::chance(own, t.wear().share(0.22)) {
         own
@@ -220,7 +243,7 @@ pub(super) fn balcony_paint(t: &Texel) -> palette::Ramp {
         building
     };
 
-    noise::pick(noise::mix(seed, 48), &ENAMELS)
+    t.paint(Slot::Enamel, || noise::pick(noise::mix(seed, 48), &ENAMELS))
 }
 
 /// A closed balcony front: corrugated sheet in a frame.
@@ -263,5 +286,5 @@ pub(super) fn bars(t: &Texel) -> Rgba {
 
 /// Whether a railing is a banister: those stand inside the facades.
 pub(super) fn in_stairwell(bounds: &IBox, t: &Texel) -> bool {
-    bounds.min.z >= 0 && bounds.max.z <= t.building.depth()
+    bounds.min.z >= -t.building.design.stair_bay && bounds.max.z <= t.building.depth()
 }

@@ -97,7 +97,7 @@ impl Zone {
     }
 
     /// Indices of the sheets it shows. Those inside all belong to the stairwell.
-    fn sheets(self, building: &Building) -> Vec<u32> {
+    pub(crate) fn sheets(self, building: &Building) -> Vec<u32> {
         let inside = matches!(self, Self::Stairwell { .. });
         let share = match self {
             Self::Outside { section, band } => outside_region(building, section, band),

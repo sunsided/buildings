@@ -1,0 +1,125 @@
+//! Buildings from shared parts are the buildings they stand for.
+
+use std::collections::HashMap;
+
+use buildings::building::Building;
+use buildings::kit::{Copy, Kit};
+use buildings::mesh::Zone;
+use buildings::mesh::bake::{Chunk, Geometry};
+use buildings::spec::{Kind, Look, Spec};
+use glam::Vec3;
+
+/// The area of all triangles, and the sum of their middles weighted by it.
+fn extent<'a>(geometry: impl IntoIterator<Item = &'a Geometry>) -> (f32, Vec3) {
+    let mut sum = (0.0, Vec3::ZERO);
+    for geometry in geometry {
+        for corners in geometry.indices.as_chunks::<3>().0 {
+            let [a, b, c] = corners.map(|i| geometry.vertices[i as usize].position);
+            let area = (b - a).cross(c - a).length() * 0.5;
+            sum = (sum.0 + area, sum.1 + (a + b + c) / 3.0 * area);
+        }
+    }
+
+    sum
+}
+
+/// The same for parts where their copies stand.
+fn extent_of_copies(copies: &[Copy], parts: &[Chunk]) -> (f32, Vec3) {
+    let mut sum = (0.0, Vec3::ZERO);
+    for copy in copies {
+        let part = &parts[copy.part as usize];
+        let (area, middle) = extent([&part.solid, &part.open]);
+        sum.0 += area;
+        sum.1 += copy.place.transform_vector3(middle) + copy.place.w_axis.truncate() * area;
+    }
+
+    sum
+}
+
+/// Nothing is missing, doubled or out of place, also where a building bends.
+#[test]
+fn copies_cover_the_whole_outside() {
+    let looks = [Look::Painted, Look::Detailed];
+    for (building, look) in super::samples().flat_map(|b| looks.map(|look| (b.clone(), look))) {
+        let (copies, parts) = Kit::new(look).assemble(&building);
+        let zones = Zone::outside(&building).into_iter();
+        let chunks: Vec<_> = zones
+            .map(|zone| Chunk::new(&building, zone, look))
+            .collect();
+
+        let own = extent(chunks.iter().flat_map(|c| [&c.solid, &c.open]));
+        let shared = extent_of_copies(&copies, &parts);
+        let spec = building.spec;
+        assert!(
+            (own.0 - shared.0).abs() < own.0 * 1e-3,
+            "{spec:?}, {look:?}: {} instead of {} square metres",
+            shared.0,
+            own.0
+        );
+        let off = own.1.distance(shared.1) / own.0;
+        assert!(off < 0.05, "{spec:?}, {look:?}: off by {off} m");
+    }
+}
+
+/// If the key of a part left out anything the painter looks at, it would depend on which building
+/// came first.
+#[test]
+fn a_part_is_the_same_whoever_needs_it_first() {
+    let kinds = Kind::ALL.into_iter().filter(|k| *k != Kind::RingHouse);
+    for (kind, look) in kinds.flat_map(|k| [(k, Look::Painted), (k, Look::Detailed)]) {
+        let buildings = [3, 4, 5].map(|seed| {
+            Building::generate(Spec {
+                sections: 2,
+                ..Spec::usual(kind, seed)
+            })
+        });
+        let mut kit = Kit::new(look);
+        let mut shared = Vec::new();
+        for building in &buildings {
+            let (copies, new) = kit.assemble(building);
+            shared.extend(new);
+            let (own_copies, own) = Kit::new(look).assemble(building);
+            assert_eq!(copies.len(), own_copies.len());
+
+            let mut pairs = HashMap::new();
+            for (copy, own_copy) in copies.iter().zip(&own_copies) {
+                pairs.insert(copy.part, own_copy.part);
+                assert_eq!(copy.colours, own_copy.colours);
+            }
+            for (one, other) in pairs {
+                assert_same(&shared[one as usize], &own[other as usize], kind);
+            }
+        }
+    }
+}
+
+/// Check that two bakings of a part are equal.
+fn assert_same(one: &Chunk, other: &Chunk, kind: Kind) {
+    assert_eq!(one.size, other.size, "{kind:?}");
+    assert!(one.texels == other.texels, "{kind:?}: painted differently");
+    for (one, other) in [(&one.solid, &other.solid), (&one.open, &other.open)] {
+        assert_eq!(one.indices, other.indices, "{kind:?}");
+        for (a, b) in one.vertices.iter().zip(&other.vertices) {
+            assert!(a.position.distance(b.position) < 1e-3, "{kind:?}");
+            assert_eq!((a.texel, a.record), (b.texel, b.record), "{kind:?}");
+            let off = [0, 1, 2, 3].map(|i| (a.area[i] - b.area[i]).abs());
+            assert!(off.iter().all(|off| *off < 1e-2), "{kind:?}: {off:?}");
+        }
+    }
+}
+
+/// The point of it all: the tenth building needs hardly anything new.
+#[test]
+fn buildings_of_a_type_share_parts() {
+    for kind in [Kind::Khrushchyovka, Kind::P44, Kind::Danchi] {
+        let mut kit = Kit::new(Look::Painted);
+        let new = (1..=10).map(|seed| {
+            let building = Building::generate(Spec::usual(kind, seed));
+            let (copies, new) = kit.assemble(&building);
+            (copies.len(), new.len())
+        });
+        let (copies, new) = new.last().unwrap_or_default();
+
+        assert!(new * 10 < copies, "{kind:?}: {new} new of {copies}");
+    }
+}

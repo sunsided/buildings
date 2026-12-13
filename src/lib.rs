@@ -20,6 +20,7 @@ pub mod bend;
 pub mod building;
 pub mod catalog;
 pub mod index;
+pub mod kit;
 pub mod mesh;
 pub mod noise;
 pub mod paint;

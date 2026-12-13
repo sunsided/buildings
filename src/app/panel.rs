@@ -6,7 +6,7 @@ use game_toolkit::prelude::{Frame, Graphics, Result, Ui, winit};
 
 use super::options::Options;
 use super::theme;
-use super::weather::Weather;
+use super::weather::{Time, Weather};
 use crate::building::Building;
 use crate::spec::{Kind, Look, Spec, Wear};
 use crate::thumbnail;
@@ -24,7 +24,7 @@ const PADDING: f32 = 16.0;
 /// Height of the whitewashed part.
 const WALL: f32 = 206.0;
 /// Height of the painted part.
-const DADO: f32 = 374.0;
+const DADO: f32 = 414.0;
 /// Thickness of the line between them.
 const LINE: f32 = 4.0;
 /// Height of a row of controls.
@@ -181,7 +181,12 @@ const fn next_number(number: u32) -> u32 {
 /// The register of all types beside the panel. A choice closes it.
 fn show_register(ctx: &egui::Context, options: &mut Options, open: &mut bool) {
     /// Where each part of the register starts, with its heading.
-    const PARTS: [(usize, &str); 3] = [(0, "Soviet Union"), (6, "East Germany"), (10, "Elsewhere")];
+    const PARTS: [(usize, &str); 4] = [
+        (0, "Soviet Union"),
+        (6, "East Germany"),
+        (10, "Poland, Latvia, Armenia"),
+        (14, "East Asia"),
+    ];
     /// Width of the register.
     const BOARD: f32 = 344.0;
     let offset = vec2(MARGIN + WIDTH + 12.0, MARGIN);
@@ -260,8 +265,14 @@ fn show_controls(ui: &mut egui::Ui, rect: Rect, options: &mut Options, register:
     let chosen = usize::from(options.weather == Weather::Clear);
     options.weather = Weather::ALL[widgets::switch(ui, control, "Weather", names, chosen)];
 
-    let control = widgets::label(ui, row(6.0), "Sun");
-    widgets::sun(ui, control, &mut options.sun);
+    let control = widgets::label(ui, row(6.0), "Time");
+    let names = Time::ALL.map(Time::name);
+    let chosen = usize::from(options.time == Time::Night);
+    options.time = Time::ALL[widgets::switch(ui, control, "Time", names, chosen)];
+
+    let is_moon = options.time == Time::Night;
+    let control = widgets::label(ui, row(7.0), if is_moon { "Moon" } else { "Sun" });
+    widgets::sun(ui, control, is_moon, &mut options.sun);
 
     let button = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 44.0), rect.max);
     if widgets::button(ui, button, "Walk inside").clicked() {
@@ -282,10 +293,11 @@ fn show_tab(ctx: &egui::Context, options: &mut Options) {
 
 /// The keys for walking, or for the lift one is in, at the bottom of the window.
 fn show_hints(ctx: &egui::Context, lift: Option<i32>) {
-    const HINTS: [(&str, &str); 4] = [
+    const HINTS: [(&str, &str); 5] = [
         ("W A S D", "walk"),
         ("Shift", "run"),
         ("Mouse", "look"),
+        ("F", "flashlight"),
         ("Esc", "leave"),
     ];
     area(
@@ -294,7 +306,7 @@ fn show_hints(ctx: &egui::Context, lift: Option<i32>) {
         Align2::CENTER_BOTTOM,
         vec2(0.0, -MARGIN),
         |ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(372.0, 34.0), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(vec2(476.0, 34.0), Sense::hover());
             let Some(storey) = lift else {
                 widgets::key_hints(ui, rect, &HINTS);
                 return;

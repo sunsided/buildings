@@ -100,12 +100,15 @@ impl Game for App {
             &ctx.gfx,
             "dither",
             include_str!("app/dither.wgsl"),
-            &options.weather.dither(),
+            &options.weather.at(options.time).dither(),
         );
         ctx.gfx.set_scale_mode(ScaleMode::Stretch);
 
+        let mut stage = Stage::new(&mut ctx.gfx, &building, options.look);
+        stage.copy(&mut ctx.gfx, &building, options.copies);
+
         Ok(Self {
-            stage: Stage::new(&mut ctx.gfx, &building, options.look),
+            stage,
             view: View::new(&options, &building),
             panel: Panel::new(&ctx.gfx)?,
             dither: ctx.gfx.add_post_effect(PostStage::Canvas, effect),
@@ -140,8 +143,15 @@ impl Game for App {
     fn render(&mut self, ctx: &mut Context, frame: &mut Frame) {
         let aside = self.hidden_share(&ctx.gfx);
         self.view.aim(&mut ctx.gfx.camera3d, aside);
-        let weather = self.options.weather;
-        ctx.gfx.lights = weather.lights(self.options.sun, self.view.focus());
+        let weather = self.options.weather.at(self.options.time);
+        let focus = self.view.focus(&weather);
+        let mut lights = weather.lights(self.options.sun, focus, self.view.lamp());
+        if weather.has_lanterns() {
+            lights
+                .points
+                .extend(self.stage.lanterns(ctx.gfx.camera3d.eye.into()));
+        }
+        ctx.gfx.lights = lights;
         if let Some(dither) = ctx.gfx.post_effect_mut::<ShaderEffect>(self.dither) {
             dither.set_params(&weather.dither());
         }
@@ -201,6 +211,8 @@ impl App {
         }
         if self.options.spec != before.spec || self.options.look != before.look {
             self.stage.replace(&self.building, self.options.look);
+            self.stage
+                .copy(&mut ctx.gfx, &self.building, self.options.copies);
         }
         if self.options.walking != before.walking {
             self.view

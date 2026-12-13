@@ -15,7 +15,7 @@
 
 use crate::building::Parts;
 use crate::catalog::{Design, Roof};
-use crate::plan::{self, INNER, OUTER};
+use crate::plan::{INNER, OUTER};
 use crate::solids::Material;
 use crate::units::IBox;
 
@@ -44,7 +44,7 @@ pub const fn half(design: &Design) -> i32 {
 /// The depths between which the storey landings lie.
 #[must_use]
 pub fn landing(design: &Design) -> [i32; 2] {
-    let [_, depth] = plan::stairwell(&design.section);
+    let [_, depth] = design.stairwell();
     let reach = HALF_LANDING + half(design) / RISE * TREAD;
     let front = front(depth);
     if design.gallery.is_some() {
@@ -58,8 +58,8 @@ pub fn landing(design: &Design) -> [i32; 2] {
 /// behind an inner wall.
 #[must_use]
 pub const fn front(depth: [i32; 2]) -> i32 {
-    if depth[0] == 0 {
-        OUTER
+    if depth[0] <= 0 {
+        depth[0] + OUTER
     } else {
         depth[0] + INNER
     }
@@ -151,9 +151,10 @@ fn add_entry(parts: &mut Parts, well: &Well) {
     let steps = (plinth - porch) / RISE;
     let [run_start, run_end] = well.run;
     let level = run_start + steps * TREAD;
+    let [_, depth] = parts.stairwell();
     let mut base = |x, y, z| parts.add(Material::Stair, IBox::new(x, y, z), 0);
 
-    base(well.x, [-2, porch], [0, run_start]);
+    base(well.x, [-2, porch], [depth[0].min(0), run_start]);
     base([well.x[0], well.b[0]], [0, plinth], [run_start, run_end]);
     base(well.b, [0, plinth], [level, run_end]);
     for step in 0..steps {
@@ -164,7 +165,6 @@ fn add_entry(parts: &mut Parts, well: &Well) {
     base(well.x, [0, plinth], [run_end, well.back]);
 
     // Where a hall leads to the stairs, no facade closes the first half landing.
-    let [_, depth] = parts.stairwell();
     if depth[0] > 0 {
         let level = plinth + half(&parts.design);
         let front = [well.front, well.front + 1];

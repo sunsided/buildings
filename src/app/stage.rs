@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use game_toolkit::prelude::{
     Camera as _, Camera3D, Graphics, MaterialDesc, MaterialId, MeshId, MeshInstance, MeshVertex,
-    Painter, TextureId, transform,
+    Painter, PointLight, TextureId, transform,
 };
 use glam::{Mat4, Vec3, Vec4};
 
@@ -17,9 +17,13 @@ use crate::spec::{Kind, Look};
 use crate::units::{Dir, float, metres};
 use crate::walk::Walker;
 
+mod copies;
 mod ground;
+mod lanterns;
 mod materials;
 
+use copies::Copies;
+use lanterns::Lanterns;
 use materials::Materials;
 
 /// Distance from the facade, in units, at which the rooms behind it get loaded.
@@ -109,10 +113,16 @@ pub(super) struct Stage {
     detailed: Option<Materials>,
     /// Only casts the shadows of closed windows.
     blind: MaterialId,
+    /// Further buildings, if any are asked for, and what they are drawn with.
+    copies: Option<(Copies, materials::Parts)>,
+    /// The materials of shared parts for the looks that were asked for.
+    parts: Vec<(Look, materials::Parts)>,
     /// The land, laid out around the building on display.
     ground: MeshId,
     /// See [`site`].
     site: [f32; 4],
+    /// Street lanterns in front of the building on display.
+    lanterns: Lanterns,
     /// A cube to draw the sky on.
     sky: MeshId,
 }
@@ -135,8 +145,11 @@ impl Stage {
             pixels: Materials::pixels(gfx),
             detailed: None,
             blind: gfx.create_material(&MaterialDesc::new("blind", materials::BLIND)),
+            copies: None,
+            parts: Vec::new(),
             ground: ground::mesh(gfx, building),
             site: site(building),
+            lanterns: Lanterns::new(gfx, building),
             sky: sky_mesh(gfx),
         };
         stage.replace(building, look);
@@ -157,6 +170,28 @@ impl Stage {
         self.open = None;
     }
 
+    /// Show `count` buildings in all, the one on display and others of its type, drawn from shared
+    /// parts. Not as voxels; with 0 there is only the one, with meshes of its own.
+    pub fn copy(&mut self, gfx: &mut Graphics, building: &Building, count: u32) {
+        if let Some((old, _)) = self.copies.take() {
+            old.clear(gfx);
+        }
+        if count == 0 || self.look == Look::Voxel {
+            return;
+        }
+
+        let kept = self.parts.iter().find(|(look, _)| *look == self.look);
+        let materials = if let Some((_, materials)) = kept {
+            *materials
+        } else {
+            let materials = materials::Parts::new(gfx, self.look);
+            self.parts.push((self.look, materials));
+            materials
+        };
+        let copies = Copies::new(building.spec, count, self.look);
+        self.copies = Some((copies, materials));
+    }
+
     /// Put up the zones that are finished and begin missing ones. What is close to `eye` comes
     /// first. Returns whether there was anything to do, which can take longer than a frame should.
     pub fn load(
@@ -166,7 +201,8 @@ impl Stage {
         walker: Option<&Walker>,
         eye: Vec3,
     ) -> bool {
-        let mut has_worked = false;
+        let copies = self.copies.as_mut();
+        let mut has_worked = copies.is_some_and(|(copies, _)| copies.load(gfx));
         self.workshop.next_frame();
         loop {
             if let Some(finished) = self.workshop.finished() {
@@ -296,6 +332,12 @@ impl Stage {
         gfx.remove_mesh(self.ground);
         self.ground = ground::mesh(gfx, building);
         self.site = site(building);
+        self.lanterns.move_to(building);
+    }
+
+    /// The light of the street lanterns nearest to `eye`.
+    pub fn lanterns(&self, eye: Vec3) -> Vec<PointLight> {
+        self.lanterns.lights(eye)
     }
 
     /// Let the eye get used to the light where it is, over `dt` seconds.
@@ -319,7 +361,13 @@ impl Stage {
         let adapted = detailed.map_or(1.0, |_| self.adapted);
         let place = MeshInstance::new(transform::identity(), [adapted, 1.0, 1.0, 1.0]);
         let growing = self.coming.values().filter(|_| self.rising);
-        for zone in self.shown.values().chain(growing) {
+        // Whoever is close to the rooms gets to see them.
+        let has_rooms = self.copies.is_none() || self.open.is_some();
+        if let Some((copies, materials)) = &self.copies {
+            copies.draw(painter, materials, has_rooms, adapted);
+        }
+        let own = self.shown.values().chain(growing).filter(|_| has_rooms);
+        for zone in own {
             // What is out of view may still cast shadows into it.
             if let Some(mesh) = zone.solid {
                 painter.mesh_textured(mesh, place.with_params(open), materials.solid, zone.texture);
@@ -331,6 +379,8 @@ impl Stage {
                 painter.mesh_textured(mesh, place.with_params(open), materials.open, zone.texture);
             }
         }
+
+        self.lanterns.draw(painter);
 
         // A touch below the floors at street level, which would flicker with it otherwise.
         let land = MeshInstance::new(

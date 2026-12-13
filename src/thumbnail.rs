@@ -76,6 +76,7 @@ fn pixel(building: &Building, x: i32, y: i32) -> [u8; 4] {
         room: None,
         cell: IVec3::new(x, y, z),
         size: 1,
+        part: None,
     };
     let paint::Rgba(mut color) = paint::texel(&texel, |p| building.is_opaque(p));
     color[3] = if color[3] < GLASS { 0 } else { 255 };

@@ -3,6 +3,7 @@
 use crate::building::Parts;
 use crate::catalog::Balcony;
 use crate::noise;
+use crate::plan::{Front, INNER};
 use crate::solids::Material;
 use crate::spec::Wear;
 use crate::units::IBox;
@@ -29,9 +30,44 @@ pub(super) fn add(parts: &mut Parts, far: bool, x: [i32; 2], storey: i32, seed: 
         Material::Bars
     };
     match parts.design.balcony {
-        Balcony::Open => add_open(parts, (far, x, floor), (material, is_glazed), seed),
+        Balcony::Open | Balcony::Shared => {
+            add_open(parts, (far, x, floor), (material, is_glazed), seed);
+        }
         Balcony::Loggia => add_loggia(parts, (far, x, storey), (material, is_glazed), seed),
     }
+}
+
+/// The stretch of a balcony in front of the room at `front`. It goes on before the next room of the
+/// same flat; partitions stand between flats and at the ends of the building.
+pub(super) fn add_shared(parts: &mut Parts, front: &Front, section: i32, storey: i32) {
+    let depth = parts.design.balcony_depth;
+    let start = parts.section_start(section);
+    let [floor, next] = [0, 1].map(|s| parts.floor(storey + s));
+    let mut x = [start + front.run[0] - INNER, start + front.run[1]];
+    let slab = parts.outside(front.far, x, [floor - 2, floor], [0, depth]);
+    parts.add(Material::Concrete, slab, 0);
+
+    let flat = |front: &Front| parts.design.section.room(front.key).0;
+    let fronts = &parts.layout(section, storey).fronts;
+    let before = fronts
+        .iter()
+        .find(|f| f.far == front.far && f.run[1] + INNER == front.run[0]);
+    let mut partitions = Vec::new();
+    if before.is_none_or(|f| flat(f) != flat(front)) {
+        partitions.push([x[0], x[0] + INNER]);
+        x[0] += INNER;
+    }
+    if x[1] == parts.length() {
+        partitions.push([x[1] - INNER, x[1]]);
+        x[1] -= INNER;
+    }
+
+    for x in partitions {
+        let wall = parts.outside(front.far, x, [floor, next - 2], [0, depth]);
+        parts.add(Material::Concrete, wall, 0);
+    }
+    let railing = parts.outside(front.far, x, [floor, floor + PARAPET], [depth - 1, depth]);
+    parts.add(Material::Bars, railing, 0);
 }
 
 /// Front and sides of a balcony that hangs free, and the box tenants made of it if it is glazed.

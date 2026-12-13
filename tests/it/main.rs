@@ -1,6 +1,7 @@
 //! Checks every building type over many seeds: layouts make sense, meshes agree, and one can
 //! walk everywhere.
 
+mod kit;
 mod layout;
 mod pinned;
 mod surface;

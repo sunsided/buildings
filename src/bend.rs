@@ -5,9 +5,9 @@
 //! such a chain of segments with mitred joints. Within a segment flat walls stay flat, and the
 //! mapping has an exact inverse, so collision runs in straight space too.
 
-use glam::{Vec2, Vec3};
+use glam::{IVec3, Mat4, Vec2, Vec3, Vec4};
 
-use crate::units::{PER_METRE, float};
+use crate::units::{PER_METRE, cell, float};
 
 /// A place where the centre line turns.
 #[derive(Copy, Clone, Debug)]
@@ -96,6 +96,40 @@ impl Bend {
         let after = self.joints.partition_point(|j| j.x <= x);
         let i = after.clamp(1, self.joints.len() - 1);
         [&self.joints[i - 1], &self.joints[i]]
+    }
+
+    /// The place of `anchor` in the world and how the segment there is turned, without its mitres:
+    /// takes metres from `anchor` to the world.
+    #[must_use]
+    pub fn frame(&self, anchor: Vec3) -> Mat4 {
+        let [a, b] = self.segment(anchor.x);
+        let along = (b.centre - a.centre).normalize();
+        let across = along.perp();
+        let t = (anchor.x - a.x) / (b.x - a.x);
+        let off = (anchor.z - self.middle) / float(PER_METRE);
+        let at = a.centre.lerp(b.centre, t) + across * off;
+
+        Mat4::from_cols(
+            Vec4::new(along.x, 0.0, along.y, 0.0),
+            Vec4::Y,
+            Vec4::new(across.x, 0.0, across.y, 0.0),
+            Vec4::new(at.x, anchor.y / float(PER_METRE), at.y, 1.0),
+        )
+    }
+
+    /// All that decides how the segment around `anchor` is mitred, as seen from there: nothing if it
+    /// is not.
+    #[must_use]
+    pub fn mitres(&self, anchor: IVec3) -> Option<[i32; 5]> {
+        let [a, b] = self.segment(float(anchor.x));
+        let along = (b.centre - a.centre).normalize();
+        let lean = [a, b].map(|j| cell((j.across.dot(along) * 4096.0).round()));
+        let off = cell(float(anchor.z) - self.middle);
+
+        (lean != [0; 2]).then(|| {
+            let [from, to] = [a, b].map(|j| cell(j.x) - anchor.x);
+            [lean[0], lean[1], from, to, off]
+        })
     }
 
     /// Building space (units) to the world (metres).

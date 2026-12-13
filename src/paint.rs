@@ -19,15 +19,22 @@ mod facade;
 pub mod finish;
 mod inside;
 pub mod palette;
+pub mod part;
 mod window;
 
 use palette::Ramp;
 pub use palette::Rgb;
+use part::{Part, Slot};
 
 /// Alpha of texels that disappear once the rooms behind them are loaded.
 pub const GLASS: u8 = 128;
 /// Alpha of texels that are never there.
 pub const HOLE: u8 = 0;
+
+/// Alpha up to this, but for [`HOLE`], stands for a colour that each copy of a part brings along:
+/// one more than five times the [`Slot`] plus the shade. The texel itself is grey then, and says how
+/// much light gets there.
+pub const OPEN: u8 = 20;
 
 /// An sRGB colour with the alpha described in the [module documentation](self).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -64,12 +71,35 @@ pub struct Texel<'a> {
     pub cell: IVec3,
     /// Its edge length, in units.
     pub size: i32,
+    /// Set if this is painted for a part that many buildings share.
+    pub part: Option<Part>,
 }
 
 impl Texel<'_> {
     /// Position on the surface in units: along and up for walls, along and across for floors.
     fn at(&self) -> [i32; 2] {
-        self.dir.tangents().map(|axis| self.cell[axis])
+        let cell = self.place();
+        self.dir.tangents().map(|axis| cell[axis])
+    }
+
+    /// Its cell, from where patterns and noise start.
+    fn place(&self) -> IVec3 {
+        self.cell - self.part.map_or(IVec3::ZERO, |part| part.origin)
+    }
+
+    /// What noise on the building as a whole starts from.
+    fn seed(&self) -> u32 {
+        self.part
+            .map_or(self.building.spec.seed, |part| part.variant)
+    }
+
+    /// The paint of `slot`: `own`, unless each copy of a shared part brings its own.
+    fn paint(&self, slot: Slot, own: impl FnOnce() -> Ramp) -> Ramp {
+        if self.part.is_some() {
+            Ramp::open(slot)
+        } else {
+            own()
+        }
     }
 
     /// Position from the lower corner of its box.
@@ -103,13 +133,13 @@ impl Texel<'_> {
 
     /// A hash of this place, for the effect `key`.
     fn noise(&self, key: u32) -> u32 {
-        noise::at(noise::mix(self.building.spec.seed, key), self.cell)
+        noise::at(noise::mix(self.seed(), key), self.place())
     }
 
     /// A shade for a rough surface: patches of `scale` units with some single grains. Around 0,
     /// within about -1..1.
     fn grain(&self, key: u32, scale: i32) -> f32 {
-        let seed = noise::mix(self.building.spec.seed, key);
+        let seed = noise::mix(self.seed(), key);
         let patch = noise::blobs(seed, self.at(), scale) * 2.0 - 1.0;
         let speck = noise::unit(self.noise(key)) * 2.0 - 1.0;
         let grain = patch * 0.8 + speck * speck * speck * 0.8;
@@ -136,7 +166,13 @@ pub fn texel(t: &Texel, is_opaque: impl Fn(IVec3) -> bool) -> Rgba {
         return Rgba::NOTHING;
     }
 
-    let Rgb([r, g, b]) = Rgb([r, g, b]).scaled(1.0 - occlusion(t, is_opaque));
+    let light = 1.0 - occlusion(t, is_opaque);
+    if let Some(code) = Rgb([r, g, b]).open_code() {
+        let Rgb([r, g, b]) = Rgb([255; 3]).scaled(light);
+        return Rgba([r, g, b, code]);
+    }
+
+    let Rgb([r, g, b]) = Rgb([r, g, b]).scaled(light);
     Rgba([r, g, b, alpha])
 }
 

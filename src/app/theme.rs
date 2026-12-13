@@ -31,6 +31,9 @@ pub(super) const CHALK: Color32 = Color32::from_rgb(0xf6, 0xf7, 0xf2);
 /// The sun.
 pub(super) const SUN: Color32 = Color32::from_rgb(0xf2, 0xc1, 0x4e);
 
+/// The moon.
+pub(super) const MOON: Color32 = Color32::from_rgb(0xdd, 0xe4, 0xee);
+
 /// The family of headings, numbers and buttons.
 const NARROW: &str = "narrow";
 
