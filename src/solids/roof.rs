@@ -1,4 +1,4 @@
-//! The flat roof and what stands on it.
+//! The roof and what stands on it.
 
 use crate::building::Parts;
 use crate::catalog::Roof;
@@ -6,6 +6,9 @@ use crate::noise;
 use crate::plan::OUTER;
 use crate::solids::Material;
 use crate::units::IBox;
+
+pub mod hip;
+pub mod tower;
 
 /// How far the eaves stick out, in units.
 const EAVES: i32 = 6;
@@ -30,22 +33,40 @@ pub fn build(parts: &mut Parts) {
         }
         Roof::Cornice => {
             add_sunk_roof(parts, top);
-            for (y, out) in [
-                ([top - 6, top - 4], 2),
-                ([top - 4, top - 2], 4),
-                ([top - 2, top + 2], 8),
-                ([top + 2, top + 10], -1),
-                ([top + 10, top + 12], 1),
-            ] {
-                let within = if y[0] < top { 0 } else { -OUTER };
-                add_rim(parts, Material::Moulding, y, [within, out]);
+            add_cornice(parts, top);
+            for (y, out) in [([top + 2, top + 10], -1), ([top + 10, top + 12], 1)] {
+                add_rim(parts, Material::Moulding, y, [-OUTER, out]);
             }
+        }
+        Roof::Hip => {
+            add_cornice(parts, top);
+            hip::build(parts, top + 2);
+        }
+        Roof::Dome => {
+            add_cornice(parts, top);
+            tower::build(parts, top);
+            return;
         }
     }
 
     for section in 0..parts.spec.sections {
-        add_shafts(parts, section, top + 2);
-        add_aerial(parts, section, top + 2);
+        let ridge = match parts.design.roof {
+            Roof::Hip => hip::rise(parts.depth()),
+            _ => 0,
+        };
+        add_shafts(parts, section, top + 2 + (ridge - 6).max(0));
+        add_aerial(parts, section, top + 2 + (ridge - 12).max(0));
+    }
+}
+
+/// Mouldings that step outwards below the roof.
+fn add_cornice(parts: &mut Parts, top: i32) {
+    for (y, out) in [
+        ([top - 6, top - 4], 2),
+        ([top - 4, top - 2], 4),
+        ([top - 2, top + 2], 8),
+    ] {
+        add_rim(parts, Material::Moulding, y, [0, out]);
     }
 }
 

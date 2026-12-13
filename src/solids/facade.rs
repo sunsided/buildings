@@ -1,10 +1,10 @@
 //! Outer walls with their openings, balconies, and what hangs on them.
 
 use crate::building::{Door, Opening, OpeningKind, Parts};
-use crate::catalog::Roof;
+use crate::catalog::Cladding;
 use crate::noise;
 use crate::plan::{DOOR_HEIGHT, DOOR_WIDTH, Front, OUTER, RoomKind};
-use crate::solids::{Material, balcony, stairs, trim};
+use crate::solids::{Material, balcony, porch, stairs, stone, trim};
 use crate::units::{IBox, Rect};
 
 /// How deep panes sit behind the facade, in units.
@@ -13,6 +13,8 @@ const RECESS: i32 = 2;
 const BALCONY_DOOR: i32 = 12;
 /// Clear width of the street door, in units.
 const STREET_DOOR: i32 = 18;
+/// Width of the windows in the walls at the ends, in units.
+const SIDE_WINDOW: i32 = 20;
 
 /// Build all outer walls, with everything that belongs to the facades.
 pub fn build(parts: &mut Parts) {
@@ -32,6 +34,10 @@ pub fn build(parts: &mut Parts) {
         }
     }
 
+    if parts.design.end_windows {
+        add_end_openings(parts);
+    }
+
     for section in 0..parts.spec.sections {
         add_walls(parts, section);
         add_entrance(parts, section);
@@ -46,6 +52,9 @@ pub fn build(parts: &mut Parts) {
     if parts.design.mouldings {
         trim::build(parts);
     }
+    if parts.design.cladding == Cladding::Ceramic {
+        stone::build(parts);
+    }
     for opening in parts.openings.clone() {
         add_filling(parts, &opening);
     }
@@ -55,7 +64,11 @@ pub fn build(parts: &mut Parts) {
 /// gallery one door per storey.
 fn add_stair_openings(parts: &mut Parts, section: i32) {
     let has_gallery = parts.design.gallery.is_some();
-    let street = if has_gallery { parts.design.plinth } else { 0 };
+    let street = if has_gallery {
+        parts.design.plinth
+    } else {
+        parts.design.porch
+    };
     let door = [street, street + DOOR_HEIGHT];
     add_stair_opening(parts, OpeningKind::StreetDoor, section, 0, door);
     if has_gallery {
@@ -91,6 +104,7 @@ fn add_stair_opening(parts: &mut Parts, kind: OpeningKind, section: i32, storey:
 
     parts.openings.push(Opening {
         kind,
+        end: false,
         far: false,
         x: [middle - width / 2, middle + width / 2],
         y,
@@ -109,6 +123,7 @@ fn add_gallery_door(parts: &mut Parts, front: &Front, section: i32, storey: i32)
 
     parts.openings.push(Opening {
         kind: OpeningKind::GalleryDoor,
+        end: false,
         far: false,
         x,
         y,
@@ -152,6 +167,7 @@ fn add_room_openings(parts: &mut Parts, front: &Front, section: i32, storey: i32
 
     parts.openings.push(Opening {
         kind: OpeningKind::Window,
+        end: false,
         far: front.far,
         x: [window, window + width],
         y: [floor + parts.design.sill, floor + parts.design.head],
@@ -161,6 +177,7 @@ fn add_room_openings(parts: &mut Parts, front: &Front, section: i32, storey: i32
         let x = if door_first { x0 } else { x0 + width };
         parts.openings.push(Opening {
             kind: OpeningKind::BalconyDoor,
+            end: false,
             far: front.far,
             x: [x, x + door],
             y: [floor + 2, floor + parts.design.head],
@@ -169,6 +186,36 @@ fn add_room_openings(parts: &mut Parts, front: &Front, section: i32, storey: i32
         let reach = [x0 - 4, x0 + width + door + 4];
         balcony::add(parts, front.far, reach, storey, seed);
     }
+}
+
+/// The windows in the walls at both ends of the building.
+fn add_end_openings(parts: &mut Parts) {
+    let last = parts.spec.sections - 1;
+    for storey in 0..parts.design.storeys {
+        for front in parts.layout(0, storey).ends.clone() {
+            let section = if front.far { last } else { 0 };
+            if !parts.design.section.room(front.key).1.is_lit() {
+                continue;
+            }
+
+            let floor = parts.floor(storey);
+            parts.openings.push(Opening {
+                kind: OpeningKind::Window,
+                end: true,
+                far: front.far,
+                x: centred(front.run, SIDE_WINDOW),
+                y: [floor + parts.design.sill, floor + parts.design.head],
+                seed: noise::mix(parts.seed(u32::from(front.key), section, storey), 9),
+            });
+        }
+    }
+}
+
+/// `width` units in the middle of `run`.
+const fn centred(run: [i32; 2], width: i32) -> [i32; 2] {
+    let start = run[0] + (run[1] - run[0] - width) / 4 * 2;
+
+    [start, start + width]
 }
 
 /// The preferred width of a room's window.
@@ -209,21 +256,25 @@ fn add_walls(parts: &mut Parts, section: i32) {
 
 /// How high the outer walls go.
 fn wall_top(parts: &Parts) -> i32 {
-    let rise = match parts.design.roof {
-        Roof::Parapet(height) => height,
-        Roof::Eaves | Roof::Cornice => 0,
-    };
+    parts.floor(parts.design.storeys) + parts.design.roof.wall()
+}
 
-    parts.floor(parts.design.storeys) + rise
+/// The openings in a wall, given whether it is at an end and whether it is the far one.
+pub(super) fn cut(parts: &Parts, wall: (bool, bool)) -> impl Iterator<Item = Rect> {
+    let openings = parts
+        .openings
+        .iter()
+        .filter(move |o| (o.end, o.far) == wall);
+
+    openings.map(|o| Rect {
+        min: [o.x[0], o.y[0]],
+        max: [o.x[1], o.y[1]],
+    })
 }
 
 /// The openings and passages in a facade that touch the stretch `x`.
 pub(super) fn holes(parts: &Parts, far: bool, x: [i32; 2]) -> Vec<Rect> {
-    let openings = parts.openings.iter().filter(|o| o.far == far);
-    let openings = openings.map(|o| Rect {
-        min: [o.x[0], o.y[0]],
-        max: [o.x[1], o.y[1]],
-    });
+    let openings = cut(parts, (false, far));
     let passages = parts.passages.iter().map(|p| Rect {
         min: [p.min.x, 0],
         max: [p.max.x, p.max.y],
@@ -235,14 +286,24 @@ pub(super) fn holes(parts: &Parts, far: bool, x: [i32; 2]) -> Vec<Rect> {
         .collect()
 }
 
-/// The blank walls at both ends.
+/// The walls at both ends.
 fn add_gables(parts: &mut Parts) {
     let base = parts.design.plinth - 2;
     let top = wall_top(parts);
     let z = [OUTER, parts.depth() - OUTER];
-    for x in [[0, OUTER], [parts.length() - OUTER, parts.length()]] {
-        parts.add(Material::Plinth, IBox::new(x, [0, base], z), 0);
-        parts.add(Material::Facade, IBox::new(x, [base, top], z), 0);
+    for far in [false, true] {
+        let plinth = parts.beyond(far, z, [0, base], [-OUTER, 0]);
+        parts.add(Material::Plinth, plinth, 0);
+        let holes: Vec<Rect> = cut(parts, (true, far)).collect();
+        let wall = Rect {
+            min: [z[0], base],
+            max: [z[1], top],
+        };
+        for piece in wall.without(&holes) {
+            let [z, y] = [0, 1].map(|axis| [piece.min[axis], piece.max[axis]]);
+            let bounds = parts.beyond(far, z, y, [-OUTER, 0]);
+            parts.add(Material::Facade, bounds, 0);
+        }
     }
 }
 
@@ -256,11 +317,15 @@ fn add_entrance(parts: &mut Parts, section: i32) {
     let middle = parts.section_start(section) + i32::midpoint(from, to);
     let seed = parts.seed(4, section, 0);
     let canopy = [middle - 18, middle + 18];
+    let porch = parts.design.porch;
     parts.add(
         Material::Concrete,
-        IBox::new(canopy, [36, 38], [-20, 0]),
+        IBox::new(canopy, [porch + 36, porch + 38], [-20, 0]),
         seed,
     );
+    if porch > 0 {
+        porch::build(parts, middle, porch);
+    }
 
     // Balconies on the ground floor take its place.
     if parts.design.balconies_from == 0 {
@@ -276,10 +341,24 @@ fn add_entrance(parts: &mut Parts, section: i32) {
     }
 }
 
+/// Both leaves of a street door, standing open inside. From afar the door is shut, see
+/// [`Material::StreetDoor`].
+fn add_street_leaves(parts: &mut Parts, opening: &Opening) {
+    let [left, right] = opening.x;
+    let y = [opening.y[0], opening.y[1] - 1];
+    let z = [OUTER, OUTER + STREET_DOOR / 2];
+    for x in [[left, left + 1], [right - 1, right]] {
+        // The seeds 0 and 1 are for other doors.
+        let seed = opening.seed.max(2);
+        parts.add(Material::Leaf, IBox::new(x, y, z), seed);
+    }
+}
+
 /// The pane or door leaf in an opening, and the sheet metal below a window.
 fn add_filling(parts: &mut Parts, opening: &Opening) {
     let &Opening {
         kind,
+        end,
         far,
         x,
         y,
@@ -290,11 +369,15 @@ fn add_filling(parts: &mut Parts, opening: &Opening) {
         OpeningKind::BalconyDoor => Material::BalconyDoor,
         OpeningKind::StreetDoor | OpeningKind::GalleryDoor => Material::StreetDoor,
     };
-    let pane = parts.outside(far, x, y, [-RECESS - 1, -RECESS]);
+    let pane = parts.against((end, far), x, y, [-RECESS - 1, -RECESS]);
     parts.add(material, pane, seed);
+    // Gallery doors of flats are narrower, and have a leaf of their own.
+    if material == Material::StreetDoor && x[1] - x[0] == STREET_DOOR {
+        add_street_leaves(parts, opening);
+    }
 
     if material == Material::Window {
-        let ledge = parts.outside(far, [x[0], x[1]], [y[0] - 1, y[0]], [0, 1]);
+        let ledge = parts.against((end, far), x, [y[0] - 1, y[0]], [0, 1]);
         parts.add(Material::Metal, ledge, seed);
     }
 }

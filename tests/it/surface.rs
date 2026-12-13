@@ -3,8 +3,10 @@
 use buildings::building::Building;
 use buildings::mesh::bake::Chunk;
 use buildings::mesh::{self, Face, Zone};
-use buildings::spec::{Kind, Look, Spec};
+use buildings::spec::{Kind, Look, Spec, Wear};
 use buildings::units::IBox;
+
+use glam::Vec3;
 
 use crate::samples;
 
@@ -82,7 +84,18 @@ fn outline(building: &Building, look: Look) -> IBox {
         bounds
     });
 
+    let sheets = building.sheets.iter().filter(|_| look != Look::Voxel);
+    let sheets = sheets.map(|s| {
+        let low = s.corners.into_iter().reduce(Vec3::min).expect("corners");
+        let high = s.corners.into_iter().reduce(Vec3::max).expect("corners");
+        IBox {
+            min: low.floor().as_ivec3(),
+            max: high.ceil().as_ivec3(),
+        }
+    });
+
     boxes
+        .chain(sheets)
         .reduce(|a, b| a.union(&b))
         .expect("a building is visible")
 }
@@ -125,9 +138,34 @@ fn detailed_vertices_have_records() {
                 // Eight texels each, the first with the number of a pattern in alpha.
                 let pattern = chunk.texels[vertex.record as usize * 8 * 4 + 3];
 
-                assert!((1..=27).contains(&pattern), "{zone:?}: {vertex:?}");
+                assert!((1..=30).contains(&pattern), "{zone:?}: {vertex:?}");
                 assert!(vertex.texel[1] < chunk.size[1] as f32, "{zone:?}");
             }
         }
+    }
+}
+
+#[test]
+fn every_condition_looks_different() {
+    let texels = |wear, look| {
+        let spec = Spec {
+            wear,
+            ..Spec::usual(Kind::Wbs70, 4)
+        };
+        let zone = Zone::Outside {
+            section: 0,
+            band: 0,
+        };
+
+        Chunk::new(&Building::generate(spec), zone, look).texels
+    };
+
+    for look in Look::ALL {
+        let [new, worn, neglected] =
+            [Wear::New, Wear::Worn, Wear::Neglected].map(|wear| texels(wear, look));
+        assert!(
+            new != worn && worn != neglected && new != neglected,
+            "{look:?}"
+        );
     }
 }

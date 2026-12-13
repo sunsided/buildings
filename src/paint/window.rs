@@ -97,9 +97,36 @@ pub(super) fn street_door_paint(t: &Texel) -> Ramp {
     noise::pick(noise::mix(t.solid.seed, 61), &ENAMELS[..4])
 }
 
+/// A window of many small panes: their frame and the sky in the glass.
+pub(super) fn sash(t: &Texel) -> Rgba {
+    /// Distance of the bars, in units.
+    const PANE: [i32; 2] = [8, 10];
+    let [along, up] = t.local();
+    let [width, height] = t.extent();
+    let bar = [(along, width, PANE[0]), (up, height, PANE[1])]
+        .into_iter()
+        .any(|(at, size, pane)| {
+            let panes = (size / pane).max(1);
+            (0..=panes).any(|i| t.hits(at, (i * size / panes).min(size - 1)))
+        });
+    if bar {
+        return palette::CHALK.at(2.8).into();
+    }
+
+    Rgba::glass(reflection(t, [along, up], height))
+}
+
 /// The position on the pane, if the texel is on its front or back rather than its rim.
 fn front(t: &Texel) -> Option<[i32; 2]> {
-    (t.dir.axis() == 2).then(|| t.local())
+    is_front(t).then(|| t.local())
+}
+
+/// Whether the texel is on the front or back of its box, the two large sides.
+pub(super) fn is_front(t: &Texel) -> bool {
+    let size = t.solid.bounds.size();
+    let thin = if size.x < size.z { 0 } else { 2 };
+
+    t.dir.axis() == thin
 }
 
 /// Whether the texel is on the outermost unit of its box.
@@ -114,7 +141,7 @@ fn is_border(t: &Texel) -> bool {
 fn frame(t: &Texel, level: f32) -> Rgb {
     let ramp = frame_paint(t);
     let brown = ramp == palette::WOOD;
-    let peeling = if noise::chance(t.noise(64), 0.08) {
+    let peeling = if noise::chance(t.noise(64), t.wear().share(0.08)) {
         1.0
     } else {
         0.0

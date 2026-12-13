@@ -10,8 +10,8 @@ use glam::{Mat4, Vec3, Vec4};
 
 use crate::building::Building;
 use crate::mesh::Zone;
-use crate::mesh::bake::{Chunk, Geometry};
-use crate::spec::Look;
+use crate::mesh::bake::{Chunk, Geometry, Grade, Making};
+use crate::spec::{Kind, Look};
 use crate::units::{Dir, float, metres};
 use crate::walk::Walker;
 
@@ -22,6 +22,12 @@ use materials::Materials;
 
 /// Distance from the facade, in units, at which the rooms behind it get loaded.
 const NEARBY: f32 = 170.0;
+
+/// Work on meshes per frame, in painted texels. Takes a few milliseconds.
+const BUDGET: i32 = 14_000;
+
+/// Beyond this distance from the camera, in metres, rough meshes are good enough.
+const FAR: f32 = 320.0;
 
 /// Buildings with more outside zones than this take long enough to watch them grow.
 const MANY_ZONES: usize = 20;
@@ -38,6 +44,17 @@ struct Loaded {
     texture: TextureId,
     /// The corners of the box around it, in the world.
     bounds: [Vec3; 2],
+    /// How well it is made.
+    grade: Grade,
+}
+
+impl Loaded {
+    /// How far the closest point of it is from `eye`, in metres.
+    fn distance(&self, eye: Vec3) -> f32 {
+        let [low, high] = self.bounds;
+
+        eye.clamp(low, high).distance(eye)
+    }
 }
 
 /// Which rooms are shown through their windows: sections and storeys, both inclusive.
@@ -47,6 +64,18 @@ struct Open {
     sections: [i32; 2],
     /// First and last storey.
     storeys: [i32; 2],
+}
+
+impl Open {
+    /// The same and one more each way. Some of it may not exist.
+    fn grown(self) -> Self {
+        let wider = |[from, to]: [i32; 2]| [from - 1, to + 1];
+
+        Self {
+            sections: wider(self.sections),
+            storeys: wider(self.storeys),
+        }
+    }
 }
 
 /// The building's meshes, ground and sky.
@@ -60,8 +89,12 @@ pub(super) struct Stage {
     coming: BTreeMap<Zone, Loaded>,
     /// The next building is large, or the first: show what there is of it, as it grows.
     rising: bool,
-    /// Outside zones still to build.
+    /// Outside zones still to build roughly. They get refined once all are there.
     queue: VecDeque<Zone>,
+    /// What is being built right now.
+    making: Option<(Zone, Grade, Making)>,
+    /// The type on display.
+    kind: Option<Kind>,
     /// The rooms around the walker.
     open: Option<Open>,
     /// The look of what is on display; `look` is that of what is being built.
@@ -93,6 +126,8 @@ impl Stage {
             coming: BTreeMap::new(),
             rising: true,
             queue: VecDeque::new(),
+            making: None,
+            kind: None,
             open: None,
             adapted: 0.0,
             pixels: Materials::pixels(gfx),
@@ -107,56 +142,113 @@ impl Stage {
         stage
     }
 
-    /// Show `building` instead, as soon as its outside is complete.
+    /// Show `building` instead, as soon as there is a rough version of all of its outside.
     pub fn replace(&mut self, building: &Building, look: Look) {
         self.look = look;
+        self.making = None;
         self.queue = Zone::outside(building).into();
-        self.rising = self.shown.is_empty() || self.queue.len() > MANY_ZONES;
+        let is_other = self.kind.replace(building.spec.kind) != Some(building.spec.kind);
+        self.rising = is_other || self.queue.len() > MANY_ZONES;
         self.open = None;
     }
 
-    /// Build the next missing zone, if any. One per frame keeps the picture moving.
-    pub fn load(&mut self, gfx: &mut Graphics, building: &Building, walker: Option<&Walker>) {
-        if !self.queue.is_empty() || !self.coming.is_empty() {
-            self.load_outside(gfx, building);
-            return;
+    /// Work on missing zones for a few milliseconds, so that the picture keeps moving. What is
+    /// close to `eye` comes first.
+    pub fn load(
+        &mut self,
+        gfx: &mut Graphics,
+        building: &Building,
+        walker: Option<&Walker>,
+        eye: Vec3,
+    ) {
+        let mut budget = BUDGET;
+        while budget > 0 {
+            if self.making.is_none() {
+                let Some((zone, grade)) = self.next_job(gfx, building, walker, eye) else {
+                    return;
+                };
+
+                let making = Making::new(building, zone, self.look, grade);
+                budget -= making.cost();
+                self.making = Some((zone, grade, making));
+            }
+
+            let making = self.making.as_mut();
+            if making.is_some_and(|(_, _, m)| m.work(building, &mut budget)) {
+                self.put_up(gfx, building);
+            }
+        }
+    }
+
+    /// What to build next, if anything is missing.
+    fn next_job(
+        &mut self,
+        gfx: &mut Graphics,
+        building: &Building,
+        walker: Option<&Walker>,
+        eye: Vec3,
+    ) -> Option<(Zone, Grade)> {
+        if !self.queue.is_empty() {
+            self.start_over(gfx, building);
+            return self.queue.pop_front().map(|zone| (zone, Grade::Rough));
         }
 
         let wanted = walker.and_then(|w| rooms_around(building, w));
         let zones = wanted.map(|open| inside_zones(&open)).unwrap_or_default();
         if let Some(zone) = zones.iter().find(|z| !self.shown.contains_key(z)) {
-            let chunk = Chunk::new(building, *zone, self.look);
-            self.shown.insert(*zone, upload(gfx, &chunk));
-            return;
+            // Doors stay shut until the rooms behind them are there, so be quick.
+            return Some((*zone, Grade::Rough));
         }
 
-        // Everything in sight is there: show it, and drop what is out of sight.
+        // Everything in sight is there: show it. What lies one storey or section further off is
+        // kept, for those who walk up and down a stairwell.
         self.open = wanted;
+        let kept = wanted.map(|open| inside_zones(&open.grown()));
+        let kept = kept.unwrap_or_default();
         let gone =
-            |z: &Zone, _: &mut Loaded| !matches!(z, Zone::Outside { .. }) && !zones.contains(z);
+            |z: &Zone, _: &mut Loaded| !matches!(z, Zone::Outside { .. }) && !kept.contains(z);
         for (_, old) in self.shown.extract_if(.., gone) {
             free(gfx, &old);
         }
+
+        let rough = self.shown.iter().filter(|(_, l)| l.grade == Grade::Rough);
+        let near = rough.map(|(zone, loaded)| (*zone, loaded.distance(eye)));
+        let (zone, distance) = near.min_by(|a, b| a.1.total_cmp(&b.1))?;
+
+        (distance < FAR).then_some((zone, Grade::Fine))
     }
 
-    /// Build the next outside zone; after the last one, swap the buildings.
-    fn load_outside(&mut self, gfx: &mut Graphics, building: &Building) {
-        // Started over: what was finished belongs to a building nobody will see.
-        if self.queue.len() == Zone::outside(building).len() {
-            for old in std::mem::take(&mut self.coming).into_values() {
-                free(gfx, &old);
-            }
-            if self.rising {
-                self.clear_site(gfx, building);
-            }
+    /// Before the first of a building's zones: drop what was finished of one nobody will see.
+    fn start_over(&mut self, gfx: &mut Graphics, building: &Building) {
+        if self.queue.len() != Zone::outside(building).len() {
+            return;
+        }
+
+        for old in std::mem::take(&mut self.coming).into_values() {
+            free(gfx, &old);
+        }
+        if self.rising {
+            self.clear_site(gfx, building);
         }
         if self.look == Look::Detailed && self.detailed.is_none() {
             self.detailed = Some(Materials::detailed(gfx));
         }
-        if let Some(zone) = self.queue.pop_front() {
-            let chunk = Chunk::new(building, zone, self.look);
-            self.coming.insert(zone, upload(gfx, &chunk));
+    }
+
+    /// Put the finished zone in its place; after the last rough one, swap the buildings.
+    fn put_up(&mut self, gfx: &mut Graphics, building: &Building) {
+        let Some((zone, grade, making)) = self.making.take() else {
+            return;
+        };
+        let loaded = upload(gfx, &making.finish(), grade);
+        if grade == Grade::Fine || !matches!(zone, Zone::Outside { .. }) {
+            if let Some(old) = self.shown.insert(zone, loaded) {
+                free(gfx, &old);
+            }
+            return;
         }
+
+        self.coming.insert(zone, loaded);
         if self.queue.is_empty() {
             if !self.rising {
                 self.clear_site(gfx, building);
@@ -182,11 +274,7 @@ impl Stage {
     pub fn adapt(&mut self, building: &Building, walker: Option<&Walker>, dt: f32) {
         /// How long most of that takes, in seconds.
         const DELAY: f32 = 0.35;
-        let inside = walker.is_some_and(|w| {
-            let p = building.bend.to_local(w.feet);
-            let along = (0.0..float(building.length())).contains(&p.x);
-            along && (0.0..float(building.depth())).contains(&p.z)
-        });
+        let inside = walker.is_some_and(|w| building.is_indoors(building.bend.to_local(w.feet)));
         let goal = if inside { 1.0 } else { 0.0 };
         self.adapted += (goal - self.adapted) * (1.0 - (-dt / DELAY).exp());
     }
@@ -282,7 +370,7 @@ fn inside_zones(open: &Open) -> Vec<Zone> {
 }
 
 /// Send a chunk to the GPU.
-fn upload(gfx: &mut Graphics, chunk: &Chunk) -> Loaded {
+fn upload(gfx: &mut Graphics, chunk: &Chunk, grade: Grade) -> Loaded {
     let [width, height] = chunk.size;
     let positions = [&chunk.solid, &chunk.open]
         .into_iter()
@@ -297,6 +385,7 @@ fn upload(gfx: &mut Graphics, chunk: &Chunk) -> Loaded {
         glazing: upload_mesh(gfx, &chunk.glazing),
         texture: gfx.create_texture_rgba(width, height, &chunk.texels, Some("chunk")),
         bounds: [low, high],
+        grade,
     }
 }
 

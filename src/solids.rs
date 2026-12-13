@@ -7,8 +7,12 @@ use crate::units::IBox;
 mod balcony;
 pub mod facade;
 pub mod inside;
+pub mod playground;
+mod porch;
 pub mod roof;
+pub mod sheet;
 pub mod stairs;
+mod stone;
 mod trim;
 
 /// How light passes a surface, which decides how it is drawn and what it hides.
@@ -39,8 +43,20 @@ pub enum Material {
     Roof,
     /// Brickwork of chimneys and shafts.
     Brick,
+    /// Blocks of dressed stone.
+    Stone,
+    /// Gilded metal.
+    Gold,
+    /// Painted sheet metal with standing seams, on pitched roofs.
+    Tin,
+    /// Weathered copper with standing seams, on domes.
+    Copper,
+    /// A tall window of many small panes, without anything behind it.
+    Sash,
     /// Wooden slats of a bench.
     Wood,
+    /// Sand to play in.
+    Sand,
     /// Closed balcony front.
     BalconySheet,
     /// Balcony front or banister made of bars.
@@ -64,7 +80,7 @@ impl Material {
     #[must_use]
     pub const fn opacity(self) -> Opacity {
         match self {
-            Self::Window | Self::BalconyDoor | Self::StreetDoor => Opacity::Glass,
+            Self::Window | Self::BalconyDoor | Self::StreetDoor | Self::Sash => Opacity::Glass,
             Self::Bars => Opacity::Cutout,
             _ => Opacity::Opaque,
         }
@@ -87,4 +103,6 @@ pub struct Solid {
     /// Varies its look among others of the same material; for pieces of banister, which way they
     /// climb.
     pub seed: u32,
+    /// Only a blocky stand-in for a [`sheet::Sheet`], for the voxels and for walking into.
+    pub stands_in: bool,
 }

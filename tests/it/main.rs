@@ -18,6 +18,7 @@ fn samples() -> impl Iterator<Item = Building> {
                 kind,
                 seed,
                 sections,
+                ..Spec::usual(kind, seed)
             })
         })
     })

@@ -8,6 +8,7 @@ use crate::solids::Opacity;
 use crate::units::{IBox, index};
 
 /// The cells within a box, each filled by something opaque or not.
+#[derive(Debug)]
 pub(super) struct Space {
     /// The cells covered; outside of it nothing is filled but the ground.
     bounds: IBox,

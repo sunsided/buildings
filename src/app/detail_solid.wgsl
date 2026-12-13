@@ -26,7 +26,7 @@ fn panel(s: Spot) -> Surface {
         let k = keep(s.px, 0.02);
         let stone = pebble(q * 62.0);
         let round = smoothstep(0.62, 0.20, stone.dist);
-        let level = 0.62 + batch + wide.x * 0.45 + k * (stone.id.x - 0.5) * 0.85;
+        let level = 0.62 + batch + wide.x * 0.45 * stained(s.wear) + k * (stone.id.x - 0.5) * 0.85;
         var color = tone(s, level) * (1.0 - k * 0.38 * (1.0 - round));
         // A few are brown or nearly black.
         let odd = step(0.88, stone.id.y) * k * round;
@@ -35,10 +35,10 @@ fn panel(s: Spot) -> Surface {
     } else {
         // Whitewash over concrete, flaking off here and there.
         let grain = layers(q * 26.0, s.px * 26.0, 3);
-        let flake = layers(q * 1.9 + 31.0, s.px * 1.9, 6).x + wide.x * 0.25;
+        let flake = layers(q * 1.9 + 31.0, s.px * 1.9, 6).x + wide.x * 0.25 + spread(s.wear, 0.09);
         let bare = smoothstep(0.37, 0.38 + s.px * 1.5, flake);
         let rim = smoothstep(0.34, 0.37, flake) * (1.0 - bare);
-        let paint = tone(s, 0.72 + batch + wide.x * 0.5 + grain.x * 0.10) * (1.0 + rim * 0.06);
+        let paint = tone(s, 0.72 + batch + wide.x * 0.5 * stained(s.wear) + grain.x * 0.10) * (1.0 + rim * 0.06);
         let color = mix(paint, s.first * (0.95 + grain.x * 0.5), bare);
         out = matt(color, grain.yz * 0.010 + wide.yz * 0.02);
     }
@@ -53,8 +53,8 @@ fn jointed(s: Spot, face: Surface, edge: vec3<f32>, wide: f32) -> Surface {
     // Rain washes dirt down from the joints, in streaks.
     let streak = bumps(vec2<f32>(q.x * 7.0, q.y * 0.45)).x + bumps(vec2<f32>(q.x * 23.0, q.y)).x * 0.5;
     let reach = smoothstep(s.size.y * 0.35, s.size.y, s.p.y) + 0.35;
-    out.color *= 1.0 - 0.16 * smoothstep(0.1, 1.1, streak) * reach;
-    out.color *= 1.0 - 0.14 * smoothstep(0.5, 0.0, edge.x) * (0.6 + wide);
+    out.color *= 1.0 - 0.16 * s.wear * smoothstep(0.1, 1.1, streak) * reach;
+    out.color *= 1.0 - 0.14 * s.wear * smoothstep(0.5, 0.0, edge.x) * (0.6 + wide);
 
     // The joint: a chamfer, then grey sealant smeared along it by hand.
     let smear = 0.014 + 0.006 * bumps(q * 9.0).x;
@@ -77,13 +77,13 @@ fn mosaic(s: Spot) -> Surface {
     let rim = edge_of(fract(q) * pitch, vec2<f32>(0.0), vec2<f32>(pitch));
     let k = keep(s.px, pitch);
     let joint = below(rim.x, 0.003, s.px) * k;
-    let level = 0.66 + (s.seed.x - 0.5) * 0.14 + (id.x - 0.5) * 0.34 * k + wide.x * 0.22;
+    let level = 0.66 + (s.seed.x - 0.5) * 0.14 + (id.x - 0.5) * 0.34 * k + wide.x * 0.22 * stained(s.wear);
     let lean = rim.yz * band(rim.x, 0.003, 0.008, s.px) * 0.5 * k + (id - 0.5) * 0.05 * k;
     var out = glossy(tone(s, level), lean, 0.34, 42.0);
     out.color = mix(out.color, s.first * 0.72, joint * 0.8);
     // Some have come off.
     let patch_noise = bumps(floor(q) * 0.23 + s.seed * 40.0).x;
-    let gone = step(0.62, patch_noise + (id.y - 0.5) * 0.5) * k;
+    let gone = step(0.62, patch_noise + (id.y - 0.5) * 0.5 + spread(s.wear, 0.10)) * k;
     out.color = mix(out.color, s.first * (0.62 + 0.3 * id.x), gone);
     out.gloss *= (1.0 - joint) * (1.0 - gone);
     return jointed(s, out, edge, wide.x);
@@ -94,9 +94,9 @@ fn stucco(s: Spot) -> Surface {
     let q = s.p + s.seed * 20.0;
     let wide = layers(q * 0.6, s.px * 0.6, 5);
     let fine = layers(q * 30.0, s.px * 30.0, 3);
-    var out = matt(tone(s, 0.74 + wide.x * 0.35 + fine.x * 0.08), wide.yz * 0.012 + fine.yz * 0.006);
+    var out = matt(tone(s, 0.74 + wide.x * 0.35 * stained(s.wear) + fine.x * 0.08), wide.yz * 0.012 + fine.yz * 0.006);
     let streak = bumps(vec2<f32>(q.x * 5.0, q.y * 0.3)).x;
-    out.color *= 1.0 - 0.14 * smoothstep(0.15, 0.9, streak);
+    out.color *= 1.0 - 0.14 * s.wear * smoothstep(0.15, 0.9, streak);
     if s.details.x > 0.5 {
         let size = vec2<f32>(1.125, 0.5625);
         let row = floor(s.p.y / size.y);
@@ -107,7 +107,7 @@ fn stucco(s: Spot) -> Surface {
         out.color *= 1.0 - 0.45 * groove;
         return out;
     }
-    let flake = layers(q * 0.9 + 11.0, s.px * 0.9, 6).x;
+    let flake = layers(q * 0.9 + 11.0, s.px * 0.9, 6).x + spread(s.wear, 0.12);
     let bare = smoothstep(0.43, 0.44 + s.px, flake);
     let rim = smoothstep(0.405, 0.43, flake) * (1.0 - bare);
     let course = vec2<f32>(0.26, 0.077);
@@ -158,7 +158,7 @@ fn concrete(s: Spot) -> Surface {
     let pore = pebble(q * 24.0);
     let hole = below(pore.dist, 0.10 + 0.12 * pore.id.x, s.px * 24.0) * step(0.72, pore.id.y)
         * keep(s.px, 0.02);
-    let color = tone(s, 0.55 + wide.x * 0.75) * (1.0 - 0.5 * hole);
+    let color = tone(s, 0.55 + wide.x * 0.75 * stained(s.wear)) * (1.0 - 0.5 * hole);
     return matt(color, wide.yz * 0.025 - pore.off * hole * 1.4);
 }
 
@@ -166,7 +166,7 @@ fn plinth(s: Spot) -> Surface {
     let coarse = layers(s.p * 13.0, s.px * 13.0, 5);
     let wide = layers(s.p * 0.7, s.px * 0.7, 4).x;
     // Splashed mud and rising damp.
-    let damp = smoothstep(0.55, 0.0, s.p.y + wide * 0.45);
+    let damp = smoothstep(0.55, 0.0, s.p.y + wide * 0.45) * min(s.wear, 1.4);
     var color = tone(s, 0.32 + wide * 0.4 + coarse.x * 0.35);
     color = mix(color, vec3<f32>(0.095, 0.088, 0.070), damp * 0.6);
     let moss = smoothstep(0.12, 0.45, layers(s.p * 3.1 + 5.0, s.px * 3.1, 4).x + damp * 0.3 - 0.1);
@@ -216,7 +216,7 @@ fn slats(s: Spot) -> Surface {
     let y = p.y - row * pitch;
     let g = grain(p, s.px, row * 0.37 + s.seed.x);
     let gap = below(min(y, pitch - y), 0.007, s.px);
-    let worn = smoothstep(0.10, 0.24, layers(vec2<f32>(p.x * 3.0, p.y * 12.0) + s.seed * 9.0, s.px * 12.0, 4).x);
+    let worn = smoothstep(0.10, 0.24, layers(vec2<f32>(p.x * 3.0, p.y * 12.0) + s.seed * 9.0, s.px * 12.0, 4).x + spread(s.wear, 0.12));
     let paint = tone(s, 0.6 + g * 0.25);
     let wood = s.first * (0.75 + g * 0.5);
     var slope = vec2<f32>(0.0, g * 0.08 + (band(y, 0.0, 0.014, s.px) - band(y, pitch - 0.014, pitch, s.px)) * 0.7);
@@ -228,9 +228,57 @@ fn metal(s: Spot) -> Surface {
     let spangle = pebble(s.p * 38.0);
     let wide = layers(s.p * 2.3 + s.seed * 9.0, s.px * 2.3, 5).x;
     let k = keep(s.px, 0.03);
-    let rust = smoothstep(0.17, 0.32, wide);
+    let rust = smoothstep(0.17, 0.32, wide + spread(s.wear, 0.12));
     let color = tone(s, 0.5 + (spangle.id.x - 0.5) * 0.35 * k + wide * 0.4);
     return glossy(mix(color, vec3<f32>(0.20, 0.085, 0.035), rust * 0.8), vec2<f32>(0.0), 0.35 * (1.0 - rust), 24.0);
+}
+
+// Glazed tiles of 44 x 31 cm. Where they have come off, the mortar shows.
+fn ceramic(s: Spot) -> Surface {
+    let size = vec2<f32>(0.4375, 0.3125);
+    let cell = floor(s.p / size);
+    let id = hash_cell(cell + floor(s.seed * 70.0));
+    let edge = edge_of(fract(s.p / size) * size, vec2<f32>(0.0), size);
+    let joint = below(edge.x, 0.004, s.px);
+    let wide = layers(s.p * 0.5, s.px * 0.5, 5).x;
+    let glaze = layers(s.p * 4.0 + id * 30.0, s.px * 4.0, 3);
+    let k = keep(s.px, 0.5);
+    let streak = bumps(vec2<f32>(s.p.x * 5.0, s.p.y * 0.3)).x;
+    var color = tone(s, 0.80 + (id.x - 0.5) * 0.30 * k + wide * 0.25 * stained(s.wear) + glaze.x * 0.06);
+    color *= 1.0 - 0.12 * s.wear * smoothstep(0.15, 0.9, streak);
+    var out = glossy(color, edge.yz * band(edge.x, 0.004, 0.014, s.px) * 0.5 + (glaze.yz * 0.006 + (id - 0.5) * 0.018) * k, 0.45, 46.0);
+    out.color = mix(out.color, s.dark * 0.55, joint * 0.7);
+    let patches = layers((cell + 0.5) * size * 0.55 + 7.0, 0.0, 4).x + (id.y - 0.5) * 0.18 + spread(s.wear, 0.10);
+    let gone = step(0.60, patches);
+    let mortar = s.first * (0.75 + 0.5 * layers(s.p * 6.0, s.px * 6.0, 4).x);
+    out.color = mix(out.color, mortar, gone);
+    out.gloss *= (1.0 - joint) * (1.0 - gone);
+    out.slope = mix(out.slope, edge.yz * band(edge.x, 0.0, 0.02, s.px) * 0.4, gone);
+    return out;
+}
+
+// Sheets folded together along seams that run up a slope. Copper turns green, paint rusts.
+fn seamed(s: Spot) -> Surface {
+    let pitch = 0.625;
+    let x = (fract(s.p.x / pitch) - 0.5) * pitch;
+    let off = pitch * 0.5 - abs(x);
+    let id = hash_cell(vec2<f32>(floor(s.p.x / pitch), floor(s.p.y / 1.9)));
+    let seam = below(off, 0.018, s.px);
+    // Cross joints, and the sheets between them not quite flat.
+    let joint = below(abs(fract(s.p.y / 1.9) - 0.5) * 1.9, 0.006, s.px);
+    let dents = layers(s.p * 1.3 + id * 20.0, s.px * 1.3, 3);
+    let wide = layers(s.p * vec2<f32>(0.9, 0.5), s.px * 0.9, 5).x;
+    let run = bumps(vec2<f32>(s.p.x * 9.0, s.p.y * 0.4)).x;
+    let level = 0.5 + (id.x - 0.5) * 0.20 + wide * 0.45 * stained(s.wear) - run * 0.10 * s.wear;
+    let side = sign(x) * band(off, 0.010, 0.030, s.px);
+    var out = glossy(tone(s, level) * (1.0 - 0.45 * joint) * (1.0 - 0.35 * band(off, 0.018, 0.04, s.px)), vec2<f32>(-side * 0.8, 0.0) + dents.yz * 0.010, 0.22, 20.0);
+    out.color = mix(out.color, s.light, seam * 0.5);
+    if s.details.x < 0.5 {
+        let rust = rusty(s.p, s.px, -0.04 + spread(s.wear, 0.08));
+        out.color = mix(out.color, vec3<f32>(0.20, 0.085, 0.035), rust * 0.8);
+        out.gloss *= 1.0 - rust;
+    }
+    return out;
 }
 
 fn sheet(s: Spot) -> Surface {
@@ -244,8 +292,8 @@ fn sheet(s: Spot) -> Surface {
     let wide = layers(p * 1.5 + s.seed * 30.0, s.px * 1.5, 5).x;
     var out = glossy(tone(s, 0.62 + wide * 0.45 + wave * 0.10 * k), vec2<f32>(slope * 0.85 * k, 0.0), 0.16, 18.0);
     let low = smoothstep(0.30, 0.0, p.y) * 0.22 + smoothstep(0.10, 0.0, s.size.y - p.y) * 0.10;
-    let rust = rusty(p + s.seed * 30.0, s.px, low - 0.06);
-    let run = smoothstep(0.35, 1.0, bumps(vec2<f32>(p.x * 19.0, p.y * 1.1) + s.seed * 30.0).x) * 0.35;
+    let rust = rusty(p + s.seed * 30.0, s.px, low - 0.06 + spread(s.wear, 0.10));
+    let run = smoothstep(0.35, 1.0, bumps(vec2<f32>(p.x * 19.0, p.y * 1.1) + s.seed * 30.0).x) * 0.35 * s.wear;
     let brown = mix(vec3<f32>(0.24, 0.095, 0.035), vec3<f32>(0.11, 0.045, 0.025), 0.5 + wide);
     out.color = mix(out.color, s.dark * 0.9, rail * 0.8);
     out.slope = mix(out.slope, vec2<f32>(0.0), rail);
@@ -301,17 +349,17 @@ fn terrazzo(s: Spot) -> Surface {
 }
 
 // Whitewash: brushed on in layers, with hairline cracks.
-fn whitewash(p: vec2<f32>, px: f32, color: vec3<f32>) -> Surface {
+fn whitewash(p: vec2<f32>, px: f32, color: vec3<f32>, wear: f32) -> Surface {
     let wide = layers(p * 0.9, px * 0.9, 5);
     let brush = bumps(vec2<f32>(p.x * 4.0 + p.y * 1.5, p.y * 48.0)).x * keep(px, 0.03);
     let line = abs(layers(p * 0.45 + 21.0, px * 0.45, 5).x);
     let crack = (1.0 - smoothstep(0.0, 0.0022 + px * 0.5, line)) * keep(px, 0.05) * smoothstep(0.05, 0.2, wide.x);
-    return matt(color * (1.02 + wide.x * 0.14 + brush * 0.025) * (1.0 - 0.4 * crack), wide.yz * 0.012);
+    return matt(color * (1.02 + wide.x * 0.14 * stained(wear) + brush * 0.025) * (1.0 - 0.4 * min(wear, 1.6) * crack), wide.yz * 0.012);
 }
 
 fn stair(s: Spot, level: bool, down: bool) -> Surface {
     if down {
-        return whitewash(s.p, s.px, s.first);
+        return whitewash(s.p, s.px, s.first, s.wear);
     }
     if level {
         return terrazzo(s);
@@ -365,7 +413,7 @@ fn wallpaper(s: Spot) -> Surface {
         mark += 0.7 * below(leaf_at.x * 0.7 + leaf_at.y * 1.6, 0.011, s.px);
     }
     let color = mix(ground, ink, clamp(mark, 0.0, 1.0) * 0.55) * (1.0 + fibre * 0.06);
-    let dirt = 1.0 - 0.12 * smoothstep(1.4, 0.2, p.y) * smoothstep(0.0, 0.5, fade + 0.2);
+    let dirt = 1.0 - 0.12 * s.wear * smoothstep(1.4, 0.2, p.y) * smoothstep(0.0, 0.5, fade + 0.2);
     let wall = matt(color * dirt * (1.0 - 0.3 * seam) * (0.985 + 0.03 * fract(sheet_number * 0.37)), vec2<f32>(0.0));
     return skirted(wall, s, s.first);
 }
@@ -373,7 +421,7 @@ fn wallpaper(s: Spot) -> Surface {
 fn tiles(s: Spot) -> Surface {
     let top = select(s.details.x / 16.0, 99.0, s.details.x > 250.0);
     if s.p.y > top {
-        var above = whitewash(s.p, s.px, s.first);
+        var above = whitewash(s.p, s.px, s.first, s.wear);
         above.gloss = 0.08;
         above.sharp = 12.0;
         return above;
@@ -397,12 +445,12 @@ fn oil_paint(s: Spot) -> Surface {
     let wobble = 0.004 * bumps(vec2<f32>(s.p.x * 3.0, 1.0)).x;
     let edge = 1.5 + wobble;
     let sag = layers(s.p * 3.2, s.px * 3.2, 5);
-    let chip = smoothstep(0.37, 0.385, layers(s.p * 4.4 + 60.0, s.px * 4.4, 6).x + 0.08 * smoothstep(0.5, 0.0, y));
-    var paint = glossy(tone(s, 0.52 + sag.x * 0.35), sag.yz * 0.016, 0.42, 34.0);
+    let chip = smoothstep(0.37, 0.385, layers(s.p * 4.4 + 60.0, s.px * 4.4, 6).x + 0.08 * smoothstep(0.5, 0.0, y) + spread(s.wear, 0.09));
+    var paint = glossy(tone(s, 0.52 + sag.x * 0.35 * stained(s.wear)), sag.yz * 0.016, 0.42, 34.0);
     paint.color = mix(paint.color, s.second * 0.8, chip * 0.85);
     paint.slope *= 1.0 - chip;
     paint.gloss *= 1.0 - chip;
-    let white = whitewash(s.p, s.px, s.second);
+    let white = whitewash(s.p, s.px, s.second, s.wear);
     let upper = below(edge, y, s.px);
     let line = band(y, edge - 0.012, edge + 0.018, s.px);
     var out = paint;
@@ -425,7 +473,7 @@ fn parquet(s: Spot) -> Surface {
     let g = grain(q + id * 9.0, s.px, id.y);
     let joint = below(min(min(across, size / 6.0 - across), min(q.x, size - q.x)), 0.0012, s.px);
     let worn = layers(s.p * 0.8, s.px * 0.8, 4).x;
-    let color = tone(s, 0.42 + (id.x - 0.5) * 0.55 + g * 0.35) * (1.0 + worn * 0.15);
+    let color = tone(s, 0.42 + (id.x - 0.5) * 0.55 + g * 0.35) * (1.0 + worn * 0.15 * stained(s.wear));
     return glossy(color * (1.0 - 0.7 * joint), (id - 0.5) * 0.012, 0.30 * (0.8 + worn), 36.0);
 }
 
@@ -470,7 +518,7 @@ fn surface(s: Spot, kind: i32, up: f32) -> Surface {
         case 16: { return wallpaper(s); }
         case 17: { return tiles(s); }
         case 18: { return oil_paint(s); }
-        case 19: { return whitewash(s.p, s.px, s.light); }
+        case 19: { return whitewash(s.p, s.px, s.light, s.wear); }
         case 20: { return parquet(s); }
         case 21: { return tile_floor(s); }
         case 22: { return linoleum(s); }
@@ -478,6 +526,8 @@ fn surface(s: Spot, kind: i32, up: f32) -> Surface {
         case 25: { return stucco(s); }
         case 26: { return stone(s); }
         case 27: { return cabin(s); }
+        case 28: { return seamed(s); }
+        case 30: { return ceramic(s); }
         default: { return matt(painted_wood(s, 0.4), vec2<f32>(0.0)); }
     }
 }

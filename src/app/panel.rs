@@ -8,7 +8,7 @@ use super::options::Options;
 use super::theme;
 use super::weather::Weather;
 use crate::building::Building;
-use crate::spec::{Kind, Look, Spec};
+use crate::spec::{Kind, Look, Spec, Wear};
 use crate::thumbnail;
 
 mod widgets;
@@ -24,7 +24,7 @@ const PADDING: f32 = 16.0;
 /// Height of the whitewashed part.
 const WALL: f32 = 206.0;
 /// Height of the painted part.
-const DADO: f32 = 334.0;
+const DADO: f32 = 374.0;
 /// Thickness of the line between them.
 const LINE: f32 = 4.0;
 /// Height of a row of controls.
@@ -175,7 +175,7 @@ fn show_building(
 /// The register of all types beside the panel. A choice closes it.
 fn show_register(ctx: &egui::Context, options: &mut Options, open: &mut bool) {
     /// Where each part of the register starts, with its heading.
-    const PARTS: [(usize, &str); 3] = [(0, "Soviet Union"), (6, "East Germany"), (9, "Elsewhere")];
+    const PARTS: [(usize, &str); 3] = [(0, "Soviet Union"), (6, "East Germany"), (10, "Elsewhere")];
     /// Width of the register.
     const BOARD: f32 = 344.0;
     let offset = vec2(MARGIN + WIDTH + 12.0, MARGIN);
@@ -203,7 +203,10 @@ fn show_register(ctx: &egui::Context, options: &mut Options, open: &mut bool) {
 
 /// Switch to a building of `kind` with its usual number of stairwells.
 const fn choose(options: &mut Options, kind: Kind) {
-    options.spec = Spec::usual(kind, options.spec.seed);
+    options.spec = Spec {
+        wear: options.spec.wear,
+        ..Spec::usual(kind, options.spec.seed)
+    };
 }
 
 /// The lower part: everything one can set.
@@ -231,21 +234,27 @@ fn show_controls(ui: &mut egui::Ui, rect: Rect, options: &mut Options, register:
     options.spec.sections =
         widgets::stepper(ui, control, "Stairwells", options.spec.sections, range);
 
-    let control = widgets::label(ui, row(2.0), "Finish");
+    let control = widgets::label(ui, row(2.0), "Condition");
+    let names = Wear::ALL.map(Wear::name);
+    let chosen = Wear::ALL.iter().position(|w| *w == options.spec.wear);
+    options.spec.wear =
+        Wear::ALL[widgets::switch(ui, control, "Condition", names, chosen.unwrap_or(1))];
+
+    let control = widgets::label(ui, row(3.0), "Finish");
     let names = Look::ALL.map(Look::name);
     let chosen = Look::ALL.iter().position(|l| *l == options.look);
     options.look = Look::ALL[widgets::switch(ui, control, "Finish", names, chosen.unwrap_or(0))];
 
-    let control = widgets::label(ui, row(3.0), "Picture");
+    let control = widgets::label(ui, row(4.0), "Picture");
     let chosen = usize::from(!options.coarse);
     options.coarse = widgets::switch(ui, control, "Picture", ["Coarse", "Fine"], chosen) == 0;
 
-    let control = widgets::label(ui, row(4.0), "Weather");
+    let control = widgets::label(ui, row(5.0), "Weather");
     let names = Weather::ALL.map(Weather::name);
     let chosen = usize::from(options.weather == Weather::Clear);
     options.weather = Weather::ALL[widgets::switch(ui, control, "Weather", names, chosen)];
 
-    let control = widgets::label(ui, row(5.0), "Sun");
+    let control = widgets::label(ui, row(6.0), "Sun");
     widgets::sun(ui, control, &mut options.sun);
 
     let button = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 44.0), rect.max);

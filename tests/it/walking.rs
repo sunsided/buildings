@@ -300,3 +300,76 @@ fn walls_stop_a_visitor() {
         assert!(here.z < 0.0, "walked through the wall to {here}");
     }
 }
+
+#[test]
+fn stairs_lead_up_the_tower_and_out_on_its_balcony() {
+    let building = Building::generate(Spec::usual(Kind::FrankfurterTor, 3));
+    let stairs = Stairs::of(&building);
+    let (mut walker, _) = stairs.visitor(&building);
+    let [left, right] = stairs.flights;
+    for _ in 0..building.design.storeys {
+        for (x, z) in [(left, stairs.landing), (left, stairs.half)] {
+            go(&mut walker, &building, Vec2::new(x, z));
+        }
+        for (x, z) in [(right, stairs.half), (right, stairs.landing)] {
+            go(&mut walker, &building, Vec2::new(x, z));
+        }
+    }
+
+    // A round and a bit along the wall, starting beside the stairwell.
+    let centre = Vec2::new(float(building.length()), float(building.depth())) * 0.5;
+    let at = |angle: f32, radius: f32| centre + Vec2::from_angle(angle) * radius;
+    let roof = float(building.top());
+    let level = go(&mut walker, &building, at(1.75, 58.0));
+    assert!((level - roof).abs() < 0.1, "at {level}, not on the roof");
+    for step in 0..=59 {
+        go(&mut walker, &building, at(1.75 + 0.1 * float(step), 58.0));
+    }
+
+    go(&mut walker, &building, centre);
+    let door = 285_f32.to_radians();
+    let level = go(&mut walker, &building, at(door, 86.0));
+    assert!((level - roof - 168.0).abs() < 0.1, "at {level}");
+
+    let outwards = at(door, 1.0) - centre;
+    for _ in 0..200 {
+        walker.walk(&building, outwards * 0.04, 1.0 / 60.0);
+    }
+    let here = building.bend.to_local(walker.feet);
+    assert!(here.y > roof + 167.0, "fell off the balcony to {here}");
+}
+
+#[test]
+fn the_first_half_landing_is_closed_towards_the_entrance() {
+    for building in samples() {
+        let stairs = Stairs::of(&building);
+        let (mut walker, _) = stairs.visitor(&building);
+        let [left, right] = stairs.flights;
+        go(&mut walker, &building, Vec2::new(left, stairs.landing));
+        let level = go(&mut walker, &building, Vec2::new(left, stairs.half));
+
+        let away = (stairs.half - stairs.landing).signum();
+        for x in [left, stairs.centre, right] {
+            let hip = Vec3::new(x, level + 12.5, stairs.half);
+            let is_closed = building.solids.iter().any(|solid| {
+                let [min, max] = solid.bounds.corners();
+                let touches = |reach: i32| {
+                    let p = hip + Vec3::Z * away * (float(reach) + 0.5);
+                    p.cmpge(min).all() && p.cmple(max).all()
+                };
+                !solid.material.passable() && (0..16).any(touches)
+            });
+            assert!(is_closed, "{:?}: open at {hip}", building.spec);
+        }
+    }
+}
+
+#[test]
+fn balconies_of_the_tower_are_outdoors() {
+    let building = Building::generate(Spec::usual(Kind::FrankfurterTor, 3));
+    let centre = Vec3::new(float(building.length()), 0.0, float(building.depth())) * 0.5;
+    let floor = Vec3::Y * float(building.top() + 168);
+
+    assert!(building.is_indoors(centre + floor));
+    assert!(!building.is_indoors(centre + floor - Vec3::Z * 86.0));
+}

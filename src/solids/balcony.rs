@@ -4,6 +4,7 @@ use crate::building::Parts;
 use crate::catalog::Balcony;
 use crate::noise;
 use crate::solids::Material;
+use crate::spec::Wear;
 use crate::units::IBox;
 
 /// Height of balcony fronts, in units.
@@ -20,7 +21,8 @@ pub(super) fn add(parts: &mut Parts, far: bool, x: [i32; 2], storey: i32, seed: 
     let slab = parts.outside(far, x, [floor - 2, floor], [0, depth]);
     parts.add(Material::Concrete, slab, seed);
 
-    let is_glazed = noise::chance(noise::mix(seed, 7), parts.design.glazed);
+    let is_glazed =
+        parts.spec.wear != Wear::New && noise::chance(noise::mix(seed, 7), parts.design.glazed);
     let material = if is_glazed || noise::chance(noise::mix(seed, 3), 0.6) {
         Material::BalconySheet
     } else {

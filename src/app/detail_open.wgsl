@@ -26,7 +26,7 @@ fn bars(s: Spot) -> Surface {
     var out = glossy(tone(s, 0.6), vec2<f32>(-clamp(off / width, -0.95, 0.95) * 1.6, 0.0), 0.2, 24.0);
     let across = (s.size.y - s.p.y) / height - 0.5;
     out.slope = mix(out.slope, vec2<f32>(0.0, clamp(across, -0.5, 0.5) * 2.2), flat_part);
-    let rust = rusty(s.p + s.seed * 30.0, s.px, 0.02);
+    let rust = rusty(s.p + s.seed * 30.0, s.px, 0.02 + spread(s.wear, 0.10));
     out.color = mix(out.color, vec3<f32>(0.20, 0.085, 0.035), rust * 0.8);
     if banister {
         out.color = mix(s.dark * 0.5, s.first * (0.8 + 0.5 * grain(vec2<f32>(s.p.x, s.size.y - s.p.y), s.px, 0.3)), rail);
@@ -151,6 +151,27 @@ fn window(s: Spot) -> Surface {
     return out;
 }
 
+// A window of many small panes, in a frame.
+fn sash(s: Spot) -> Surface {
+    let panes = max(floor(s.size / vec2<f32>(0.5, 0.62) + 0.5), vec2<f32>(1.0));
+    let each = s.size / panes;
+    let q = fract(s.p / each) * each;
+    let inner = edge_of(q, vec2<f32>(0.022), each - 0.022);
+    let outer = edge_of(s.p, vec2<f32>(0.06), s.size - 0.06);
+    let edge = select(outer, inner, inner.x < outer.x);
+    let frame = below(edge.x, 0.0, s.px);
+    var out = glossy(painted_wood(s, 0.4), -edge.yz * band(edge.x, -0.018, 0.0, s.px) * 0.9, 0.10, 24.0);
+    out.glass = 1.0 - frame;
+    let h = hash_cell(floor(s.p / each) + floor(s.seed * 90.0)) - 0.5;
+    out.tilt = h * 0.03;
+    out.behind = vec3<f32>(0.030, 0.034, 0.032);
+    if s.open {
+        out.cover = frame;
+        out.glass = 0.0;
+    }
+    return out;
+}
+
 fn balcony_door(s: Spot) -> Surface {
     let sill = 0.80;
     let low = vec2<f32>(0.10, sill + 0.06);
@@ -178,7 +199,7 @@ fn street_door(s: Spot) -> Surface {
     let board = fract(x / 0.094) * 0.094;
     let groove = below(min(board, 0.094 - board), 0.004, s.px);
     let g = grain(s.p.yx, s.px, floor(s.p.x / 0.094) * 0.31);
-    let worn = smoothstep(0.22, 0.40, layers(s.p * 3.0 + s.seed * 9.0, s.px * 3.0, 5).x + smoothstep(0.35, 0.0, s.p.y) * 0.3);
+    let worn = smoothstep(0.22, 0.40, layers(s.p * 3.0 + s.seed * 9.0, s.px * 3.0, 5).x + smoothstep(0.35, 0.0, s.p.y) * 0.3 + spread(s.wear, 0.12));
     var out = glossy(tone(s, 0.5 + g * 0.22), vec2<f32>(0.0), 0.22, 26.0);
     out.color = mix(out.color, vec3<f32>(0.16, 0.105, 0.065) * (1.0 + g * 0.5), worn * 0.8);
     out.color *= 1.0 - 0.75 * groove;
@@ -206,6 +227,7 @@ fn surface(s: Spot, kind: i32, up: f32) -> Surface {
         case 10: { return window(s); }
         case 11: { return balcony_door(s); }
         case 12: { return street_door(s); }
+        case 29: { return sash(s); }
         default: { return matt(painted_wood(s, 0.4), vec2<f32>(0.0)); }
     }
 }

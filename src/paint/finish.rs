@@ -10,6 +10,7 @@ use crate::catalog::Cladding;
 use crate::noise;
 use crate::plan::RoomKind;
 use crate::solids::Material;
+use crate::spec::Wear;
 use crate::units::{Dir, Rect};
 
 /// The patterns `detail.wgsl` can draw. The numbers are shared with it.
@@ -71,6 +72,12 @@ pub enum Pattern {
     Stone = 26,
     /// Laminated panels with a steel rail: the cabin of a lift.
     Cabin = 27,
+    /// Sheet metal with standing seams. Detail: 1 if it is copper, which does not rust.
+    Seamed = 28,
+    /// A window of many small panes.
+    Sash = 29,
+    /// Large glazed tiles.
+    Ceramic = 30,
 }
 
 /// Everything the shader has to know about a surface.
@@ -86,6 +93,8 @@ pub struct Finish {
     pub details: [u8; 2],
     /// Varies it among others of its pattern.
     pub seed: u32,
+    /// How far it has come down.
+    pub wear: Wear,
     /// The rectangle the pattern is fitted to, on the surface's plane in building units.
     pub frame: Rect,
 }
@@ -110,7 +119,19 @@ impl Finish {
             Material::Plinth => Self::new(t, Pattern::Plinth, CONCRETE).endless(),
             Material::BalconySheet => Self::new(t, Pattern::Sheet, facade::balcony_paint(t)),
             Material::Concrete => Self::new(t, Pattern::Concrete, CONCRETE),
+            Material::Stone => Self::new(t, Pattern::Stone, palette::STONE)
+                .accents(CONCRETE, palette::BRICK)
+                .endless(),
+            Material::Gold => Self::new(t, Pattern::Metal, ENAMELS[2]),
+            Material::Sand => Self::new(t, Pattern::Concrete, palette::SAND).endless(),
             Material::Metal => Self::new(t, Pattern::Metal, palette::METAL),
+            Material::Tin | Material::Copper => {
+                let copper = u8::from(t.solid.material == Material::Copper);
+                Self::new(t, Pattern::Seamed, cladding::seamed_paint(t))
+                    .details([copper, 0])
+                    .endless()
+            }
+            Material::Sash => Self::new(t, Pattern::Sash, CHALK),
             Material::Roof if t.dir == Dir::Up => {
                 Self::new(t, Pattern::Felt, palette::FELT).endless()
             }
@@ -130,6 +151,7 @@ impl Finish {
             accents: [Rgb([0; 3]); 2],
             details: [0; 2],
             seed: t.solid.seed,
+            wear: t.wear(),
             frame: Rect {
                 min: [bounds.min[u], bounds.min[v]],
                 max: [bounds.max[u], bounds.max[v]],
@@ -189,6 +211,8 @@ fn wall(t: &Texel) -> Finish {
 
             finish
         }
+        Cladding::Brick => coat(Pattern::Brick).endless(),
+        Cladding::Ceramic => coat(Pattern::Ceramic).endless(),
         Cladding::Tuff => Finish {
             seed,
             ..coat(Pattern::Stone)
@@ -221,7 +245,7 @@ fn panel(t: &Texel) -> Finish {
 /// Windows and outer doors; their narrow sides are plain wood.
 fn glazed(t: &Texel) -> Finish {
     let frame = window::frame_paint(t);
-    if t.dir.axis() != 2 {
+    if !window::is_front(t) {
         return Finish::new(t, Pattern::Plain, frame);
     }
 
@@ -263,6 +287,10 @@ fn leaf(t: &Texel) -> Finish {
     if t.solid.seed == 1 {
         return Finish::new(t, Pattern::FlatDoor, ENAMELS[3]).accents(WOOD, WOOD);
     }
+    if t.solid.seed > 1 {
+        let paint = window::street_door_paint(t);
+        return Finish::new(t, Pattern::RoomDoor, paint).accents(palette::METAL, palette::METAL);
+    }
 
     Finish::new(t, Pattern::RoomDoor, CHALK).accents(palette::METAL, palette::METAL)
 }
@@ -279,8 +307,7 @@ fn room(t: &Texel) -> Finish {
     };
     let taste = |key| inside::taste(room, key);
     let finish = match (t.dir, room.kind) {
-        (Dir::Down, _) => Finish::new(t, Pattern::Ceiling, CHALK).endless(),
-        (Dir::Up, RoomKind::Living | RoomKind::Bedroom) => {
+        (Dir::Up, RoomKind::Living | RoomKind::Bedroom | RoomKind::Tower) => {
             Finish::new(t, Pattern::Parquet, WOOD).endless()
         }
         (Dir::Up, RoomKind::Bath | RoomKind::InnerKitchen) => {
@@ -289,6 +316,7 @@ fn room(t: &Texel) -> Finish {
                 .endless()
         }
         (Dir::Up, _) => Finish::new(t, Pattern::Linoleum, WOOD).endless(),
+        (Dir::Down, _) | (_, RoomKind::Tower) => Finish::new(t, Pattern::Ceiling, CHALK).endless(),
         (_, RoomKind::Stair) => Finish::new(t, Pattern::OilPaint, inside::stair_paint(t))
             .accents(ENAMELS[3], CHALK)
             .above(inside::stair_level(t)),

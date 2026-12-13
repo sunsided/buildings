@@ -2,7 +2,7 @@
 //! page's address, as `name=value` pairs.
 
 use super::weather::Weather;
-use crate::spec::{Kind, Look, Spec};
+use crate::spec::{Kind, Look, Spec, Wear};
 
 /// The state of all controls.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -95,6 +95,10 @@ impl Options {
                 };
             }
             "coarse" => self.coarse = value == "1",
+            "wear" => {
+                let same = |w: &Wear| w.name().eq_ignore_ascii_case(value);
+                self.spec.wear = Wear::ALL.into_iter().find(same)?;
+            }
             "weather" => {
                 let same = |w: &Weather| w.name().eq_ignore_ascii_case(value);
                 self.weather = Weather::ALL.into_iter().find(same)?;
@@ -154,6 +158,9 @@ mod tests {
         assert_eq!(options.set("view", "10,30"), None);
         assert_eq!(options.set("weather", "hazy"), Some(()));
         assert_eq!(options.weather, Weather::Hazy);
+        assert_eq!(options.set("wear", "new"), Some(()));
+        assert_eq!(options.spec.wear, Wear::New);
+        assert_eq!(options.set("wear", "spotless"), None);
         assert_eq!(options.set("sun", "inf"), None);
     }
 

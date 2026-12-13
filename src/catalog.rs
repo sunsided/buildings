@@ -23,8 +23,12 @@ pub enum Cladding {
     Tiles,
     /// Smooth plaster, with deep joints as of large stones on the lowest storeys.
     Stucco,
+    /// Bare brickwork.
+    Brick,
     /// Squared blocks of tuff.
     Tuff,
+    /// Large glazed tiles as from Meissen, above and between dressed stone.
+    Ceramic,
 }
 
 /// What hangs on the facade where the plan asks for balconies.
@@ -45,6 +49,21 @@ pub enum Roof {
     Parapet(i32),
     /// Stepped mouldings and a low wall.
     Cornice,
+    /// Stepped mouldings under a pitched roof of sheet metal, with slopes to all sides.
+    Hip,
+    /// A flat roof behind a balustrade, with a round tower under a dome in its middle.
+    Dome,
+}
+
+impl Roof {
+    /// How far the outer walls go on above the storeys, in units.
+    #[must_use]
+    pub const fn wall(self) -> i32 {
+        match self {
+            Self::Parapet(height) => height,
+            Self::Eaves | Self::Cornice | Self::Hip | Self::Dome => 0,
+        }
+    }
 }
 
 /// The line a building follows.
@@ -60,6 +79,10 @@ pub enum Shape {
 
 /// The rules of one building type. Lengths are in units (see [`crate::units`]).
 #[derive(Clone, Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "they are traits of a type that do not depend on each other"
+)]
 pub struct Design {
     /// The layout of every storey, except where `ground` applies.
     pub section: SectionPlan,
@@ -73,6 +96,12 @@ pub struct Design {
     pub storey_height: i32,
     /// Ground floor level above the street. Even.
     pub plinth: i32,
+    /// How high the street doors lie above the ground, at the top of steps outside. Even.
+    pub porch: i32,
+    /// Windows in the walls at both ends, too.
+    pub end_windows: bool,
+    /// Playgrounds on the entrance side.
+    pub playgrounds: bool,
     /// Window sill above the floor.
     pub sill: i32,
     /// Window and balcony door head above the floor.
@@ -116,6 +145,7 @@ impl Design {
             Kind::Wbs70 => gdr::wbs70(spec.seed),
             Kind::P2 => gdr::p2(),
             Kind::Qp64 => gdr::qp64(),
+            Kind::FrankfurterTor => gdr::frankfurter_tor(),
             Kind::Falowiec => regional::falowiec(),
             Kind::Series119 => regional::series119(),
             Kind::TuffHouse => regional::tuff_house(spec.seed),
@@ -132,6 +162,9 @@ impl Design {
             storeys,
             storey_height: cm(275),
             plinth: cm(88),
+            porch: 0,
+            end_windows: false,
+            playgrounds: false,
             sill: cm(88),
             head: cm(225),
             balcony: Balcony::Open,

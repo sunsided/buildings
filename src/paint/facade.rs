@@ -2,7 +2,7 @@
 
 use super::palette::{self, ENAMELS, Rgb};
 use super::{Rgba, Texel, cladding};
-use crate::catalog::{Cladding, Roof};
+use crate::catalog::Cladding;
 use crate::noise;
 use crate::units::{Dir, IBox, Rect};
 
@@ -12,7 +12,9 @@ pub(super) fn wall(t: &Texel) -> Rgb {
         Cladding::Panels => panels(t),
         Cladding::Tiles => cladding::tiles(t),
         Cladding::Stucco => cladding::stucco(t),
-        Cladding::Tuff => cladding::tuff(t),
+        Cladding::Brick => brick(t, &wall_paint(t)),
+        Cladding::Tuff => cladding::tuff(t, &wall_paint(t)),
+        Cladding::Ceramic => cladding::ceramic(t),
     }
 }
 
@@ -75,11 +77,7 @@ pub(super) fn panel_frame(t: &Texel) -> Rect {
     let storey = storey.min(design.storeys - 1);
     let bottom = base + storey * design.storey_height;
     let top = if last {
-        let rise = match design.roof {
-            Roof::Parapet(height) => height,
-            Roof::Eaves | Roof::Cornice => 0,
-        };
-        t.building.top() + rise
+        t.building.top() + design.roof.wall()
     } else {
         bottom + design.storey_height
     };
@@ -165,7 +163,7 @@ fn is_panel_line(widths: &[i32], line: i32) -> bool {
 /// The plinth: dark render, darker towards the ground.
 pub(super) fn plinth(t: &Texel) -> Rgb {
     let [_, up] = t.at();
-    let damp = if up < 4 { 0.8 } else { 0.0 };
+    let damp = if up < 4 { t.wear().share(0.8) } else { 0.0 };
 
     t.rough(&palette::CONCRETE, 1.3 - damp, 40)
 }
@@ -184,7 +182,7 @@ pub(super) fn roof(t: &Texel) -> Rgb {
 }
 
 /// Brick courses of 12.5 cm, coarse enough to read as bricks.
-pub(super) fn brick(t: &Texel) -> Rgb {
+pub(super) fn brick(t: &Texel, ramp: &palette::Ramp) -> Rgb {
     let [along, up] = t.at();
     let course = up.div_euclid(3);
     let shift = if course % 2 == 0 { 0 } else { 3 };
@@ -193,13 +191,13 @@ pub(super) fn brick(t: &Texel) -> Rgb {
     }
 
     let brick = glam::IVec3::new((along + shift).div_euclid(6), course, 0);
-    palette::BRICK.at(1.0 + noise::unit(noise::at(44, brick)) * 2.2)
+    ramp.at(1.0 + noise::unit(noise::at(44, brick)) * 2.2)
 }
 
 /// Painted slats of a bench.
 pub(super) fn slats(t: &Texel) -> Rgb {
     let paint = noise::pick(t.solid.seed, &ENAMELS);
-    if noise::chance(t.noise(45), 0.12) {
+    if noise::chance(t.noise(45), t.wear().share(0.12)) {
         return palette::WOOD.at(2.0);
     }
 
@@ -214,7 +212,7 @@ pub(super) fn slats(t: &Texel) -> Rgb {
 pub(super) fn balcony_paint(t: &Texel) -> palette::Ramp {
     let building = noise::mix(t.building.spec.seed, 46);
     let own = noise::mix(t.solid.seed, 47);
-    let seed = if noise::chance(own, 0.22) {
+    let seed = if noise::chance(own, t.wear().share(0.22)) {
         own
     } else {
         building

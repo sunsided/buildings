@@ -1,7 +1,7 @@
 //! The inside: wallpaper, tiles, floors, and the two-tone oil paint of the stairwell.
 
-use super::Texel;
 use super::palette::{self, CHALK, ENAMELS, Ramp, Rgb};
+use super::{Texel, window};
 use crate::building::Room;
 use crate::noise;
 use crate::plan::RoomKind;
@@ -22,13 +22,19 @@ pub(super) fn room(t: &Texel) -> Rgb {
         Dir::Down => CHALK.at(3.0 + t.grain(80, 20) * 0.6),
         Dir::Up => ground(t, room),
         // Skirting board, except where floors are tiled.
-        _ if up < 2 && !matches!(room.kind, RoomKind::Stair | RoomKind::Bath | RoomKind::Lift) => {
+        _ if up < 2
+            && !matches!(
+                room.kind,
+                RoomKind::Stair | RoomKind::Bath | RoomKind::Lift | RoomKind::Tower
+            ) =>
+        {
             palette::WOOD.at(1.2)
         }
         _ => match room.kind {
             RoomKind::Stair => oil_paint(t, t.at()[1] - stair_level(t)),
             RoomKind::Bath => tiles(t, 2.8, taste(room, 81)),
             RoomKind::Lift => cabin(t, up),
+            RoomKind::Tower => CHALK.at(3.2 + t.grain(80, 20) * 0.6),
             RoomKind::Kitchen | RoomKind::InnerKitchen if up < i32::from(TILES) => {
                 tiles(t, 3.0, taste(room, 82))
             }
@@ -77,7 +83,14 @@ pub(super) fn leaf(t: &Texel) -> Rgb {
     }
 
     let panel = (4..height / 2 - 2).contains(&up) || (height / 2 + 2..height - 4).contains(&up);
-    CHALK.at(if panel && !rim { 2.4 } else { 3.2 })
+    let street_door = t.solid.seed > 1;
+    let paint = if street_door {
+        window::street_door_paint(t)
+    } else {
+        CHALK
+    };
+
+    paint.at(if panel && !rim { 2.4 } else { 3.2 })
 }
 
 /// Floor level of `room` at `t`.
@@ -177,7 +190,7 @@ fn wallpaper(t: &Texel, room: &Room) -> Rgb {
 fn ground(t: &Texel, room: &Room) -> Rgb {
     let [x, z] = t.at();
     match room.kind {
-        RoomKind::Living | RoomKind::Bedroom => parquet(t, [x, z]),
+        RoomKind::Living | RoomKind::Bedroom | RoomKind::Tower => parquet(t, [x, z]),
         RoomKind::Bath | RoomKind::InnerKitchen => {
             let dark = (x.div_euclid(4) + z.div_euclid(4)).rem_euclid(2) == 0;
             if dark {

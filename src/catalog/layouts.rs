@@ -134,6 +134,36 @@ pub(super) fn inner_stairs(side: [i32; 3], stair: i32, rows: [i32; 6]) -> Sectio
     }
 }
 
+/// A square house with rooms along all four sides of it: one flat at the front and one at the back
+/// of the stairs and the lift in its middle.
+pub(super) fn tower_flats() -> SectionPlan {
+    SectionPlan {
+        cols: vec![96, 22, 26, 24, 24, 96],
+        rows: vec![72, 32, 78, 24, 22, 60],
+        map: ["LMMMMN", "LHHHHN", "KHSSBt", "qHSSEp", "qbyyyp", "qrrrrp"]
+            .map(str::to_owned)
+            .to_vec(),
+        legend: vec![
+            ('S', 0, Stair),
+            ('E', 0, Lift),
+            ('L', 1, Bedroom),
+            ('M', 1, Living),
+            ('N', 1, Bedroom),
+            ('H', 1, Hall),
+            ('K', 1, Kitchen),
+            ('B', 1, Bath),
+            ('y', 2, Hall),
+            ('b', 2, Bath),
+            ('r', 2, Living),
+            ('p', 2, Living),
+            ('q', 2, Bedroom),
+            ('t', 2, Kitchen),
+        ],
+        balconies: String::new(),
+        bends: Vec::new(),
+    }
+}
+
 /// `plan` with other `rows` of the map, for the ground floor.
 pub(super) fn redrawn(
     plan: &SectionPlan,

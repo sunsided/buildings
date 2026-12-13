@@ -9,7 +9,7 @@
 //! (<https://www.cian.ru/stati-doma-serii-p-44-287084/>).
 //!
 //! Estimated: everything else, above all bay widths, depths and room layouts, and all of the
-//! Stalinka. Its brick walls should be thicker than these.
+//! Stalinka and the Kommunalka. Their brick walls should be thicker than these.
 
 use super::layouts::{four_flats, two_flats, with_passage};
 use super::{Balcony, Cladding, Design, Roof, Shape, choice, cm};
@@ -22,6 +22,7 @@ pub(super) fn brezhnevka() -> Design {
     Design {
         roof: Roof::Parapet(8),
         glazed: 0.25,
+        playgrounds: true,
         ..Design::block(section, 9)
     }
 }
@@ -49,6 +50,7 @@ pub(super) fn p44() -> Design {
         balcony: Balcony::Loggia,
         balcony_depth: 20,
         glazed: 0.6,
+        playgrounds: true,
         roof: Roof::Parapet(18),
         ..Design::block(section, 17)
     }
@@ -70,16 +72,28 @@ pub(super) fn stalinka(seed: u32) -> Design {
         balconies_from: 2,
         cladding: Cladding::Stucco,
         walls: &palette::STUCCO,
-        roof: Roof::Cornice,
+        roof: Roof::Hip,
         mouldings: true,
         ..Design::block(section, storeys)
     }
 }
 
-/// The same house, crowded.
+/// A brick tenement from before the revolution, crowded since: higher rooms than in a Stalinka, no
+/// balconies and no lift.
 pub(super) fn kommunalka(seed: u32) -> Design {
+    let storeys = choice(seed, &[4, 5]);
+    let section = two_flats([52, 48, 36], 56, [56, 20, 24, 26, 84], false);
+
     Design {
+        ground: Some(with_passage(&section)),
+        storey_height: 56,
+        head: 46,
+        balconies_from: storeys,
+        cladding: Cladding::Brick,
+        walls: &palette::TENEMENT,
         shared_flats: true,
+        section,
+        storeys,
         ..stalinka(seed)
     }
 }

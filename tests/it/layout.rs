@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 
 use buildings::building::{Building, OpeningKind};
 use buildings::plan::RoomKind;
-use buildings::units::IBox;
 
 use crate::samples;
 
@@ -83,8 +82,7 @@ fn doorways_are_free_and_touch_both_rooms() {
 fn every_window_lights_one_room() {
     for building in samples() {
         for opening in &building.openings {
-            let z = if opening.far { building.depth() - 4 } else { 3 };
-            let behind = IBox::new(opening.x, opening.y, [z, z + 1]);
+            let behind = building.behind(opening);
             let lit = building.rooms.iter().filter(|r| {
                 r.volumes
                     .iter()
@@ -116,8 +114,7 @@ fn living_rooms_bedrooms_and_kitchens_have_windows() {
             }
 
             let lit = building.openings.iter().any(|o| {
-                let z = if o.far { building.depth() - 4 } else { 3 };
-                let behind = IBox::new(o.x, o.y, [z, z + 1]);
+                let behind = building.behind(o);
                 room.volumes.iter().any(|v| v.intersect(&behind).is_some())
             });
             assert!(lit, "{room:?}");

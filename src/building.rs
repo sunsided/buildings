@@ -5,11 +5,12 @@ use std::collections::BTreeMap;
 use glam::{IVec3, Vec3};
 
 use crate::bend::Bend;
-use crate::catalog::{Design, Shape};
+use crate::catalog::{Design, Roof, Shape};
 use crate::index::Index;
 use crate::noise;
 use crate::plan::{self, INNER, Layout, OUTER, RoomKind};
-use crate::solids::{Material, Solid, facade, inside, roof, stairs};
+use crate::solids::sheet::Sheet;
+use crate::solids::{Material, Solid, facade, inside, playground, roof, stairs};
 use crate::spec::Spec;
 use crate::units::{IBox, Rect, float, id};
 
@@ -50,9 +51,11 @@ pub enum OpeningKind {
 pub struct Opening {
     /// What fills it.
     pub kind: OpeningKind,
-    /// In the far facade rather than on the entrance side.
+    /// In a wall at the ends of the building rather than in a facade.
+    pub end: bool,
+    /// In the far facade rather than on the entrance side, or at the second end.
     pub far: bool,
-    /// Extent along the building.
+    /// Extent along the building; across it at the ends.
     pub x: [i32; 2],
     /// Extent above the street.
     pub y: [i32; 2],
@@ -86,6 +89,8 @@ pub struct Building {
     pub passages: Vec<IBox>,
     /// All boxes. Where two overlap, the later one is visible.
     pub solids: Vec<Solid>,
+    /// Surfaces that are no sides of boxes.
+    pub sheets: Vec<Sheet>,
     /// Finds solids by place.
     pub index: Index,
     /// Places the building in the world.
@@ -104,6 +109,7 @@ impl Building {
         inside::build(&mut parts);
         stairs::build(&mut parts);
         roof::build(&mut parts);
+        playground::build(&mut parts);
 
         let bend = parts.design.bend(spec.sections);
         Self {
@@ -115,6 +121,7 @@ impl Building {
             openings: parts.openings,
             passages: parts.passages,
             solids: parts.solids,
+            sheets: parts.sheets,
             bend,
         }
     }
@@ -137,6 +144,18 @@ impl Building {
         self.design.plinth + self.design.storeys * self.design.storey_height
     }
 
+    /// Height of everything but what stands on the roof, in units.
+    #[must_use]
+    pub fn crown(&self) -> i32 {
+        let rise = match self.design.roof {
+            Roof::Hip => roof::hip::rise(self.depth()),
+            Roof::Dome => roof::tower::HEIGHT,
+            roof => roof.wall(),
+        };
+
+        self.top() + rise
+    }
+
     /// Whether `bounds` lies in a stairwell, as its windows and the street door do.
     #[must_use]
     pub fn in_stairwell(&self, bounds: &IBox) -> bool {
@@ -154,6 +173,42 @@ impl Building {
         );
 
         well.intersect(&bounds.grown(1)).is_some()
+    }
+
+    /// The layer of cells right behind the wall that `opening` is in.
+    #[must_use]
+    pub fn behind(&self, opening: &Opening) -> IBox {
+        let size = if opening.end {
+            self.length()
+        } else {
+            self.depth()
+        };
+        let at = if opening.far { size - OUTER } else { OUTER - 1 };
+        let layer = [at, at + 1];
+        if opening.end {
+            IBox::new(layer, opening.y, opening.x)
+        } else {
+            IBox::new(opening.x, opening.y, layer)
+        }
+    }
+
+    /// Whether the place `p`, in units, is in a room or in a doorway between two.
+    #[must_use]
+    pub fn is_indoors(&self, p: Vec3) -> bool {
+        /// Less than the walls are thick.
+        const WALL: f32 = 3.0;
+        let mut volumes = self.rooms.iter().flat_map(|room| &room.volumes);
+
+        volumes.any(|volume| {
+            let [min, max] = volume.corners();
+            p.cmpgt(min - WALL).all() && p.cmplt(max + WALL).all()
+        })
+    }
+
+    /// The rooms in the tower, if it has one.
+    #[must_use]
+    pub fn tower(&self) -> Option<&Room> {
+        self.rooms.iter().find(|r| r.kind == RoomKind::Tower)
     }
 
     /// Whether the ends of the building meet.
@@ -216,6 +271,8 @@ pub struct Parts {
     pub passages: Vec<IBox>,
     /// See [`Building::solids`].
     pub solids: Vec<Solid>,
+    /// See [`Building::sheets`].
+    pub sheets: Vec<Sheet>,
 }
 
 impl Parts {
@@ -236,6 +293,7 @@ impl Parts {
             openings: Vec::new(),
             passages: Vec::new(),
             solids: Vec::new(),
+            sheets: Vec::new(),
         }
     }
 
@@ -291,6 +349,7 @@ impl Parts {
                 bounds,
                 material,
                 seed,
+                stands_in: false,
             });
         }
     }
@@ -306,6 +365,34 @@ impl Parts {
         };
 
         IBox::new(x, y, z)
+    }
+
+    /// The same at the ends of the building, over `z` across it; `far` is the second end.
+    #[must_use]
+    pub fn beyond(&self, far: bool, z: [i32; 2], y: [i32; 2], out: [i32; 2]) -> IBox {
+        let x = if far {
+            [self.length() + out[0], self.length() + out[1]]
+        } else {
+            [-out[1], -out[0]]
+        };
+
+        IBox::new(x, y, z)
+    }
+
+    /// [`Self::beyond`] at an `end`, else [`Self::outside`].
+    #[must_use]
+    pub fn against(
+        &self,
+        (end, far): (bool, bool),
+        along: [i32; 2],
+        y: [i32; 2],
+        out: [i32; 2],
+    ) -> IBox {
+        if end {
+            self.beyond(far, along, y, out)
+        } else {
+            self.outside(far, along, y, out)
+        }
     }
 
     /// The index of the room drawn as `key`.
@@ -390,7 +477,12 @@ impl Parts {
 
         own.map(|(_, x, z)| {
             let z = [z[0].max(inside[0]), z[1].min(inside[1])];
-            IBox::new([start + x[0], start + x[1]], y, z)
+            let mut x = [start + x[0], start + x[1]];
+            if self.design.end_windows {
+                x = [x[0].max(OUTER - 1), x[1].min(self.length() - OUTER + 1)];
+            }
+
+            IBox::new(x, y, z)
         })
         .collect()
     }
@@ -398,7 +490,13 @@ impl Parts {
     /// The space of a stairwell: the well itself, and where it lies within the house the way in
     /// from the street.
     fn stair_volumes(&self, key: char, section: i32) -> Vec<IBox> {
-        let well = [0, self.floor(self.design.storeys) - INNER];
+        // With a tower above, there is no ceiling.
+        let ceiling = if self.design.roof == Roof::Dome {
+            0
+        } else {
+            INNER
+        };
+        let well = [0, self.floor(self.design.storeys) - ceiling];
         let mut volumes = self.volumes(key, section, 1, well);
         let [_, depth] = self.stairwell();
         if depth[0] > 0 {

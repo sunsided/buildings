@@ -1,6 +1,7 @@
 //! The viewer: look at a building from all sides, or walk through it.
 
 use game_toolkit::prelude::*;
+use glam::Vec3;
 
 use crate::building::Building;
 use crate::spec::Look;
@@ -28,7 +29,7 @@ const SMOOTHING: [u32; 4] = [8, 6, 4, 3];
 const MANY_PIXELS: u32 = 4_200_000;
 /// Frames longer than this, in seconds, are slow: below 45 per second.
 const SLOW: f32 = 1.0 / 45.0;
-/// Slow frames for this long, in seconds, are no coincidence.
+/// Slow frames for this long in total, in seconds, are no coincidence.
 const PATIENCE: f32 = 0.8;
 
 /// Run the viewer until its window closes.
@@ -80,7 +81,7 @@ struct App {
     dither: PostEffectId,
     /// Index into [`SMOOTHING`].
     smoothing: usize,
-    /// For how long all frames have been slow, in seconds.
+    /// For how long frames have been slow, in seconds. Runs down while they are not.
     slow: f32,
     /// What the canvas was last set up for.
     canvas: Option<Canvas>,
@@ -118,8 +119,9 @@ impl Game for App {
     fn update(&mut self, ctx: &mut Context, dt: f32) {
         self.read_keys(ctx);
         self.view.update(ctx, &self.building, dt);
-        self.stage
-            .load(&mut ctx.gfx, &self.building, self.view.walker());
+        let eye = Vec3::from(ctx.gfx.camera3d.eye);
+        let walker = self.view.walker();
+        self.stage.load(&mut ctx.gfx, &self.building, walker, eye);
         self.stage.adapt(&self.building, self.view.walker(), dt);
         self.watch_speed(dt);
         self.fit_canvas(&mut ctx.gfx);
@@ -214,7 +216,8 @@ impl App {
         self.slow = if dt > SLOW {
             self.slow + dt.min(0.2)
         } else {
-            0.0
+            // Not back to nothing: every third frame being slow is a constant stutter, too.
+            (self.slow - dt * 0.3).max(0.0)
         };
         let detailed = self.options.look == Look::Detailed && !self.options.coarse;
         if self.slow > PATIENCE && detailed && self.smoothing + 1 < SMOOTHING.len() {

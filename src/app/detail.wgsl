@@ -24,6 +24,8 @@ struct Spot {
     details: vec2<f32>,
     // Different for each piece.
     seed: vec2<f32>,
+    // What time has done: 0 nothing, 1 the usual, 2 the worst. See `spec::Wear`.
+    wear: f32,
     // Faces a room; the rooms behind it are on display.
     inside: bool,
     open: bool,
@@ -71,6 +73,17 @@ fn tone(s: Spot, level: f32) -> vec3<f32> {
     return mix(mix(s.dark, s.medium, min(l, 1.0)), s.light, max(l - 1.0, 0.0));
 }
 
+// What to add to a noise that decides where something flakes or rusts: the more wear, the further
+// it spreads, and without any it does nowhere.
+fn spread(wear: f32, step: f32) -> f32 {
+    return select((wear - 1.0) * step, -9.0, wear < 0.5);
+}
+
+// How uneven the colour of something is that weathers.
+fn stained(wear: f32) -> f32 {
+    return select(0.8 + 0.2 * wear, 0.45, wear < 0.5);
+}
+
 // Wood: its grain runs along x.
 fn grain(p: vec2<f32>, px: f32, seed: f32) -> f32 {
     let ring = layers(vec2<f32>(p.x * 1.4, p.y * 26.0) + seed * 40.0, px * 26.0, 4).x;
@@ -88,9 +101,9 @@ fn painted_wood(s: Spot, seed: f32) -> vec3<f32> {
     let g = grain(s.p, s.px, seed);
     // Paint goes first where water stands: low down.
     let wet = 0.10 * smoothstep(0.25, 0.0, s.p.y);
-    let flake = smoothstep(0.34, 0.37, layers(s.p * vec2<f32>(9.0, 5.0) + seed * 30.0, s.px * 9.0, 5).x + wet);
+    let flake = smoothstep(0.34, 0.37, layers(s.p * vec2<f32>(9.0, 5.0) + seed * 30.0, s.px * 9.0, 5).x + wet + spread(s.wear, 0.10));
     let dirt = layers(s.p * 2.0 + seed * 11.0, s.px * 2.0, 3).x;
-    let paint = tone(s, 0.80 + g * 0.12 + dirt * 0.35);
+    let paint = tone(s, 0.80 + g * 0.12 + dirt * 0.35 * stained(s.wear));
     return mix(paint, vec3<f32>(0.22, 0.17, 0.12) * (1.0 + g * 0.5), flake * 0.75);
 }
 
@@ -151,8 +164,8 @@ fn draw(in: VsOut) -> vec4<f32> {
 
     let eye = normalize(scene.eye_time.xyz - in.world);
     var flat_normal = normalize(in.normal);
-    // Railings are cards seen from both sides.
-    if kind == 9 && dot(flat_normal, eye) < 0.0 { flat_normal = -flat_normal; }
+    // Railings and the windows of towers are cards seen from both sides.
+    if (kind == 9 || kind == 29) && dot(flat_normal, eye) < 0.0 { flat_normal = -flat_normal; }
 
     var s: Spot;
     s.p = in.data.xy;
@@ -166,6 +179,7 @@ fn draw(in: VsOut) -> vec4<f32> {
     s.second = e.rgb;
     s.details = floor(vec2<f32>(d.a, e.a) * 255.0 + 0.5);
     s.seed = vec2<f32>(b.a, c.a);
+    s.wear = floor(record(number, 5).a * 255.0 + 0.5);
     s.inside = in.color.x > 0.75;
     let adapted = 2.0 * (in.color.x - select(0.0, 1.0, s.inside));
     let bright = daylight(adapted);

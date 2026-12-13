@@ -7,7 +7,8 @@ use crate::paint::{self, GLASS, Texel};
 use crate::solids::Opacity;
 use crate::units::{Dir, IBox, index};
 
-/// How far in front of and behind the facade something can be seen, in units.
+/// How far in front of and behind the facade something can be seen, in units. Nothing hides what
+/// stands on the roof.
 const DEPTH: [i32; 2] = [-40, 40];
 
 /// An sRGB picture with alpha, top row first.
@@ -29,7 +30,7 @@ pub fn elevation(building: &Building, limit: [i32; 2]) -> Picture {
     /// Units per pixel beyond which windows are no longer recognizable.
     const COARSEST: i32 = 4;
     let whole = building.length() + 2 * MARGIN[0];
-    let height = building.top() + MARGIN[1];
+    let height = building.crown() + MARGIN[1];
     let fit = |size: i32, limit: i32| (size + limit - 1) / limit;
     let scale = fit(whole, limit[0])
         .min(COARSEST)
@@ -53,7 +54,12 @@ pub fn elevation(building: &Building, limit: [i32; 2]) -> Picture {
 
 /// The colour of the first thing seen at `x` and `y`, transparent if there is none.
 fn pixel(building: &Building, x: i32, y: i32) -> [u8; 4] {
-    let ray = IBox::new([x, x + 1], [y, y + 1], DEPTH);
+    let back = if y < building.top() {
+        DEPTH[1]
+    } else {
+        building.depth() / 2
+    };
+    let ray = IBox::new([x, x + 1], [y, y + 1], [DEPTH[0], back]);
     let hits = building.index.touching(&ray).into_iter().filter_map(|i| {
         let solid = &building.solids[i as usize];
         let seen = solid.bounds.intersect(&ray)?;

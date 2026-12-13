@@ -248,7 +248,13 @@ impl View {
         camera.eye = eye.to_array();
         camera.target = target.to_array();
         camera.fov_y = if self.walking { 72.0 } else { CIRCLING }.to_radians();
-        camera.near = 0.05;
+        // As far off as nothing is nearer: depth is finest close to the near plane, and with
+        // WebGL, which cannot use all of reversed depth, window frames would flicker otherwise.
+        camera.near = if self.walking {
+            0.08
+        } else {
+            (self.orbit.distance * 0.03).max(0.08)
+        };
         camera.far = 2000.0;
     }
 }
@@ -283,7 +289,7 @@ fn window_drag(ctx: &Context) -> Vec2 {
 
 /// The point to circle around: a bit below the middle of the building.
 fn centre(building: &Building) -> Vec3 {
-    Vec3::new(0.0, metres(building.top()) * 0.45, 0.0)
+    Vec3::new(0.0, metres(building.crown()) * 0.45, 0.0)
 }
 
 /// The distance from which all of `building` is in view.
@@ -295,7 +301,7 @@ fn overview(building: &Building) -> f32 {
         .map(|p| p.x.abs().max(p.z.abs()))
         .fold(0.0, f32::max);
 
-    (reach * 2.07).max(metres(building.top()) * 1.9)
+    (reach * 2.07).max(metres(building.crown()) * 1.7 + 12.0)
 }
 
 /// Someone in front of a street door near the middle.

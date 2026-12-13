@@ -72,6 +72,10 @@ impl Ramp {
 pub const CONCRETE: Ramp = Ramp::new([0x62_6770, 0x7c_8085, 0x94_9797, 0xa8_a9a5, 0xbc_bab2]);
 /// Galvanized or painted sheet metal.
 pub const METAL: Ramp = Ramp::new([0x4c_5560, 0x66_707a, 0x82_8c93, 0xa0_a9ab, 0xc0_c6c3]);
+/// Copper after decades in the rain.
+pub const COPPER: Ramp = Ramp::new([0x3f_6b62, 0x56_8777, 0x70_a18d, 0x8d_b8a2, 0xad_cdb8]);
+/// Sand that children dig in.
+pub const SAND: Ramp = Ramp::new([0x96_7c55, 0xb0_966a, 0xc6_ad7e, 0xd6_c194, 0xe4_d3ac]);
 /// Roofing felt.
 pub const FELT: Ramp = Ramp::new([0x2f_3138, 0x3b_3d43, 0x47_494c, 0x55_5655, 0x66_6560]);
 /// Silicate and clay brick.
@@ -138,6 +142,13 @@ pub const STUCCO: [Ramp; 4] = [
     Ramp::new([0x8e_7f66, 0xaa_9a7e, 0xc2_b297, 0xd4_c6ad, 0xe3_d8c3]),
 ];
 
+/// Bricks of old tenements: red, dark red, yellow.
+pub const TENEMENT: [Ramp; 3] = [
+    BRICK,
+    Ramp::new([0x55_3230, 0x6f_3f39, 0x88_4f46, 0x9d_6455, 0xb3_7d6b]),
+    Ramp::new([0x86_6a44, 0xa2_8456, 0xba_9c6b, 0xcd_b283, 0xdd_c79d]),
+];
+
 /// Whitewash of the falowiec.
 pub const WHITEWASH: [Ramp; 2] = [
     Ramp::new([0x8b_9093, 0xa8_acac, 0xc1_c4c1, 0xd5_d6d0, 0xe6_e5dd]),
@@ -150,6 +161,14 @@ pub const RIGA: [Ramp; 3] = [
     AGGREGATE[2],
     WALLS[0],
 ];
+
+/// Glazed tiles of Karl-Marx-Allee: cream.
+pub const MEISSEN: [Ramp; 1] = [Ramp::new([
+    0x9f_9885, 0xbb_b5a0, 0xd2_cdb9, 0xe1_ddcb, 0xed_eadb,
+])];
+
+/// Dressed stone next to them.
+pub const STONE: Ramp = Ramp::new([0x7b_766c, 0x96_9184, 0xae_a99a, 0xc2_bdac, 0xd5_d0bf]);
 
 /// Tuff: pink, ochre, and the dark stone of Gyumri.
 pub const TUFF: [Ramp; 3] = [

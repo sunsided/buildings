@@ -1,6 +1,7 @@
 //! Floors and inner walls of the flats, with open doors.
 
 use crate::building::{Door, Parts};
+use crate::catalog::Roof;
 use crate::noise;
 use crate::plan::{DOOR_HEIGHT, DOOR_WIDTH, INNER, OUTER, Partition, RoomKind};
 use crate::solids::{Material, stairs};
@@ -39,7 +40,7 @@ fn add_slab(parts: &mut Parts, section: i32, storey: i32) {
         max: [parts.section_start(section + 1), parts.depth() - OUTER],
     };
     let mut holes = Vec::new();
-    if storey < parts.design.storeys {
+    if storey < parts.design.storeys || parts.design.roof == Roof::Dome {
         holes.push(Rect {
             min: [start + from + INNER, stairs::front(depth)],
             max: [start + to, depth[1]],

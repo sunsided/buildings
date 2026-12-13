@@ -16,7 +16,8 @@ pub(super) fn faces(building: &Building, zone: Zone) -> Vec<Face> {
     };
 
     let mut faces = Vec::new();
-    for solid in building.index.touching(&region) {
+    let real = |i: &u32| !building.solids[*i as usize].stands_in;
+    for solid in building.index.touching(&region).into_iter().filter(real) {
         for dir in Dir::ALL {
             scene.add_faces(solid, dir, &mut faces);
         }
@@ -140,6 +141,9 @@ impl Scene<'_> {
         let near = self.building.index.touching(&layer.union(&own));
         let others = near.into_iter().filter(|&i| i != solid).filter_map(|i| {
             let other: &Solid = &self.building.solids[i as usize];
+            if other.stands_in {
+                return None;
+            }
             if solid_itself && other.material.opacity() != Opacity::Opaque {
                 return None;
             }

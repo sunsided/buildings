@@ -3,12 +3,15 @@
 
 use glam::{IVec3, Vec3};
 
-use super::bake::{Atlas, Chunk, Geometry, add_quad, split_at_kinks, texels};
+use super::Face;
+use super::bake::{
+    Chunk, Geometry, add_quad, add_sheet as bake_sheet, targets as targets_of_sheet,
+};
 use super::space::Space;
-use super::{Face, Zone};
 use crate::building::Building;
 use crate::paint::finish::Finish;
 use crate::paint::{Rgb, Texel};
+use crate::solids::sheet::Sheet;
 use crate::solids::{Material, Opacity};
 use crate::spec::Look;
 use crate::units::{Dir, Rect, cell, float, id, index, metres};
@@ -16,58 +19,102 @@ use crate::units::{Dir, Rect, cell, float, id, index, metres};
 mod banister;
 
 /// How far around a place shadows come from, in units.
-const REACH: i32 = 15;
+pub(super) const REACH: i32 = 15;
 
 /// Texels per record. The shader uses the same number.
 const RECORD: i32 = 8;
 
-/// Build the chunk of `zone`.
-pub(super) fn chunk(building: &Building, zone: Zone) -> Chunk {
-    let mut faces = split_at_kinks(building, super::faces(building, zone, Look::Detailed));
+/// The faces to draw, with what they are made of: whole banisters, and outer walls in panels.
+pub(super) fn prepare(building: &Building, mut faces: Vec<Face>) -> (Vec<Face>, Vec<Finish>) {
     faces.retain(|f| banister::is_banister(building, f) || !is_back_of_bars(building, f));
     let faces = banister::with_whole_banisters(building, faces);
     let faces = split_at_panels(building, faces);
-    let finishes: Vec<Finish> = faces.iter().map(|f| finish(building, f)).collect();
+    let finishes = faces.iter().map(|f| finish(building, f)).collect();
+
+    (faces, finishes)
+}
+
+/// How many rows of a texture `width` wide the records of so many faces take up.
+pub(super) fn rows(faces: usize, width: i32) -> i32 {
+    (id(faces).cast_signed() * RECORD + width - 1) / width
+}
+
+/// What casts the shadows on a face, and the corner and size of their place in the texture.
+type Shadows<'a> = (&'a Space, [i32; 2], [i32; 2]);
+
+/// Add a face with its record, the one of that `number`. `shadows` are what casts them, and the
+/// corner and size of their place in the texture; or else where that says a face lies open.
+pub(super) fn add(
+    chunk: &mut Chunk,
+    building: &Building,
+    (face, finish): (&Face, &Finish),
+    number: u32,
+    shadows: Result<Shadows<'_>, [f32; 2]>,
+) {
+    let number = put_record(chunk, number, finish);
+    if let Ok((space, corner, size)) = shadows {
+        add_openness(chunk, space, face, corner, size);
+    }
 
     let texel = Look::Detailed.texel();
-    // A rim around each face lets the shader blend neighbouring texels.
-    let sizes: Vec<_> = faces
-        .iter()
-        .map(|f| texels(&f.rect, texel).map(|s| s + 2))
-        .collect();
-    let atlas = Atlas::pack(&sizes);
-    let [width, height] = atlas.size;
-    let records = (id(faces.len()).cast_signed() * RECORD + width - 1) / width;
-    let mut chunk = Chunk {
-        solid: Geometry::default(),
-        open: Geometry::default(),
-        glazing: Geometry::default(),
-        size: [width, records + height].map(i32::cast_unsigned),
-        texels: vec![255; index(width * (records + height)) * 4],
-    };
-
-    let space = Space::around(building, &faces, REACH);
-    for (i, (face, finish)) in faces.iter().zip(&finishes).enumerate() {
-        let number = id(i).cast_signed();
-        let at = index(number * RECORD) * 4;
-        chunk.texels[at..at + 20].copy_from_slice(&record(finish));
-        let [x, y] = atlas.corners[i];
-        let corner = [x, y + records];
-        add_openness(&mut chunk, &space, face, corner, sizes[i]);
-
-        let inner = corner.map(|c| c + 1);
-        if banister::is_banister(building, face) {
-            banister::add(&mut chunk.open, building, face, inner, number);
-            continue;
-        }
-
-        for geometry in targets(&mut chunk, building, face).into_iter().flatten() {
+    let inner = shadows.map_or([0; 2], |(_, corner, _)| corner.map(|c| c + 1));
+    let before = [&chunk.solid, &chunk.open, &chunk.glazing].map(|g| g.vertices.len());
+    if banister::is_banister(building, face) {
+        banister::add(&mut chunk.open, building, face, inner, number);
+    } else {
+        for geometry in targets(chunk, building, face).into_iter().flatten() {
             add_quad(geometry, building, face, inner, texel);
             fit_pattern(geometry, face, finish, inner, number);
         }
     }
 
-    chunk
+    if let Err(open) = shadows {
+        let geometries = [&mut chunk.solid, &mut chunk.open, &mut chunk.glazing];
+        for (geometry, before) in geometries.into_iter().zip(before) {
+            for vertex in &mut geometry.vertices[before..] {
+                vertex.texel = open;
+            }
+        }
+    }
+}
+
+/// Write the record with that `number`. Returns the number.
+fn put_record(chunk: &mut Chunk, number: u32, finish: &Finish) -> i32 {
+    let number = number.cast_signed();
+    let at = index(number * RECORD) * 4;
+    chunk.texels[at..at + 24].copy_from_slice(&record(finish));
+
+    number
+}
+
+/// Add a sheet with its record, the one of that `number`. The texture says at `open` that a place
+/// lies open.
+pub(super) fn add_sheet(
+    chunk: &mut Chunk,
+    building: &Building,
+    sheet: &Sheet,
+    number: u32,
+    open: [f32; 2],
+) {
+    let low = sheet.solid.bounds.min;
+    let finish = Finish::of(&Texel {
+        building,
+        solid: &sheet.solid,
+        dir: Sheet::DIR,
+        room: building.tower().filter(|_| sheet.inside),
+        cell: low,
+        size: 1,
+    });
+    let number = put_record(chunk, number, &finish);
+    let Rect { min, max } = finish.frame;
+    let start = [low.x - min[0], low.y - min[1]].map(float);
+    let size = [metres(max[0] - min[0]), metres(max[1] - min[1])];
+    for out in targets_of_sheet(chunk, sheet) {
+        bake_sheet(out, building, sheet, |p| {
+            let at = [0, 1].map(|i| (start[i] + p[i]) * metres(1));
+            (open, [at[0], at[1], size[0], size[1]], float(number))
+        });
+    }
 }
 
 /// The geometries `face` goes to.
@@ -137,8 +184,8 @@ fn finish(building: &Building, face: &Face) -> Finish {
     })
 }
 
-/// The first five texels of a record: colours, with the numbers in alpha.
-fn record(finish: &Finish) -> [u8; 20] {
+/// The first six texels of a record: colours, with the numbers in alpha.
+fn record(finish: &Finish) -> [u8; 24] {
     let [seed_low, seed_high, ..] = finish.seed.to_le_bytes();
     let [dark, medium, light] = finish.shades;
     let [first, second] = finish.accents;
@@ -148,9 +195,10 @@ fn record(finish: &Finish) -> [u8; 20] {
         (light, seed_high),
         (first, finish.details[0]),
         (second, finish.details[1]),
+        (Rgb([0; 3]), finish.wear as u8),
     ];
 
-    let mut bytes = [0; 20];
+    let mut bytes = [0; 24];
     let (out, _) = bytes.as_chunks_mut();
     for (out, (Rgb([r, g, b]), number)) in out.iter_mut().zip(texels) {
         *out = [r, g, b, number];

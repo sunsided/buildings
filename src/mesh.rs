@@ -96,6 +96,21 @@ impl Zone {
             .collect()
     }
 
+    /// Indices of the sheets it shows. Those inside all belong to the stairwell.
+    fn sheets(self, building: &Building) -> Vec<u32> {
+        let inside = matches!(self, Self::Stairwell { .. });
+        let share = match self {
+            Self::Outside { section, band } => outside_region(building, section, band),
+            Self::Stairwell { .. } => self.region(building),
+            Self::Flats { .. } => return Vec::new(),
+        };
+        let all = (0..).zip(&building.sheets);
+        let own = all
+            .filter(|(_, s)| s.inside == inside && share.contains(s.middle().floor().as_ivec3()));
+
+        own.map(|(i, _)| i).collect()
+    }
+
     /// The cells whose boxes may contribute faces. Zones at the rim of the building include what
     /// sticks out there.
     fn region(self, building: &Building) -> IBox {
@@ -117,7 +132,7 @@ impl Zone {
 /// The share of the outside belonging to a section and band. Shares do not overlap.
 fn outside_region(building: &Building, section: i32, band: i32) -> IBox {
     /// Beyond anything attached to a building.
-    const FAR: i32 = 256;
+    const FAR: i32 = 1024;
     let length = building.design.section.length();
     let height = building.design.storey_height * BAND;
     let last_band = (building.design.storeys - 1) / BAND;

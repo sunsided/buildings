@@ -11,6 +11,7 @@ use glam::IVec3;
 use crate::building::{Building, Room};
 use crate::noise;
 use crate::solids::{Material, Solid};
+use crate::spec::Wear;
 use crate::units::Dir;
 
 mod cladding;
@@ -95,6 +96,11 @@ impl Texel<'_> {
         (-coordinate).rem_euclid(period) < self.size
     }
 
+    /// How far the building has come down.
+    const fn wear(&self) -> Wear {
+        self.building.spec.wear
+    }
+
     /// A hash of this place, for the effect `key`.
     fn noise(&self, key: u32) -> u32 {
         noise::at(noise::mix(self.building.spec.seed, key), self.cell)
@@ -106,8 +112,13 @@ impl Texel<'_> {
         let seed = noise::mix(self.building.spec.seed, key);
         let patch = noise::blobs(seed, self.at(), scale) * 2.0 - 1.0;
         let speck = noise::unit(self.noise(key)) * 2.0 - 1.0;
+        let grain = patch * 0.8 + speck * speck * speck * 0.8;
 
-        patch * 0.8 + speck * speck * speck * 0.8
+        match self.wear() {
+            Wear::New => grain * 0.4,
+            Wear::Worn => grain,
+            Wear::Neglected => grain * 1.4,
+        }
     }
 
     /// A rough surface in the colours of `ramp` around `level`.
@@ -133,6 +144,7 @@ pub fn texel(t: &Texel, is_opaque: impl Fn(IVec3) -> bool) -> Rgba {
 fn surface(t: &Texel) -> Rgba {
     match t.solid.material {
         Material::Window => window::window(t),
+        Material::Sash => window::sash(t),
         Material::BalconyDoor => window::balcony_door(t),
         Material::StreetDoor => window::street_door(t),
         Material::Bars => facade::bars(t),
@@ -145,9 +157,13 @@ fn surface(t: &Texel) -> Rgba {
         Material::Moulding => cladding::moulding(t).into(),
         Material::BalconySheet => facade::sheet(t).into(),
         Material::Concrete => t.rough(&palette::CONCRETE, 2.4, 20).into(),
+        Material::Stone => cladding::tuff(t, &palette::STONE).into(),
+        Material::Gold => t.rough(&palette::ENAMELS[2], 3.0, 23).into(),
+        Material::Sand => t.rough(&palette::SAND, 2.6, 22).into(),
         Material::Metal => t.rough(&palette::METAL, 2.0, 21).into(),
         Material::Roof => facade::roof(t).into(),
-        Material::Brick => facade::brick(t).into(),
+        Material::Tin | Material::Copper => cladding::seamed(t).into(),
+        Material::Brick => facade::brick(t, &palette::BRICK).into(),
     }
 }
 

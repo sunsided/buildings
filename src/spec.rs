@@ -23,6 +23,8 @@ pub enum Kind {
     P2,
     /// The tiled ten-storey blocks of central East Berlin.
     Qp64,
+    /// A tower house with a dome, one of the pair on Berlin's Karl-Marx-Allee.
+    FrankfurterTor,
     /// The wave of Gdańsk, reached along open galleries.
     Falowiec,
     /// Latvian nine-storey block with stacked loggias.
@@ -35,7 +37,7 @@ pub enum Kind {
 
 impl Kind {
     /// Every type, in catalogue order.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Khrushchyovka,
         Self::Brezhnevka,
         Self::Stalinka,
@@ -45,6 +47,7 @@ impl Kind {
         Self::Wbs70,
         Self::P2,
         Self::Qp64,
+        Self::FrankfurterTor,
         Self::Falowiec,
         Self::Series119,
         Self::TuffHouse,
@@ -64,6 +67,7 @@ impl Kind {
             Self::Wbs70 => "WBS 70",
             Self::P2 => "P2",
             Self::Qp64 => "QP 64",
+            Self::FrankfurterTor => "Frankfurter Tor",
             Self::Falowiec => "Falowiec",
             Self::Series119 => "Series 119",
             Self::TuffHouse => "Tuff house",
@@ -78,12 +82,13 @@ impl Kind {
             Self::Khrushchyovka => "Series 1-464, Soviet Union, from 1960",
             Self::Brezhnevka => "Series 1-515/9, Soviet Union, 1970s",
             Self::Stalinka => "Brick and stucco, Soviet Union, until 1950s",
-            Self::Kommunalka => "One household per room, Soviet Union, until 1950s",
+            Self::Kommunalka => "One household per room, Old brick tenement, Russia, from 1918",
             Self::P44 => "17 storeys, Moscow, from 1978",
             Self::RingHouse => "155 m across, Moscow, 1972",
             Self::Wbs70 => "Wohnungsbauserie 70, East Germany, from 1972",
             Self::P2 => "Stairs inside, East Germany, 1960s",
             Self::Qp64 => "Tiled cross-wall block, East Berlin, 1960s",
+            Self::FrankfurterTor => "Tower with a dome, East Berlin, 1950s",
             Self::Falowiec => "860 m long, Gdańsk, around 1970",
             Self::Series119 => "Stacked loggias, Latvia, 1980s",
             Self::TuffHouse => "Volcanic stone, Armenia, around 1960",
@@ -97,6 +102,7 @@ impl Kind {
         match self {
             Self::RingHouse => 26..=26,
             Self::Falowiec => 1..=16,
+            Self::FrankfurterTor => 1..=1,
             _ => 1..=8,
         }
     }
@@ -107,6 +113,7 @@ impl Kind {
         match self {
             Self::RingHouse => 26,
             Self::Falowiec => 5,
+            Self::FrankfurterTor => 1,
             Self::Stalinka
             | Self::Kommunalka
             | Self::P44
@@ -154,6 +161,43 @@ impl Look {
     }
 }
 
+/// What time has done to a building.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Wear {
+    /// As handed over to its first tenants.
+    New,
+    /// Some decades later: dirt, flaking paint, and what tenants made of their balconies.
+    #[default]
+    Worn,
+    /// Given up.
+    Neglected,
+}
+
+impl Wear {
+    /// Every degree, from clean to dirty.
+    pub const ALL: [Self; 3] = [Self::New, Self::Worn, Self::Neglected];
+
+    /// The name shown on its switch.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::New => "New",
+            Self::Worn => "Worn",
+            Self::Neglected => "Grimy",
+        }
+    }
+
+    /// `usual`, the share of something that is damaged when [`Self::Worn`], for this degree.
+    #[must_use]
+    pub const fn share(self, usual: f32) -> f32 {
+        match self {
+            Self::New => 0.0,
+            Self::Worn => usual,
+            Self::Neglected => usual * 2.5,
+        }
+    }
+}
+
 /// Everything that determines a building. Equal specs give identical buildings.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Spec {
@@ -163,6 +207,8 @@ pub struct Spec {
     pub seed: u32,
     /// Number of sections, each around its own stairwell. Kept within [`Kind::sections`].
     pub sections: i32,
+    /// How far it has come down.
+    pub wear: Wear,
 }
 
 impl Spec {
@@ -173,6 +219,7 @@ impl Spec {
             kind,
             seed,
             sections: kind.usual_sections(),
+            wear: Wear::Worn,
         }
     }
 

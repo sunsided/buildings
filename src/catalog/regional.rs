@@ -42,6 +42,7 @@ pub(super) fn series119() -> Design {
         balcony: Balcony::Loggia,
         balcony_depth: 20,
         glazed: 0.35,
+        playgrounds: true,
         roof: Roof::Parapet(12),
         ..Design::block(section, 9)
     }

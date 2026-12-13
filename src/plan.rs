@@ -35,6 +35,8 @@ pub enum RoomKind {
     Lift,
     /// A way through the house on the ground floor, open at both ends.
     Passage,
+    /// The round rooms of a tower above each other, up to its dome.
+    Tower,
 }
 
 impl RoomKind {
@@ -48,7 +50,7 @@ impl RoomKind {
     pub const fn is_lit(self) -> bool {
         !matches!(
             self,
-            Self::Stair | Self::InnerKitchen | Self::Lift | Self::Passage
+            Self::Stair | Self::InnerKitchen | Self::Lift | Self::Passage | Self::Tower
         )
     }
 }
@@ -147,6 +149,8 @@ pub struct Layout {
     pub partitions: Vec<Partition>,
     /// Facade sections, per room.
     pub fronts: Vec<Front>,
+    /// The same for the walls at both ends: `far` is the second, and runs lie across the building.
+    pub ends: Vec<Front>,
     /// Extents `[x, z]` of each room's cells, from grid line to grid line. A room has several
     /// entries unless it is a rectangle.
     pub areas: Vec<(char, [i32; 2], [i32; 2])>,
@@ -164,6 +168,7 @@ impl Layout {
         Self {
             partitions,
             fronts: fronts(plan),
+            ends: ends(plan),
             areas: areas(plan),
         }
     }
@@ -294,11 +299,27 @@ fn door_extent(wall: &Partition, from: RoomKind, landing: [i32; 2]) -> Option<[i
 
 /// The rooms along both facades.
 fn fronts(plan: &SectionPlan) -> Vec<Front> {
-    let lines = SectionPlan::lines(&plan.cols);
+    let keys = |row: Option<&String>| row.cloned().unwrap_or_default();
+    let sides = [keys(plan.map.first()), keys(plan.map.last())];
+
+    along(&sides, &SectionPlan::lines(&plan.cols))
+}
+
+/// The rooms along the walls at both ends.
+fn ends(plan: &SectionPlan) -> Vec<Front> {
+    let first = plan.map.iter().filter_map(|row| row.chars().next());
+    let last = plan.map.iter().filter_map(|row| row.chars().last());
+    let sides = [first.collect(), last.collect()];
+
+    along(&sides, &SectionPlan::lines(&plan.rows))
+}
+
+/// The rooms along a wall and the one opposite, given a letter for each cell between `lines`.
+fn along(sides: &[String; 2], lines: &[i32]) -> Vec<Front> {
     let mut fronts: Vec<Front> = Vec::new();
-    for (far, row) in [(false, plan.map.first()), (true, plan.map.last())] {
+    for (far, row) in [(false, &sides[0]), (true, &sides[1])] {
         let start = fronts.len();
-        for (key, span) in row.map_or("", String::as_str).chars().zip(lines.windows(2)) {
+        for (key, span) in row.chars().zip(lines.windows(2)) {
             match fronts[start..].last_mut() {
                 Some(f) if f.key == key => f.run[1] = span[1],
                 _ => fronts.push(Front {

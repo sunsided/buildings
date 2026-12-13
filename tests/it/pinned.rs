@@ -4,7 +4,10 @@
 use std::hash::{Hash, Hasher};
 
 use buildings::building::Building;
-use buildings::spec::{Kind, Spec};
+use buildings::mesh::Zone;
+use buildings::mesh::bake::Chunk;
+use buildings::solids::{Material, Solid};
+use buildings::spec::{Kind, Look, Spec, Wear};
 
 /// A hash that stays the same between compiler versions: FNV-1a.
 struct Fnv(u64);
@@ -28,9 +31,12 @@ fn the_khrushchyovka_stays_as_it_is() {
             kind: Kind::Khrushchyovka,
             seed,
             sections,
+            wear: Wear::Worn,
         });
         let mut print = Fnv(0xcbf2_9ce4_8422_2325);
-        for solid in &building.solids {
+        // The leaves of the street doors came later, and stand inside.
+        let later = |s: &&Solid| s.material == Material::Leaf && s.seed > 1;
+        for solid in building.solids.iter().filter(|s| !later(s)) {
             let [min, max] = [solid.bounds.min, solid.bounds.max].map(|p| p.to_array());
             (min, max, format!("{:?}", solid.material), solid.seed).hash(&mut print);
         }
@@ -49,5 +55,46 @@ fn the_khrushchyovka_stays_as_it_is() {
             12_829_672_185_180_648_475,
             9_942_640_250_209_230_769
         ]
+    );
+}
+
+/// Its painted texels, and where they go. The detailed look is drawn by a shader, so only pictures
+/// can tell about that.
+#[test]
+fn the_paint_of_the_khrushchyovka_stays_as_it_is() {
+    let building = Building::generate(Spec::default());
+    let zones = [
+        Zone::Outside {
+            section: 0,
+            band: 0,
+        },
+        Zone::Outside {
+            section: 3,
+            band: 1,
+        },
+        Zone::Flats {
+            section: 1,
+            storey: 2,
+        },
+    ];
+    let prints = [Look::Painted, Look::Voxel].map(|look| {
+        let mut print = Fnv(0xcbf2_9ce4_8422_2325);
+        for zone in zones {
+            let chunk = Chunk::new(&building, zone, look);
+            print.write(&chunk.texels);
+            for vertex in chunk.solid.vertices.iter().chain(&chunk.open.vertices) {
+                let numbers = vertex.position.to_array().into_iter().chain(vertex.texel);
+                numbers.for_each(|n| print.write(&n.to_le_bytes()));
+            }
+        }
+
+        print.finish()
+    });
+
+    // Changed once on purpose, when street doors got open leaves: in the first zone, and there only
+    // in the reveals of the doors.
+    assert_eq!(
+        prints,
+        [3_808_808_165_272_207_393, 13_026_900_411_921_910_227]
     );
 }

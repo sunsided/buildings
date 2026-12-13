@@ -14,7 +14,7 @@
 //! ```
 
 use crate::building::Parts;
-use crate::catalog::Design;
+use crate::catalog::{Design, Roof};
 use crate::plan::{self, INNER, OUTER};
 use crate::solids::Material;
 use crate::units::IBox;
@@ -135,8 +135,10 @@ pub fn build(parts: &mut Parts) {
         } else {
             add_entry(parts, &well);
         }
-        for storey in 0..parts.design.storeys {
-            add_storey(parts, &well, storey);
+        // With a tower above, they go on to the roof.
+        let top = parts.design.storeys - i32::from(parts.design.roof != Roof::Dome);
+        for storey in 0..=top {
+            add_storey(parts, &well, storey, storey == top);
         }
     }
 }
@@ -145,31 +147,43 @@ pub fn build(parts: &mut Parts) {
 /// below everything else.
 fn add_entry(parts: &mut Parts, well: &Well) {
     let plinth = parts.design.plinth;
-    let steps = plinth / RISE;
+    let porch = parts.design.porch;
+    let steps = (plinth - porch) / RISE;
     let [run_start, run_end] = well.run;
     let level = run_start + steps * TREAD;
     let mut base = |x, y, z| parts.add(Material::Stair, IBox::new(x, y, z), 0);
 
-    base(well.x, [-2, 0], [0, run_start]);
+    base(well.x, [-2, porch], [0, run_start]);
     base([well.x[0], well.b[0]], [0, plinth], [run_start, run_end]);
     base(well.b, [0, plinth], [level, run_end]);
     for step in 0..steps {
         let z = run_start + step * TREAD;
-        base(well.b, [0, (step + 1) * RISE], [z, z + TREAD]);
+        base(well.b, [0, porch + (step + 1) * RISE], [z, z + TREAD]);
     }
 
     base(well.x, [0, plinth], [run_end, well.back]);
+
+    // Where a hall leads to the stairs, no facade closes the first half landing.
+    let [_, depth] = parts.stairwell();
+    if depth[0] > 0 {
+        let level = plinth + half(&parts.design);
+        let front = [well.front, well.front + 1];
+        let rail = IBox::new(well.x, [level, level + BANISTER], front);
+        parts.add(Material::Bars, rail, 0);
+    }
 }
 
-/// The landing of a storey and, below the top one, both flights to the next.
-fn add_storey(parts: &mut Parts, well: &Well, storey: i32) {
+/// The landing of a storey and, below the `last` one, both flights to the next.
+fn add_storey(parts: &mut Parts, well: &Well, storey: i32, last: bool) {
     let floor = parts.floor(storey);
     let half = half(&parts.design);
     let landing = well.place(well.x, [floor - INNER, floor], [well.run[1], well.back]);
     parts.add(Material::Stair, landing, 0);
-    if storey + 1 == parts.design.storeys {
+    if last {
         let guard = [well.run[1] - 1, well.run[1]];
-        let rail = well.place([well.x[0], well.b[0]], [floor, floor + BANISTER], guard);
+        // Where stairs are turned around, the banister of the last flight takes the corner.
+        let x = [well.x[0], well.b[0] - i32::from(well.turned)];
+        let rail = well.place(x, [floor, floor + BANISTER], guard);
         parts.add(Material::Bars, rail, 0);
         return;
     }
