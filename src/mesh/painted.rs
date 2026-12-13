@@ -1,0 +1,164 @@
+//! Exact surfaces: every face of every box, minus what other boxes hide.
+
+use super::{Face, Zone, hollow, project};
+use crate::building::Building;
+use crate::solids::{Opacity, Solid};
+use crate::units::{Dir, IBox, Rect};
+
+/// The visible faces of `zone`.
+pub(super) fn faces(building: &Building, zone: Zone) -> Vec<Face> {
+    let region = zone.region(building);
+    let scene = Scene {
+        building,
+        zone,
+        region,
+        rooms: rooms_around(building, zone, &region),
+    };
+
+    let mut faces = Vec::new();
+    for solid in building.index.touching(&region) {
+        for dir in Dir::ALL {
+            scene.add_faces(solid, dir, &mut faces);
+        }
+    }
+
+    faces
+}
+
+/// Rooms whose volumes may touch the region: those of the zone, or for the outside all that have
+/// to be left out.
+fn rooms_around(building: &Building, zone: Zone, region: &IBox) -> Vec<(u32, IBox)> {
+    let own = zone.rooms(building);
+    let reach = region.grown(1);
+    let mut rooms = Vec::new();
+    for (i, room) in (0..).zip(&building.rooms) {
+        if !own.is_empty() && !own.contains(&i) {
+            continue;
+        }
+
+        let near = room
+            .volumes
+            .iter()
+            .filter(|v| v.intersect(&reach).is_some());
+        rooms.extend(near.map(|v| (i, *v)));
+    }
+
+    rooms
+}
+
+/// What the faces of one zone are found in.
+struct Scene<'a> {
+    /// The building.
+    building: &'a Building,
+    /// The zone.
+    zone: Zone,
+    /// See [`Zone::region`].
+    region: IBox,
+    /// See [`rooms_around`].
+    rooms: Vec<(u32, IBox)>,
+}
+
+impl Scene<'_> {
+    /// Add the visible parts of one side of a box.
+    fn add_faces(&self, solid: u32, dir: Dir, out: &mut Vec<Face>) {
+        let bounds = self.building.solids[solid as usize].bounds;
+        let (plane, layer) = outer_layer(&bounds, dir);
+        let rect = project(&bounds, dir);
+        let touched = self.rooms.iter().filter_map(|(room, volume)| {
+            let overlap = volume.intersect(&layer)?;
+            Some((*room, project(&overlap, dir)))
+        });
+        let rooms: Vec<(u32, Rect)> = touched.collect();
+        let outside = matches!(self.zone, Zone::Outside { .. });
+        if rooms.is_empty() && !outside {
+            return;
+        }
+
+        for part in rect.without(&self.hidden(solid, &layer, dir)) {
+            let face = Face {
+                solid,
+                dir,
+                plane,
+                rect: part,
+                room: None,
+            };
+            if outside {
+                self.add_outside(face, &layer, &rooms, out);
+                continue;
+            }
+
+            let seen = rooms
+                .iter()
+                .filter_map(|(room, r)| Some((*room, part.intersect(r)?)));
+            let faces = seen.map(|(room, rect)| Face {
+                rect,
+                room: Some(room),
+                ..face
+            });
+            out.extend(faces);
+        }
+    }
+
+    /// Add the part of `face` that neither looks into a room nor into a cavity, and that belongs
+    /// to this zone's share of the outside.
+    fn add_outside(&self, face: Face, layer: &IBox, rooms: &[(u32, Rect)], out: &mut Vec<Face>) {
+        let dir = face.dir;
+        let own = IBox {
+            min: layer.min - dir.step(),
+            max: layer.max - dir.step(),
+        };
+        let Some(share) = self.region.intersect(&own) else {
+            return;
+        };
+        let Some(rect) = face.rect.intersect(&project(&share, dir)) else {
+            return;
+        };
+        let cavity = hollow(self.building).intersect(layer);
+        let cavity = cavity.map(|c| project(&c, dir));
+        let holes = rooms.iter().map(|(_, r)| r).chain(cavity.iter());
+
+        out.extend(
+            rect.without(holes)
+                .into_iter()
+                .map(|rect| Face { rect, ..face }),
+        );
+    }
+
+    /// The parts of a side covered by other boxes: those in front of it, and later ones that
+    /// replace the surface itself.
+    fn hidden(&self, solid: u32, layer: &IBox, dir: Dir) -> Vec<Rect> {
+        let own = IBox {
+            min: layer.min - dir.step(),
+            max: layer.max - dir.step(),
+        };
+        let near = self.building.index.touching(&layer.union(&own));
+        let others = near.into_iter().filter(|&i| i != solid).filter_map(|i| {
+            let other: &Solid = &self.building.solids[i as usize];
+            if other.material.opacity() != Opacity::Opaque {
+                return None;
+            }
+
+            let in_front = other.bounds.intersect(layer);
+            let replaced = (i > solid).then(|| other.bounds.intersect(&own)).flatten();
+            in_front.or(replaced)
+        });
+
+        others.map(|b| project(&b, dir)).collect()
+    }
+}
+
+/// The plane of a box's side and the layer of cells just in front of it.
+fn outer_layer(bounds: &IBox, dir: Dir) -> (i32, IBox) {
+    let axis = dir.axis();
+    let mut layer = *bounds;
+    let plane = if dir.positive() {
+        bounds.max[axis]
+    } else {
+        bounds.min[axis]
+    };
+    let low = if dir.positive() { plane } else { plane - 1 };
+    layer.min[axis] = low;
+    layer.max[axis] = low + 1;
+
+    (plane, layer)
+}

@@ -1,0 +1,165 @@
+//! Colours every texel of a building's surface.
+//!
+//! [`texel`] is a pure function of the building and a place on it. Both looks use it, only with
+//! different texel sizes, so every detail is painted once. Lines one unit thin must therefore be
+//! tested with `Texel::hits`, not by comparing coordinates, or the voxel look would skip them.
+//!
+//! Alpha carries meaning: see [`GLASS`] and [`HOLE`]; everything else is solid (255).
+
+use glam::IVec3;
+
+use crate::building::{Building, Room};
+use crate::noise;
+use crate::solids::{Material, Solid};
+use crate::units::Dir;
+
+mod facade;
+mod inside;
+pub mod palette;
+mod window;
+
+use palette::Ramp;
+pub use palette::Rgb;
+
+/// Alpha of texels that disappear once the rooms behind them are loaded.
+pub const GLASS: u8 = 128;
+/// Alpha of texels that are never there.
+pub const HOLE: u8 = 0;
+
+/// An sRGB colour with the alpha described in the [module documentation](self).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Rgba(pub [u8; 4]);
+
+impl Rgba {
+    /// No surface here.
+    const NOTHING: Self = Self([0, 0, 0, HOLE]);
+
+    /// See-through glass of this colour.
+    const fn glass(Rgb([r, g, b]): Rgb) -> Self {
+        Self([r, g, b, GLASS])
+    }
+}
+
+impl From<Rgb> for Rgba {
+    fn from(Rgb([r, g, b]): Rgb) -> Self {
+        Self([r, g, b, 255])
+    }
+}
+
+/// A texel to paint.
+#[derive(Copy, Clone, Debug)]
+pub struct Texel<'a> {
+    /// The building.
+    pub building: &'a Building,
+    /// The box it is on.
+    pub solid: &'a Solid,
+    /// Where the surface looks.
+    pub dir: Dir,
+    /// The room it faces, if any.
+    pub room: Option<&'a Room>,
+    /// The lowest cell it covers, just below the surface.
+    pub cell: IVec3,
+    /// Its edge length, in units.
+    pub size: i32,
+}
+
+impl Texel<'_> {
+    /// Position on the surface in units: along and up for walls, along and across for floors.
+    fn at(&self) -> [i32; 2] {
+        self.dir.tangents().map(|axis| self.cell[axis])
+    }
+
+    /// Position from the lower corner of its box.
+    fn local(&self) -> [i32; 2] {
+        self.dir
+            .tangents()
+            .map(|axis| self.cell[axis] - self.solid.bounds.min[axis])
+    }
+
+    /// Size of its box's side.
+    fn extent(&self) -> [i32; 2] {
+        self.dir
+            .tangents()
+            .map(|axis| self.solid.bounds.size()[axis])
+    }
+
+    /// Whether a texel starting at `coordinate` covers the unit at `line`.
+    const fn hits(&self, coordinate: i32, line: i32) -> bool {
+        coordinate <= line && line < coordinate + self.size
+    }
+
+    /// Whether the texel covers a line repeating every `period` units.
+    const fn hits_every(&self, coordinate: i32, period: i32) -> bool {
+        (-coordinate).rem_euclid(period) < self.size
+    }
+
+    /// A hash of this place, for the effect `key`.
+    fn noise(&self, key: u32) -> u32 {
+        noise::at(noise::mix(self.building.spec.seed, key), self.cell)
+    }
+
+    /// A shade for a rough surface: patches of `scale` units with some single grains. Around 0,
+    /// within about -1..1.
+    fn grain(&self, key: u32, scale: i32) -> f32 {
+        let seed = noise::mix(self.building.spec.seed, key);
+        let patch = noise::blobs(seed, self.at(), scale) * 2.0 - 1.0;
+        let speck = noise::unit(self.noise(key)) * 2.0 - 1.0;
+
+        patch * 0.8 + speck * speck * speck * 0.8
+    }
+
+    /// A rough surface in the colours of `ramp` around `level`.
+    fn rough(&self, ramp: &Ramp, level: f32, key: u32) -> Rgb {
+        ramp.at(level + self.grain(key, 12) * 0.9)
+    }
+}
+
+/// The colour of `t`, with soft shadows in corners.
+#[must_use]
+pub fn texel(t: &Texel) -> Rgba {
+    let Rgba([r, g, b, alpha]) = surface(t);
+    if alpha == HOLE {
+        return Rgba::NOTHING;
+    }
+
+    let Rgb([r, g, b]) = Rgb([r, g, b]).scaled(1.0 - occlusion(t));
+    Rgba([r, g, b, alpha])
+}
+
+/// The colour of `t` by its material.
+fn surface(t: &Texel) -> Rgba {
+    match t.solid.material {
+        Material::Window => window::window(t),
+        Material::BalconyDoor => window::balcony_door(t),
+        Material::StreetDoor => window::street_door(t),
+        Material::Bars => facade::bars(t),
+        Material::Leaf => inside::leaf(t).into(),
+        Material::Stair => inside::stair(t).into(),
+        _ if t.room.is_some() => inside::room(t).into(),
+        Material::Facade | Material::Inner => facade::wall(t).into(),
+        Material::Plinth => facade::plinth(t).into(),
+        Material::BalconySheet => facade::sheet(t).into(),
+        Material::Concrete => t.rough(&palette::CONCRETE, 2.4, 20).into(),
+        Material::Metal => t.rough(&palette::METAL, 2.0, 21).into(),
+        Material::Roof => facade::roof(t).into(),
+        Material::Brick => facade::brick(t).into(),
+        Material::Wood => facade::slats(t).into(),
+    }
+}
+
+/// How much darker a place is for being near a corner: 0 in the open, in visible steps.
+fn occlusion(t: &Texel) -> f32 {
+    /// Darkening per blocked direction.
+    const STEP: f32 = 0.09;
+    let front = t.cell + t.dir.step() * 2;
+    let blocked = t.dir.tangents().into_iter().flat_map(|axis| {
+        [-3, 3].map(|off| {
+            let mut p = front;
+            p[axis] += off;
+            t.building.is_opaque(p)
+        })
+    });
+    let near = blocked.filter(|b| *b).count();
+
+    [0.0, STEP, STEP * 2.0, STEP * 2.5, STEP * 3.0][near]
+}

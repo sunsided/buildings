@@ -1,0 +1,266 @@
+//! Looking: circling a building, or through the eyes of someone walking.
+
+use game_toolkit::prelude::{Camera3D, Context, Key, MouseButton};
+use glam::{Vec2, Vec3};
+
+use super::options::Options;
+use crate::building::Building;
+use crate::units::{float, metres};
+use crate::walk::{EYE, Walker};
+
+/// Steepest look up or down, in radians: just short of vertical, where "up" would flip.
+const STEEPEST: f32 = 1.5;
+/// Field of view while circling, from top to bottom in degrees.
+const CIRCLING: f32 = 42.0;
+/// Walking speed, in metres per second.
+const WALK: f32 = 1.9;
+/// Running speed, in metres per second.
+const RUN: f32 = 5.0;
+
+/// Where one looks from.
+pub(super) struct View {
+    /// On foot?
+    walking: bool,
+    /// Circling the building.
+    orbit: Orbit,
+    /// The person on foot.
+    walker: Walker,
+    /// Their gaze: yaw and pitch, in radians.
+    gaze: Vec2,
+    /// Height of their eyes, which follows steps smoothly.
+    eyes: f32,
+    /// The mouse is captured for looking around.
+    captured: bool,
+}
+
+/// A camera circling a point.
+struct Orbit {
+    /// The point.
+    centre: Vec3,
+    /// Yaw and pitch from the point to the camera, in radians.
+    angle: Vec2,
+    /// Metres from the point.
+    distance: f32,
+}
+
+impl View {
+    /// The view the program starts with.
+    pub fn new(options: &Options, building: &Building) -> Self {
+        let [yaw, pitch, distance] = options.view;
+        let angle = Vec2::new(yaw.to_radians(), pitch.to_radians());
+        let walker = match options.at {
+            Some(at) => Walker::new(building.bend.to_world(Vec3::from(at))),
+            None => visitor(building),
+        };
+
+        Self {
+            walking: options.walking,
+            orbit: Orbit {
+                centre: centre(building),
+                angle,
+                distance,
+            },
+            gaze: if options.walking {
+                angle
+            } else {
+                Vec2::new(0.0, 0.2)
+            },
+            eyes: walker.feet.y + EYE,
+            walker,
+            captured: false,
+        }
+    }
+
+    /// Another building has taken the place of the last.
+    pub fn move_to(&mut self, building: &Building) {
+        self.orbit.centre = centre(building);
+        self.start_walk(building);
+    }
+
+    /// Stand in front of the building, looking at the door.
+    fn start_walk(&mut self, building: &Building) {
+        self.walker = visitor(building);
+        self.eyes = self.walker.feet.y + EYE;
+        self.gaze = Vec2::new(0.0, 0.2);
+    }
+
+    /// Start or stop walking.
+    pub fn set_walking(&mut self, walking: bool, building: &Building, ctx: &Context) {
+        self.walking = walking;
+        if walking {
+            self.start_walk(building);
+        }
+
+        self.capture(walking, ctx);
+    }
+
+    /// Capture or release the mouse. Without capture one looks around by dragging.
+    fn capture(&mut self, on: bool, ctx: &Context) {
+        if on == self.captured {
+            return;
+        }
+
+        self.captured = match ctx.capture_mouse(on) {
+            Ok(()) => on,
+            Err(why) => {
+                log::info!("{why}; drag to look around");
+                false
+            }
+        };
+    }
+
+    /// The person walking, if one is.
+    pub fn walker(&self) -> Option<&Walker> {
+        self.walking.then_some(&self.walker)
+    }
+
+    /// The middle and radius, in metres, of what should have crisp shadows.
+    pub fn focus(&self) -> (Vec3, f32) {
+        if self.walking {
+            (self.walker.feet, 45.0)
+        } else {
+            (self.orbit.centre, 62.0)
+        }
+    }
+
+    /// Move by mouse and keyboard.
+    pub fn update(&mut self, ctx: &Context, building: &Building, dt: f32) {
+        if self.walking {
+            self.look(ctx);
+            self.step(ctx, building, dt);
+        } else {
+            self.circle(ctx);
+        }
+    }
+
+    /// Turn, move and zoom the circling camera.
+    fn circle(&mut self, ctx: &Context) {
+        let drag = window_drag(ctx);
+        let orbit = &mut self.orbit;
+        if ctx.input.mouse_held(MouseButton::Left) {
+            orbit.angle += Vec2::new(drag.x, drag.y) * 0.006;
+            orbit.angle.y = orbit.angle.y.clamp(-0.1, STEEPEST);
+        }
+        if ctx.input.mouse_held(MouseButton::Right) {
+            let side = Vec2::from_angle(orbit.angle.x);
+            let pace = orbit.distance * 0.0015;
+            orbit.centre += Vec3::new(-side.x * drag.x, drag.y, -side.y * drag.x) * pace;
+            orbit.centre.y = orbit.centre.y.max(0.5);
+        }
+
+        let zoom = 0.9_f32.powf(ctx.input.scroll().1);
+        orbit.distance = (orbit.distance * zoom).clamp(3.0, 260.0);
+    }
+
+    /// Turn the head with the captured mouse, or by dragging. Either way the gaze follows the
+    /// mouse: up is up.
+    fn look(&mut self, ctx: &Context) {
+        let captured = self.captured && holds_mouse();
+        if !captured && ctx.input.mouse_pressed(MouseButton::Left) {
+            self.captured = false;
+            self.capture(true, ctx);
+        }
+
+        let turn = if captured {
+            Vec2::from(ctx.input.mouse_motion()) * 0.0024
+        } else if ctx.input.mouse_held(MouseButton::Left) {
+            window_drag(ctx) * 0.005
+        } else {
+            Vec2::ZERO
+        };
+
+        self.gaze += Vec2::new(turn.x, -turn.y);
+        self.gaze.y = self.gaze.y.clamp(-STEEPEST, STEEPEST);
+    }
+
+    /// Walk with WASD or the arrow keys.
+    fn step(&mut self, ctx: &Context, building: &Building, dt: f32) {
+        let held = |a, b| f32::from(ctx.input.key_held(a) || ctx.input.key_held(b));
+        let ahead = held(Key::KeyW, Key::ArrowUp) - held(Key::KeyS, Key::ArrowDown);
+        let aside = held(Key::KeyD, Key::ArrowRight) - held(Key::KeyA, Key::ArrowLeft);
+        let front = Vec2::from_angle(self.gaze.x).perp();
+        let way = (front * ahead - front.perp() * -aside).clamp_length_max(1.0);
+        let pace = if ctx.input.key_held(Key::ShiftLeft) {
+            RUN
+        } else {
+            WALK
+        };
+        self.walker.walk(building, way * pace * dt, dt);
+
+        let target = self.walker.feet.y + EYE;
+        self.eyes += (target - self.eyes) * (1.0 - (-14.0 * dt).exp());
+    }
+
+    /// Point `camera` where this view looks. When circling, the building appears to the right of
+    /// the window's middle by `aside`, a share of the window's height.
+    pub fn aim(&self, camera: &mut Camera3D, aside: f32) {
+        let (eye, target) = if self.walking {
+            let eye = self.walker.feet.with_y(self.eyes);
+            (eye, eye + gaze_direction(self.gaze))
+        } else {
+            let Orbit {
+                centre,
+                angle,
+                distance,
+            } = self.orbit;
+            let back = gaze_direction(Vec2::new(angle.x, -angle.y));
+            let eye = centre - back * distance;
+            let visible = 2.0 * distance * (CIRCLING * 0.5).to_radians().tan();
+            let left = back.cross(Vec3::Y).normalize_or_zero() * -visible * aside;
+            (eye.with_y(eye.y.max(0.3)) + left, centre + left)
+        };
+
+        camera.eye = eye.to_array();
+        camera.target = target.to_array();
+        camera.fov_y = if self.walking { 72.0 } else { CIRCLING }.to_radians();
+        camera.near = 0.05;
+        camera.far = 2000.0;
+    }
+}
+
+/// The direction of a gaze with yaw and pitch; yaw 0 looks along `z`.
+fn gaze_direction(gaze: Vec2) -> Vec3 {
+    let flat = Vec2::from_angle(gaze.x).perp() * gaze.y.cos();
+    Vec3::new(flat.x, gaze.y.sin(), flat.y)
+}
+
+/// Whether the mouse is still captured. Browsers release it on Escape without telling the page's
+/// keyboard handlers.
+#[cfg(target_arch = "wasm32")]
+fn holds_mouse() -> bool {
+    let document = web_sys::window().and_then(|w| w.document());
+    document.is_some_and(|d| d.pointer_lock_element().is_some())
+}
+
+/// Whether the mouse is still captured: until it is released.
+#[cfg(not(target_arch = "wasm32"))]
+const fn holds_mouse() -> bool {
+    true
+}
+
+/// How far the mouse was moved, in window pixels whatever the canvas size.
+fn window_drag(ctx: &Context) -> Vec2 {
+    let (x, y) = ctx.input.mouse_delta();
+    let scale = ctx.input.pointer_mapping().map_or((1.0, 1.0), |m| m.scale);
+
+    Vec2::new(x / scale.0, y / scale.1)
+}
+
+/// The point to circle around: a bit below the middle of the building.
+fn centre(building: &Building) -> Vec3 {
+    Vec3::new(0.0, metres(building.top()) * 0.45, 0.0)
+}
+
+/// Someone in front of a street door near the middle.
+fn visitor(building: &Building) -> Walker {
+    let doors: Vec<_> = building
+        .openings
+        .iter()
+        .filter(|o| o.kind == crate::building::OpeningKind::StreetDoor)
+        .collect();
+    let x = doors
+        .get(doors.len() / 2)
+        .map_or(0.0, |d| float(d.x[0] + d.x[1]) * 0.5);
+
+    Walker::new(building.bend.to_world(Vec3::new(x, 0.0, -160.0)))
+}

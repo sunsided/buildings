@@ -1,0 +1,177 @@
+//! Glazed openings: frames, glass, curtains, and the street door.
+
+use super::palette::{self, ENAMELS, Rgb};
+use super::{GLASS, Rgba, Texel};
+use crate::noise;
+
+/// What hangs behind a window.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum Curtain {
+    /// Nothing, or drawn aside.
+    None,
+    /// Thin net over the whole window.
+    Net,
+    /// Two drapes at the sides.
+    Drapes,
+    /// A short one in front of the lower half.
+    Half,
+}
+
+/// A window: white frame with one or two casements and the little "fortochka" for airing.
+pub(super) fn window(t: &Texel) -> Rgba {
+    let Some([along, up]) = front(t) else {
+        return frame(t, 2.0).into();
+    };
+    let [width, height] = t.extent();
+    let stairwell = t.building.in_stairwell(&t.solid.bounds);
+    let parts = if width >= 24 { 3 } else { 2 };
+    let part = width / parts;
+    let mullion = (1..parts).any(|i| t.hits(along, i * part) || t.hits(along, i * part - 1));
+    // The airing pane sits in the top of one casement.
+    let vent = noise::mix(t.solid.seed, 60).cast_signed().rem_euclid(parts);
+    let transom = !stairwell && along / part == vent && t.hits(up, height - 9);
+    if is_border(t) || mullion || transom {
+        return frame(t, if up < 2 { 1.6 } else { 3.2 }).into();
+    }
+
+    if stairwell {
+        return Rgba::glass(reflection(t, [along, up], height).mix(palette::METAL.at(2.0), 0.4));
+    }
+
+    pane(t, [along, up], [width, height])
+}
+
+/// A balcony door: glass above, a wooden panel below.
+pub(super) fn balcony_door(t: &Texel) -> Rgba {
+    let Some([along, up]) = front(t) else {
+        return frame(t, 2.0).into();
+    };
+    let [width, height] = t.extent();
+    let panel = up < 12;
+    if is_border(t) || t.hits(up, 12) || t.hits(up, 13) {
+        return frame(t, 3.0).into();
+    }
+    if panel {
+        return frame(t, if up.rem_euclid(5) == 0 { 2.0 } else { 2.8 }).into();
+    }
+
+    pane(t, [along, up], [width, height])
+}
+
+/// The street door: two painted leaves with a small window each. It stands open when one gets
+/// close, so all of it disappears like glass.
+pub(super) fn street_door(t: &Texel) -> Rgba {
+    let [along, up] = t.local();
+    let [width, height] = t.extent();
+    let paint = noise::pick(noise::mix(t.solid.seed, 61), &ENAMELS[..4]);
+    let half = width / 2;
+    let in_leaf = along.rem_euclid(half);
+    let seam = t.hits(along, half) || is_border(t);
+    let light = (22..28).contains(&up) && (2..half - 2).contains(&in_leaf);
+    let handle = t.hits(up, 15) && (half - 3..half - 1).contains(&along);
+    let color = if handle {
+        palette::METAL.at(3.5)
+    } else if light {
+        palette::METAL.at(0.2)
+    } else if seam || up > height - 3 {
+        paint.at(0.4)
+    } else {
+        paint.at(1.8 - if up < 5 { 0.8 } else { 0.0 } + t.grain(62, 6) * 0.6)
+    };
+
+    let Rgb([r, g, b]) = color;
+    Rgba([r, g, b, GLASS])
+}
+
+/// The position on the pane, if the texel is on its front or back rather than its rim.
+fn front(t: &Texel) -> Option<[i32; 2]> {
+    (t.dir.axis() == 2).then(|| t.local())
+}
+
+/// Whether the texel is on the outermost unit of its box.
+fn is_border(t: &Texel) -> bool {
+    let at = t.local();
+    let size = t.extent();
+
+    (0..2).any(|i| at[i] < 1 || at[i] + t.size >= size[i])
+}
+
+/// The frame's paint. Some tenants chose brown.
+fn frame(t: &Texel, level: f32) -> Rgb {
+    let brown = noise::chance(noise::mix(t.solid.seed, 63), 0.18);
+    let ramp = if brown { palette::WOOD } else { palette::CHALK };
+    let peeling = if noise::chance(t.noise(64), 0.08) {
+        1.0
+    } else {
+        0.0
+    };
+
+    ramp.at(level - if brown { 1.2 } else { 0.0 } - peeling)
+}
+
+/// Glass with whatever hangs behind it.
+fn pane(t: &Texel, [along, up]: [i32; 2], [width, height]: [i32; 2]) -> Rgba {
+    let seed = noise::mix(t.solid.seed, 65);
+    let glass = reflection(t, [along, up], height);
+    let cloth = noise::pick(noise::mix(seed, 1), &DRAPES);
+    let side = along.min(width - 1 - along);
+    // Cloth widens towards the top, where it is gathered.
+    let drape = 3 + width / 8 + up * 2 / height;
+    let curtain = noise::pick(
+        seed,
+        &[
+            Curtain::None,
+            Curtain::Net,
+            Curtain::Net,
+            Curtain::Drapes,
+            Curtain::Drapes,
+            Curtain::Half,
+        ],
+    );
+    match curtain {
+        Curtain::Drapes if side < drape => cloth
+            .mix(
+                Rgb::hex(0x1d_2430),
+                if along.rem_euclid(3) == 0 { 0.38 } else { 0.18 },
+            )
+            .into(),
+        Curtain::Half if up < height / 2 => palette::CHALK
+            .at(if along.rem_euclid(3) == 0 { 1.0 } else { 2.2 })
+            .into(),
+        Curtain::Net => {
+            let fold = if along.rem_euclid(4) < 2 { 0.62 } else { 0.48 };
+            Rgba::glass(glass.mix(palette::CHALK.at(3.0), fold))
+        }
+        _ => Rgba::glass(glass),
+    }
+}
+
+/// Curtain colours.
+const DRAPES: [Rgb; 6] = [
+    Rgb::hex(0xb8_5c48),
+    Rgb::hex(0xc9_a253),
+    Rgb::hex(0x6f_8f6a),
+    Rgb::hex(0x5c_7fa3),
+    Rgb::hex(0xd8_cdb4),
+    Rgb::hex(0x9c_6b86),
+];
+
+/// The sky in a dark pane: lighter at the top, with a diagonal streak.
+fn reflection(t: &Texel, [along, up]: [i32; 2], height: i32) -> Rgb {
+    const SHADES: [Rgb; 4] = [
+        Rgb::hex(0x27_3140),
+        Rgb::hex(0x34_4355),
+        Rgb::hex(0x4b_6073),
+        Rgb::hex(0x7c_95a3),
+    ];
+    let offset = noise::mix(t.solid.seed, 66).cast_signed().rem_euclid(24);
+    let streak = (along + up + offset).rem_euclid(24);
+    let high = usize::from(up * 3 > height * 2);
+    let shine = match streak {
+        0..3 => 2,
+        5 => 1,
+        _ => 0,
+    };
+
+    SHADES[(high + shine).min(3)]
+}

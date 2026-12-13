@@ -1,0 +1,203 @@
+//! The outside: panels and their joints, plinth, balconies, roof.
+
+use super::palette::{self, ENAMELS, Rgb, WALLS};
+use super::{Rgba, Texel};
+use crate::noise;
+use crate::units::{Dir, IBox};
+
+/// The outer wall: concrete panels one bay wide and one storey high, with sealed joints.
+pub(super) fn wall(t: &Texel) -> Rgb {
+    let ramp = noise::pick(noise::mix(t.building.spec.seed, 30), &WALLS);
+    let panel = Panel::of(t);
+    // Panels were cast on different days.
+    let batch = noise::unit(noise::at(
+        noise::mix(t.building.spec.seed, 31),
+        glam::IVec3::new(panel.bay, panel.storey, i32::from(t.dir.positive())),
+    ));
+    let level = 2.6 + (batch - 0.5) * 0.9;
+
+    if panel.joint {
+        return palette::CONCRETE.at(1.0 + t.grain(32, 6));
+    }
+    if panel.edge {
+        return ramp.at(level - 0.9);
+    }
+
+    t.rough(&ramp, level, 33)
+}
+
+/// The place of a texel within the panels of a wall.
+struct Panel {
+    /// Which panel along the wall.
+    bay: i32,
+    /// Which storey, 0 below the first joint.
+    storey: i32,
+    /// On the sealed joint between panels.
+    joint: bool,
+    /// Right below or beside a joint, where panels are chipped and shaded.
+    edge: bool,
+}
+
+impl Panel {
+    /// Locate `t`.
+    fn of(t: &Texel) -> Self {
+        let [along, up] = t.at();
+        let design = &t.building.design;
+        let section = &design.section;
+        let gable = t.dir.axis() == 0;
+        let (widths, length) = if gable {
+            (section.rows, section.depth())
+        } else {
+            (section.cols, section.length())
+        };
+        let repeat = along.div_euclid(length);
+        let within = along.rem_euclid(length);
+        let wide = |line: &i32| gable && *line != length / 2;
+        let mut line = 0;
+        let mut bay = repeat * 16;
+        let (mut joint, mut edge) = (false, false);
+        for width in widths {
+            // Narrow rooms share a panel.
+            if line == 0 || is_panel_line(widths, line) && !wide(&line) {
+                joint |= t.hits(within, line);
+                edge |= t.hits(within, line + 1) || t.hits(within, line - 1);
+                bay += i32::from(line > 0 && within >= line);
+            }
+
+            line += width;
+        }
+
+        let level = up - (design.plinth - 2);
+        joint |= t.hits_every(level, design.storey_height) && level >= 0;
+        edge |= t.hits_every(level + 1, design.storey_height) && level >= 0;
+
+        Self {
+            bay,
+            storey: level.div_euclid(design.storey_height),
+            joint,
+            edge,
+        }
+    }
+}
+
+/// Whether a grid line is also a joint: where the columns around it add up to panels of at least
+/// 2.4 m from the last joint.
+fn is_panel_line(widths: &[i32], line: i32) -> bool {
+    let total: i32 = widths.iter().sum();
+    let (mut at, mut last) = (0, 0);
+    for width in widths {
+        at += width;
+        if at - last >= 38 && total - at >= 38 {
+            last = at;
+            if at == line {
+                return true;
+            }
+        }
+    }
+
+    false
+}
+
+/// The plinth: dark render, darker towards the ground.
+pub(super) fn plinth(t: &Texel) -> Rgb {
+    let [_, up] = t.at();
+    let damp = if up < 4 { 0.8 } else { 0.0 };
+
+    t.rough(&palette::CONCRETE, 1.3 - damp, 40)
+}
+
+/// Roofing felt in strips.
+pub(super) fn roof(t: &Texel) -> Rgb {
+    if t.dir.is_side() {
+        return palette::METAL.at(1.4 + t.grain(41, 8) * 0.6);
+    }
+    if t.dir == Dir::Down {
+        return t.rough(&palette::CONCRETE, 2.0, 42);
+    }
+
+    let seam = t.hits_every(t.at()[0], 16);
+    t.rough(&palette::FELT, if seam { 0.6 } else { 2.2 }, 43)
+}
+
+/// Brick courses of 12.5 cm, coarse enough to read as bricks.
+pub(super) fn brick(t: &Texel) -> Rgb {
+    let [along, up] = t.at();
+    let course = up.div_euclid(3);
+    let shift = if course % 2 == 0 { 0 } else { 3 };
+    if t.size == 1 && (up.rem_euclid(3) == 0 || (along + shift).rem_euclid(6) == 0) {
+        return palette::CONCRETE.at(1.6);
+    }
+
+    let brick = glam::IVec3::new((along + shift).div_euclid(6), course, 0);
+    palette::BRICK.at(1.0 + noise::unit(noise::at(44, brick)) * 2.2)
+}
+
+/// Painted slats of a bench.
+pub(super) fn slats(t: &Texel) -> Rgb {
+    let paint = noise::pick(t.solid.seed, &ENAMELS);
+    if noise::chance(t.noise(45), 0.12) {
+        return palette::WOOD.at(2.0);
+    }
+
+    paint.at(if t.at()[1].rem_euclid(3) == 0 {
+        1.0
+    } else {
+        2.6
+    })
+}
+
+/// The colours balcony fronts come in here: the original one, and what tenants painted over.
+fn balcony_paint(t: &Texel) -> palette::Ramp {
+    let building = noise::mix(t.building.spec.seed, 46);
+    let own = noise::mix(t.solid.seed, 47);
+    let seed = if noise::chance(own, 0.22) {
+        own
+    } else {
+        building
+    };
+
+    noise::pick(noise::mix(seed, 48), &ENAMELS)
+}
+
+/// A closed balcony front: corrugated sheet in a frame.
+pub(super) fn sheet(t: &Texel) -> Rgb {
+    let paint = balcony_paint(t);
+    let [along, up] = t.local();
+    let [_, height] = t.extent();
+    if t.dir == Dir::Up || up >= height - 2 {
+        return paint.at(1.0);
+    }
+
+    let wave = if along.rem_euclid(4) < 2 { 2.9 } else { 2.0 };
+    paint.at(wave + t.grain(49, 10) * 0.7)
+}
+
+/// Bars between two rails; what is not metal is a hole.
+pub(super) fn bars(t: &Texel) -> Rgba {
+    let [along, up] = t.local();
+    let [_, height] = t.extent();
+    let top = up + t.size >= height - 1;
+    let inside = in_stairwell(&t.solid.bounds, t);
+    // Anchored to the building so the bars of neighbouring pieces line up.
+    let at = if inside { t.at()[0] } else { along };
+    let bar = at.rem_euclid(4) < t.size;
+    let foot = !inside && t.hits(up, 1);
+    if !(top || bar || foot) {
+        return Rgba::NOTHING;
+    }
+    if inside {
+        let handrail = palette::WOOD.at(1.0);
+        return if top {
+            handrail.into()
+        } else {
+            palette::METAL.at(0.4).into()
+        };
+    }
+
+    balcony_paint(t).at(if top { 1.2 } else { 2.2 }).into()
+}
+
+/// Whether a railing is a banister: those stand inside the facades.
+fn in_stairwell(bounds: &IBox, t: &Texel) -> bool {
+    bounds.min.z >= 0 && bounds.max.z <= t.building.depth()
+}

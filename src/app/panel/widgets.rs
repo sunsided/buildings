@@ -1,0 +1,349 @@
+//! The panel's own controls, drawn to match [`theme`].
+//!
+//! Each reports itself to egui like the standard ones, so keyboard focus and screen readers work.
+
+use std::ops::RangeInclusive;
+
+use egui::{
+    Align2, Color32, CornerRadius, CursorIcon, FontId, Id, Pos2, Rect, Response, Role, Sense,
+    Shape, Stroke, StrokeKind, WidgetInfo, pos2, vec2,
+};
+use game_toolkit::prelude::egui;
+
+use super::super::theme;
+
+/// Corners of the panel and of buttons.
+const ROUND: u8 = 3;
+/// Width of the labels left of the controls.
+const LABELS: f32 = 92.0;
+
+/// The panel's background: a piece of stairwell wall. Returns its upper and lower part.
+pub(super) fn backdrop(ui: &egui::Ui, rect: Rect, wall: f32, line: f32) -> [Rect; 2] {
+    let painter = ui.painter();
+    let upper = Rect::from_min_size(rect.min, vec2(rect.width(), wall));
+    let lower = Rect::from_min_max(pos2(rect.left(), upper.bottom() + line), rect.max);
+    // A hard shadow: the panel is a board, not a cloud.
+    let shadow = rect.translate(vec2(4.0, 4.0));
+    painter.rect_filled(
+        shadow,
+        CornerRadius::same(ROUND),
+        Color32::from_black_alpha(70),
+    );
+    painter.rect_filled(rect, CornerRadius::same(ROUND), theme::OIL_PAINT);
+    let top = CornerRadius {
+        nw: ROUND,
+        ne: ROUND,
+        sw: 0,
+        se: 0,
+    };
+    painter.rect_filled(upper, top, theme::WHITEWASH);
+    let middle = Rect::from_min_max(upper.left_bottom(), lower.right_top());
+    painter.rect_filled(middle, CornerRadius::ZERO, theme::OXIDE);
+
+    [upper, lower]
+}
+
+/// Text with its upper left corner at `at`.
+pub(super) fn text(ui: &egui::Ui, at: Pos2, text: &str, font: FontId, color: Color32) {
+    ui.painter().text(at, Align2::LEFT_TOP, text, font, color);
+}
+
+/// The label of a row; returns the space left for its control.
+pub(super) fn label(ui: &egui::Ui, row: Rect, name: &str) -> Rect {
+    let at = row.left_center();
+    ui.painter().text(
+        at,
+        Align2::LEFT_CENTER,
+        name,
+        theme::plain(15.0),
+        theme::CHALK,
+    );
+
+    Rect::from_min_max(pos2(row.left() + LABELS, row.top()), row.max)
+}
+
+/// Make `rect` clickable, announced as a `kind` with `name`.
+fn interact(ui: &egui::Ui, rect: Rect, kind: Role, name: &str) -> Response {
+    let id: Id = ui.scope_id().with(name);
+    let response = ui.interact(rect, id, Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(kind, true, name));
+
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// Outline a control that has the keyboard focus.
+fn focus_ring(ui: &egui::Ui, response: &Response, rect: Rect) {
+    if response.has_focus() {
+        let stroke = Stroke::new(2.0, theme::SUN);
+        ui.painter().rect_stroke(
+            rect.expand(2.0),
+            CornerRadius::same(ROUND + 2),
+            stroke,
+            StrokeKind::Outside,
+        );
+    }
+}
+
+/// The building's number on an enamel plate. A click asks for another building.
+pub(super) fn house_number(ui: &egui::Ui, rect: Rect, number: u32) -> Response {
+    let response = interact(ui, rect, Role::Button, "Another building");
+    let pressed = response.is_pointer_button_down_on();
+    let plate = rect.translate(vec2(0.0, if pressed { 2.0 } else { 0.0 }));
+    let painter = ui.painter();
+    let corners = CornerRadius::same(7);
+    if !pressed {
+        let shadow = plate.translate(vec2(2.0, 3.0));
+        painter.rect_filled(shadow, corners, Color32::from_black_alpha(80));
+    }
+
+    let lit = if response.hovered() { 0.12 } else { 0.0 };
+    painter.rect_filled(
+        plate,
+        corners,
+        theme::ENAMEL.lerp_to_gamma(Color32::WHITE, lit),
+    );
+    let rim = Stroke::new(2.0, theme::CHALK);
+    painter.rect_stroke(
+        plate.shrink(4.0),
+        CornerRadius::same(4),
+        rim,
+        StrokeKind::Inside,
+    );
+    let size = plate.height() * 0.68;
+    let font = theme::bold(size);
+    painter.text(
+        plate.center(),
+        Align2::CENTER_CENTER,
+        number,
+        font,
+        theme::CHALK,
+    );
+    add_sheen(ui, plate);
+    focus_ring(ui, &response, plate);
+
+    response
+}
+
+/// Screws and the slanted reflection that make a plate look like enamel.
+fn add_sheen(ui: &egui::Ui, plate: Rect) {
+    let painter = ui.painter();
+    for x in [plate.left() + 10.0, plate.right() - 10.0] {
+        let screw = pos2(x, plate.center().y);
+        painter.circle_filled(screw, 2.5, theme::WHITEWASH_SHADE);
+        painter.circle_stroke(screw, 2.5, Stroke::new(1.0, Color32::from_black_alpha(110)));
+    }
+
+    let (top, bottom) = (plate.top() + 1.0, plate.bottom() - 1.0);
+    let at = |share: f32| plate.left() + plate.width() * share;
+    let gleam = vec![
+        pos2(at(0.60), top),
+        pos2(at(0.80), top),
+        pos2(at(0.56), bottom),
+        pos2(at(0.36), bottom),
+    ];
+    let white = Color32::from_white_alpha(20);
+    painter.add(Shape::convex_polygon(gleam, white, Stroke::NONE));
+}
+
+/// One of two options, side by side in a trough. Returns the chosen one.
+pub(super) fn switch(
+    ui: &egui::Ui,
+    rect: Rect,
+    name: &str,
+    options: [&str; 2],
+    chosen: usize,
+) -> usize {
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(ROUND), theme::OIL_PAINT_DEEP);
+    let half = vec2(rect.width() * 0.5, rect.height());
+    let mut result = chosen;
+    let slide = ui
+        .ctx()
+        .animate_bool(ui.scope_id().with((name, "slide")), chosen == 1);
+    let knob = Rect::from_min_size(rect.min + vec2(half.x * slide, 0.0), half).shrink(3.0);
+    ui.painter()
+        .rect_filled(knob, CornerRadius::same(2), theme::WHITEWASH);
+    for (i, option) in options.into_iter().enumerate() {
+        let left = rect.left() + if i == 0 { 0.0 } else { half.x };
+        let part = Rect::from_min_size(pos2(left, rect.top()), half);
+        let response = interact(ui, part, Role::RadioButton, option);
+        if response.clicked() {
+            result = i;
+        }
+
+        let color = if i == chosen {
+            theme::INK
+        } else {
+            theme::CHALK
+        };
+        ui.painter().text(
+            part.center(),
+            Align2::CENTER_CENTER,
+            option,
+            theme::bold(16.0),
+            color,
+        );
+        focus_ring(ui, &response, part);
+    }
+
+    result
+}
+
+/// A number with buttons for one less and one more. Returns the new number.
+pub(super) fn stepper(
+    ui: &egui::Ui,
+    rect: Rect,
+    name: &str,
+    value: i32,
+    range: RangeInclusive<i32>,
+) -> i32 {
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::same(ROUND), theme::OIL_PAINT_DEEP);
+    let font = theme::bold(18.0);
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        value,
+        font,
+        theme::CHALK,
+    );
+
+    let mut result = value;
+    for (delta, verb, side) in [(-1, "fewer", rect.left()), (1, "more", rect.right())] {
+        let left = if delta < 0 { side } else { side - 40.0 };
+        let part = Rect::from_min_size(pos2(left, rect.top()), vec2(40.0, rect.height()));
+        let response = interact(ui, part, Role::Button, &format!("{name}: {verb}"));
+        let next = value + delta;
+        let possible = range.contains(&next);
+        if response.clicked() && possible {
+            result = next;
+        }
+
+        let button = part.shrink(3.0);
+        let fill = if response.hovered() && possible {
+            theme::OIL_PAINT_LIGHT
+        } else {
+            theme::OIL_PAINT
+        };
+        painter.rect_filled(button, CornerRadius::same(2), fill);
+        let color = if possible {
+            theme::CHALK
+        } else {
+            theme::CHALK.gamma_multiply(0.35)
+        };
+        add_sign(ui, button.center(), delta > 0, color);
+        focus_ring(ui, &response, part);
+    }
+
+    result
+}
+
+/// A plus or minus sign around `at`.
+fn add_sign(ui: &egui::Ui, at: Pos2, plus: bool, color: Color32) {
+    let stroke = Stroke::new(2.0, color);
+    ui.painter()
+        .line_segment([at - vec2(5.0, 0.0), at + vec2(5.0, 0.0)], stroke);
+    if plus {
+        ui.painter()
+            .line_segment([at - vec2(0.0, 5.0), at + vec2(0.0, 5.0)], stroke);
+    }
+}
+
+/// A slider moving the sun around the sky; `turn` is 0 to 1.
+pub(super) fn sun(ui: &egui::Ui, rect: Rect, turn: &mut f32) {
+    let response = ui.interact(rect, ui.scope_id().with("sun"), Sense::click_and_drag());
+    let response = response.on_hover_cursor(CursorIcon::Grab);
+    let track = rect.shrink2(vec2(10.0, 0.0));
+    if let Some(pointer) = response.interact_pointer_pos() {
+        *turn = ((pointer.x - track.left()) / track.width()).clamp(0.0, 1.0);
+    }
+    if response.has_focus() {
+        let step = ui.input(|i| {
+            let pressed = |key| f32::from(i.key_pressed(key));
+            pressed(egui::Key::ArrowRight) - pressed(egui::Key::ArrowLeft)
+        });
+        *turn = (*turn + step * 0.04).clamp(0.0, 1.0);
+    }
+
+    response.widget_info(|| WidgetInfo::slider(true, f64::from(*turn), "Sun"));
+    let painter = ui.painter();
+    let trough = Rect::from_center_size(rect.center(), vec2(rect.width(), 6.0));
+    painter.rect_filled(trough, CornerRadius::same(3), theme::OIL_PAINT_DEEP);
+    let at = pos2(track.left() + track.width() * *turn, rect.center().y);
+    let grown = if response.hovered() || response.dragged() {
+        1.5
+    } else {
+        0.0
+    };
+    for i in 0..8_u8 {
+        let ray = egui::Vec2::angled(f32::from(i) * std::f32::consts::FRAC_PI_4);
+        let ends = [at + ray * (8.5 + grown), at + ray * (12.0 + grown)];
+        painter.line_segment(ends, Stroke::new(1.5, theme::SUN));
+    }
+
+    painter.circle_filled(at, 6.5 + grown, theme::SUN);
+    focus_ring(ui, &response, rect);
+}
+
+/// The panel's main button.
+pub(super) fn button(ui: &egui::Ui, rect: Rect, name: &str) -> Response {
+    let response = interact(ui, rect, Role::Button, name);
+    let pressed = response.is_pointer_button_down_on();
+    let face = rect.translate(vec2(0.0, if pressed { 2.0 } else { 0.0 }));
+    let painter = ui.painter();
+    if !pressed {
+        let edge = rect.translate(vec2(0.0, 3.0));
+        painter.rect_filled(edge, CornerRadius::same(ROUND), theme::OIL_PAINT_DEEP);
+    }
+
+    let fill = if response.hovered() {
+        theme::OXIDE_LIGHT
+    } else {
+        theme::OXIDE
+    };
+    painter.rect_filled(face, CornerRadius::same(ROUND), fill);
+    painter.text(
+        face.center(),
+        Align2::CENTER_CENTER,
+        name,
+        theme::bold(20.0),
+        theme::CHALK,
+    );
+    focus_ring(ui, &response, face);
+
+    response
+}
+
+/// Keys and what they do, in a row.
+pub(super) fn key_hints(ui: &egui::Ui, rect: Rect, hints: &[(&str, &str)]) {
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::same(ROUND), theme::OIL_PAINT);
+    let mut pieces = Vec::new();
+    for &(key, action) in hints {
+        let key = painter.layout_no_wrap(key.to_owned(), theme::bold(15.0), theme::INK);
+        let action = painter.layout_no_wrap(action.to_owned(), theme::plain(14.0), theme::CHALK);
+        pieces.push((key, action));
+    }
+
+    // Padding of a key cap, then the gaps after a key and after an action.
+    let (cap, near, far) = (6.0, 6.0, 18.0);
+    let width = |(key, action): &(_, _)| {
+        let (key, action): (&std::sync::Arc<egui::Galley>, &std::sync::Arc<egui::Galley>) =
+            (key, action);
+        key.size().x + 2.0 * cap + near + action.size().x + far
+    };
+    let total: f32 = pieces.iter().map(width).sum::<f32>() - far;
+    let mut x = rect.center().x - total * 0.5;
+    for (key, action) in pieces {
+        let size = vec2(key.size().x + 2.0 * cap, 22.0);
+        let face = Rect::from_min_size(pos2(x, rect.center().y - 11.0), size);
+        painter.rect_filled(face, CornerRadius::same(2), theme::WHITEWASH);
+        let centre = face.center() - key.size() * 0.5;
+        painter.galley(centre, key, theme::INK);
+        x = face.right() + near;
+        let advance = action.size().x;
+        let at = pos2(x, rect.center().y - action.size().y * 0.5);
+        painter.galley(at, action, theme::CHALK);
+        x += advance + far;
+    }
+}

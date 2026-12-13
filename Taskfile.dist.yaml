@@ -1,0 +1,81 @@
+# https://taskfile.dev
+version: '3'
+
+vars:
+  PROFILE: '{{ .PROFILE | default "debug" }}'
+  PROFILE_FLAG: '{{ if eq .PROFILE "release" }}--release{{ end }}'
+
+tasks:
+  default:
+    cmds:
+      - task --list --sort=none
+    silent: true
+
+  run:
+    desc: Run the game (PROFILE=debug|release)
+    preconditions:
+      - sh: command -v cargo
+        msg: "cargo not found — install Rust from https://rustup.rs/"
+    cmds:
+      - cargo run {{.PROFILE_FLAG}} -- {{.CLI_ARGS}}
+
+  build:
+    desc: Build (PROFILE=debug|release)
+    cmds:
+      - cargo build {{.PROFILE_FLAG}} {{.CLI_ARGS}}
+
+  test:
+    desc: Run tests
+    cmds:
+      - cargo test {{.CLI_ARGS}}
+
+  fmt:
+    desc: Format sources
+    aliases: [format]
+    cmds:
+      - cargo fmt --all
+
+  lint:
+    desc: Clippy (warnings as errors)
+    cmds:
+      - cargo clippy --all-targets -- -D warnings
+
+  check:
+    desc: Format check + clippy
+    cmds:
+      - cargo fmt --all --check
+      - cargo clippy --all-targets -- -D warnings
+
+  check:wasm:
+    desc: Clippy for the browser target (wasm32-unknown-unknown)
+    preconditions:
+      - sh: rustup target list --installed | grep -qx wasm32-unknown-unknown
+        msg: "wasm target missing — run: rustup target add wasm32-unknown-unknown"
+    cmds:
+      - cargo clippy --target wasm32-unknown-unknown --all-targets -- -D warnings
+
+  web:
+    desc: Run in the browser with live rebuild at http://localhost:8080 (needs trunk)
+    preconditions: &web-preconditions
+      - sh: command -v trunk
+        msg: "trunk not found — run: cargo install trunk --locked"
+      - sh: rustup target list --installed | grep -qx wasm32-unknown-unknown
+        msg: "wasm target missing — run: rustup target add wasm32-unknown-unknown"
+    cmds:
+      - trunk serve {{.PROFILE_FLAG}} {{.CLI_ARGS}}
+
+  web:lan:
+    desc: Like web, but reachable from phones on the same network (trunk prints the LAN URLs)
+    summary: |
+      Serves on all interfaces, so anyone on the network can load the page. Plain http:
+      browsers only offer WebGPU on https or localhost, so remote devices get the WebGL2
+      fallback. Pass --tls-cert-path/--tls-key-path after -- to test WebGPU.
+    preconditions: *web-preconditions
+    cmds:
+      - trunk serve --address 0.0.0.0 {{.PROFILE_FLAG}} {{.CLI_ARGS}}
+
+  web:build:
+    desc: Build for the browser into dist/ (PROFILE=release, then zip dist/ for itch.io)
+    preconditions: *web-preconditions
+    cmds:
+      - trunk build {{.PROFILE_FLAG}} {{.CLI_ARGS}}
