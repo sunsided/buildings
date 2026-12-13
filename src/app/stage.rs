@@ -87,7 +87,8 @@ pub(super) struct Stage {
     /// The outside of the next building, while it is being built. The last one stays up until
     /// it is complete, unless it is `rising`.
     coming: BTreeMap<Zone, Loaded>,
-    /// The next building is large, or the first: show what there is of it, as it grows.
+    /// The next building is large, or nothing else is on display: show what there is of it, as it
+    /// grows.
     rising: bool,
     /// Outside zones still to build roughly. They get refined once all are there.
     queue: VecDeque<Zone>,
@@ -118,7 +119,6 @@ pub(super) struct Stage {
 impl Stage {
     /// Set up for `building` and queue its meshes.
     pub fn new(gfx: &mut Graphics, building: &Building, look: Look) -> Self {
-        let blind = concat!(include_str!("rooms.wgsl"), include_str!("blind.wgsl"));
         let mut stage = Self {
             look,
             shown_look: look,
@@ -132,7 +132,7 @@ impl Stage {
             adapted: 0.0,
             pixels: Materials::pixels(gfx),
             detailed: None,
-            blind: gfx.create_material(&MaterialDesc::new("blind", blind)),
+            blind: gfx.create_material(&MaterialDesc::new("blind", materials::BLIND)),
             ground: ground::mesh(gfx, building),
             site: site(building),
             sky: sky_mesh(gfx),
@@ -148,26 +148,31 @@ impl Stage {
         self.making = None;
         self.queue = Zone::outside(building).into();
         let is_other = self.kind.replace(building.spec.kind) != Some(building.spec.kind);
-        self.rising = is_other || self.queue.len() > MANY_ZONES;
+        // With nothing on display there is nothing to keep up until the new one is complete.
+        let is_empty = self.shown.is_empty();
+        self.rising = is_other || is_empty || self.queue.len() > MANY_ZONES;
         self.open = None;
     }
 
     /// Work on missing zones for a few milliseconds, so that the picture keeps moving. What is
-    /// close to `eye` comes first.
+    /// close to `eye` comes first. Returns whether a zone was begun, which alone can take longer than
+    /// a frame should.
     pub fn load(
         &mut self,
         gfx: &mut Graphics,
         building: &Building,
         walker: Option<&Walker>,
         eye: Vec3,
-    ) {
+    ) -> bool {
+        let mut has_begun = false;
         let mut budget = BUDGET;
         while budget > 0 {
             if self.making.is_none() {
                 let Some((zone, grade)) = self.next_job(gfx, building, walker, eye) else {
-                    return;
+                    break;
                 };
 
+                has_begun = true;
                 let making = Making::new(building, zone, self.look, grade);
                 budget -= making.cost();
                 self.making = Some((zone, grade, making));
@@ -178,6 +183,8 @@ impl Stage {
                 self.put_up(gfx, building);
             }
         }
+
+        has_begun
     }
 
     /// What to build next, if anything is missing.

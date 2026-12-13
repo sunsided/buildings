@@ -10,7 +10,9 @@ fn vs_main(in: MeshVertexIn) -> VsOut {
     // drawn, the camera is the sun.
     let shadows = all(camera.view_proj[0] == scene.dir_shadow[0]);
     if !shadows && dot(out.normal, scene.eye_time.xyz - out.world) < 0.0 {
-        out.clip = vec4<f32>(0.0, 0.0, 2.0, 1.0);
+        // Seen edge-on, rounding may skip only some corners of a face. With this one the rest of it
+        // has no area; any real place would stretch it across the picture.
+        out.clip = vec4<f32>(0.0);
     }
     return out;
 }

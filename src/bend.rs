@@ -109,12 +109,14 @@ impl Bend {
         Vec3::new(flat.x, p.y / float(PER_METRE), flat.y)
     }
 
-    /// The world direction of `normal`, a unit vector in building space, at `x`.
+    /// The world direction of `normal`, a unit vector in building space, at `x`. Walls across the
+    /// building follow the mitre there, so theirs is not quite the direction of the segment.
     #[must_use]
     pub fn normal_to_world(&self, x: f32, normal: Vec3) -> Vec3 {
         let [a, b] = self.segment(x);
         let along = (b.centre - a.centre).normalize();
-        let flat = along * normal.x + along.perp() * normal.z;
+        let across = a.across.lerp(b.across, (x - a.x) / (b.x - a.x));
+        let flat = -across.perp().normalize() * normal.x + along.perp() * normal.z;
 
         Vec3::new(flat.x, normal.y, flat.y)
     }

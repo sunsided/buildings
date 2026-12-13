@@ -45,7 +45,6 @@ fn add_slopes(parts: &mut Parts, level: i32) {
     let top = level + half / RUN;
     let ridge = [half - REACH, length + REACH - half];
     let inside = Vec3::new(float(length), float(level * 2), float(depth)) * 0.5;
-    let inside = inside.with_y(float(level));
     let at = |x: i32, y: i32, z: i32| IVec3::new(x, y, z).as_vec3();
 
     for section in 0..parts.spec.sections {

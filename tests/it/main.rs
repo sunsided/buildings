@@ -12,7 +12,9 @@ use buildings::spec::{Kind, Spec};
 /// Every type with a few seeds and sizes; those that come in one size have that.
 fn samples() -> impl Iterator<Item = Building> {
     Kind::ALL.into_iter().flat_map(|kind| {
-        (0..6).map(move |seed: u32| {
+        // The ring always has all of its 26 sections: one is as much work as many others.
+        let seeds = if kind == Kind::RingHouse { 1 } else { 6 };
+        (0..seeds).map(move |seed: u32| {
             let sections = 1 + seed.cast_signed() % 3;
             Building::generate(Spec {
                 kind,

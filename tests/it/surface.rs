@@ -1,8 +1,11 @@
 //! Meshes of both looks.
 
+use std::collections::BTreeSet;
+
 use buildings::building::Building;
 use buildings::mesh::bake::Chunk;
 use buildings::mesh::{self, Face, Zone};
+use buildings::paint::finish::Pattern;
 use buildings::spec::{Kind, Look, Spec, Wear};
 use buildings::units::IBox;
 
@@ -121,7 +124,40 @@ fn chunks_fit_webgl2_textures() {
     }
 }
 
-/// The detailed look's shader finds what to draw by the record number of each vertex.
+/// The detailed look skips what faces away, corner by corner. With a normal that is off, as at the
+/// mitred joints of a bent building, a wall seen edge-on would lose only some of its corners.
+#[test]
+fn normals_are_square_to_their_faces() {
+    for kind in [Kind::Khrushchyovka, Kind::RingHouse, Kind::Falowiec] {
+        let building = Building::generate(Spec::usual(kind, 17));
+        for section in 0..4 {
+            let flats = Zone::Flats { section, storey: 1 };
+            for zone in [flats, Zone::Stairwell { section }] {
+                let chunk = Chunk::new(&building, zone, Look::Detailed);
+                for quad in chunk.solid.vertices.as_chunks::<4>().0 {
+                    for corner in quad {
+                        let off = (corner.position - quad[0].position).dot(quad[0].normal);
+
+                        assert!(off.abs() < 1e-3, "{kind:?} {zone:?}: {off} m at {corner:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The numbers of the patterns that `shader` has a case for, and of plain wood, its default.
+fn drawn_patterns(shader: &str) -> BTreeSet<u8> {
+    let cases = shader.lines().filter_map(|line| {
+        let (number, _) = line.trim().strip_prefix("case ")?.split_once(':')?;
+        number.parse().ok()
+    });
+
+    cases.chain([Pattern::Plain as u8]).collect()
+}
+
+/// The detailed look's shader finds what to draw by the record number of each vertex. A pattern it
+/// does not know would look like plain wood.
 #[test]
 #[expect(
     clippy::cast_possible_truncation,
@@ -130,16 +166,23 @@ fn chunks_fit_webgl2_textures() {
     reason = "record numbers and texture sizes are small whole numbers"
 )]
 fn detailed_vertices_have_records() {
+    let solid = drawn_patterns(include_str!("../../src/app/detail_solid.wgsl"));
+    let open = drawn_patterns(include_str!("../../src/app/detail_open.wgsl"));
     for kind in Kind::ALL {
         let building = Building::generate(Spec::usual(kind, 3));
         for zone in zones(&building) {
             let chunk = Chunk::new(&building, zone, Look::Detailed);
-            for vertex in chunk.solid.vertices.iter().chain(&chunk.open.vertices) {
-                // Eight texels each, the first with the number of a pattern in alpha.
-                let pattern = chunk.texels[vertex.record as usize * 8 * 4 + 3];
+            for (geometry, drawn) in [(&chunk.solid, &solid), (&chunk.open, &open)] {
+                for vertex in &geometry.vertices {
+                    // Eight texels each, the first with the number of a pattern in alpha.
+                    let pattern = chunk.texels[vertex.record as usize * 8 * 4 + 3];
 
-                assert!((1..=30).contains(&pattern), "{zone:?}: {vertex:?}");
-                assert!(vertex.texel[1] < chunk.size[1] as f32, "{zone:?}");
+                    assert!(
+                        drawn.contains(&pattern),
+                        "{zone:?}: {pattern} of {vertex:?}"
+                    );
+                    assert!(vertex.texel[1] < chunk.size[1] as f32, "{zone:?}");
+                }
             }
         }
     }

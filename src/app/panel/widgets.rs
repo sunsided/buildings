@@ -1,6 +1,7 @@
 //! The panel's own controls, drawn to match [`theme`].
 //!
-//! Each reports itself to egui like the standard ones, so keyboard focus and screen readers work.
+//! Each reports itself to egui like the standard ones, so keyboard focus works. Screen readers will
+//! as well once `game-toolkit` passes egui's reports on to them; it does not yet.
 
 use std::ops::RangeInclusive;
 
@@ -64,11 +65,26 @@ pub(super) fn label(ui: &egui::Ui, row: Rect, name: &str) -> Rect {
 
 /// Make `rect` clickable, announced as a `kind` with `name`.
 fn interact(ui: &egui::Ui, rect: Rect, kind: Role, name: &str) -> Response {
-    let id: Id = ui.scope_id().with(name);
-    let response = ui.interact(rect, id, Sense::click());
+    let response = clickable(ui, rect, name);
     response.widget_info(|| WidgetInfo::labeled(kind, true, name));
 
-    response.on_hover_cursor(CursorIcon::PointingHand)
+    response
+}
+
+/// Make `rect` clickable as one of several options, announced with whether it is the `chosen` one.
+fn interact_option(ui: &egui::Ui, rect: Rect, name: &str, chosen: bool) -> Response {
+    let response = clickable(ui, rect, name);
+    response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, chosen, name));
+
+    response
+}
+
+/// Make `rect` clickable without announcing it. `name` has to be unique within `ui`.
+fn clickable(ui: &egui::Ui, rect: Rect, name: &str) -> Response {
+    let id: Id = ui.scope_id().with(name);
+
+    ui.interact(rect, id, Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand)
 }
 
 /// Outline a control that has the keyboard focus.
@@ -84,9 +100,9 @@ fn focus_ring(ui: &egui::Ui, response: &Response, rect: Rect) {
     }
 }
 
-/// The building's number on an enamel plate. A click asks for another building.
-pub(super) fn house_number(ui: &egui::Ui, rect: Rect, number: u32) -> Response {
-    let response = interact(ui, rect, Role::Button, "Another building");
+/// The building's number on an enamel plate. `action` announces what a click on it does.
+pub(super) fn house_number(ui: &egui::Ui, rect: Rect, number: u32, action: &str) -> Response {
+    let response = interact(ui, rect, Role::Button, action);
     let pressed = response.is_pointer_button_down_on();
     let plate = rect.translate(vec2(0.0, if pressed { 2.0 } else { 0.0 }));
     let painter = ui.painter();
@@ -166,7 +182,7 @@ pub(super) fn switch<const N: usize>(
     for (i, option) in options.into_iter().enumerate() {
         let left = rect.left() + share.x * units(i);
         let part = Rect::from_min_size(pos2(left, rect.top()), share);
-        let response = interact(ui, part, Role::RadioButton, option);
+        let response = interact_option(ui, part, option, i == chosen);
         if response.clicked() {
             result = i;
         }
@@ -376,7 +392,7 @@ pub(super) fn register(
 
 /// One line of a register: the name at the left, a remark at the right.
 fn register_entry(ui: &egui::Ui, row: Rect, [name, remark]: [&str; 2], chosen: bool) -> Response {
-    let response = interact(ui, row, Role::RadioButton, name);
+    let response = interact_option(ui, row, name, chosen);
     let painter = ui.painter();
     let (fill, ink, soft) = if chosen {
         (theme::ENAMEL, theme::CHALK, theme::CHALK)

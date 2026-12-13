@@ -83,6 +83,8 @@ struct App {
     smoothing: usize,
     /// For how long frames have been slow, in seconds. Runs down while they are not.
     slow: f32,
+    /// The last frame began a zone, so how long it took says nothing about drawing.
+    has_begun_zone: bool,
     /// What the canvas was last set up for.
     canvas: Option<Canvas>,
 }
@@ -102,10 +104,11 @@ impl Game for App {
         Ok(Self {
             stage: Stage::new(&mut ctx.gfx, &building, options.look),
             view: View::new(&options, &building),
-            panel: Panel::new(&ctx.gfx, &options)?,
+            panel: Panel::new(&ctx.gfx)?,
             dither: ctx.gfx.add_post_effect(PostStage::Canvas, effect),
             smoothing: 0,
             slow: 0.0,
+            has_begun_zone: false,
             canvas: None,
             options,
             building,
@@ -117,13 +120,17 @@ impl Game for App {
     }
 
     fn update(&mut self, ctx: &mut Context, dt: f32) {
+        // `dt` is the time the last frame took.
+        if !self.has_begun_zone {
+            self.watch_speed(dt);
+        }
+
         self.read_keys(ctx);
         self.view.update(ctx, &self.building, dt);
         let eye = Vec3::from(ctx.gfx.camera3d.eye);
         let walker = self.view.walker();
-        self.stage.load(&mut ctx.gfx, &self.building, walker, eye);
+        self.has_begun_zone = self.stage.load(&mut ctx.gfx, &self.building, walker, eye);
         self.stage.adapt(&self.building, self.view.walker(), dt);
-        self.watch_speed(dt);
         self.fit_canvas(&mut ctx.gfx);
     }
 

@@ -59,7 +59,9 @@ impl Options {
         for pair in text.split(['&', ' ']).filter_map(|p| p.split_once('=')) {
             if options.set(pair.0, pair.1).is_none() {
                 log::warn!("ignoring start option {}={}", pair.0, pair.1);
+                continue;
             }
+
             if pair.0 == "coarse" {
                 coarse = Some(options.coarse);
             }
@@ -94,7 +96,7 @@ impl Options {
                     _ => return None,
                 };
             }
-            "coarse" => self.coarse = value == "1",
+            "coarse" => self.coarse = switch(value)?,
             "wear" => {
                 let same = |w: &Wear| w.name().eq_ignore_ascii_case(value);
                 self.spec.wear = Wear::ALL.into_iter().find(same)?;
@@ -104,8 +106,8 @@ impl Options {
                 self.weather = Weather::ALL.into_iter().find(same)?;
             }
             "sun" => self.sun = number(value)?.rem_euclid(1.0),
-            "walk" => self.walking = value == "1",
-            "panel" => self.panel = value == "1",
+            "walk" => self.walking = switch(value)?,
+            "panel" => self.panel = switch(value)?,
             "view" => self.view = Some(triple(value)?),
             "at" => self.at = Some(triple(value)?),
             _ => return None,
@@ -119,6 +121,15 @@ impl Options {
 fn plain(name: &str) -> String {
     let letters = name.chars().filter(char::is_ascii_alphanumeric);
     letters.map(|c| c.to_ascii_lowercase()).collect()
+}
+
+/// Whether something is on: `1` or `0`.
+fn switch(text: &str) -> Option<bool> {
+    match text {
+        "1" => Some(true),
+        "0" => Some(false),
+        _ => None,
+    }
 }
 
 /// A finite number.
@@ -162,6 +173,9 @@ mod tests {
         assert_eq!(options.spec.wear, Wear::New);
         assert_eq!(options.set("wear", "spotless"), None);
         assert_eq!(options.set("sun", "inf"), None);
+        assert_eq!(options.set("walk", "1"), Some(()));
+        assert_eq!(options.set("walk", "true"), None);
+        assert!(options.walking);
     }
 
     #[test]
@@ -172,6 +186,7 @@ mod tests {
             ("sections=2&type=wbs70", Kind::Wbs70, 2),
             ("type=RingHouse&sections=3", Kind::RingHouse, 26),
             ("type=Falowiec", Kind::Falowiec, 5),
+            ("type=Falowiec&sections=many", Kind::Falowiec, 5),
         ] {
             let spec = Options::parse(text).spec;
             assert_eq!((spec.kind, spec.sections), (kind, sections), "{text}");
@@ -185,6 +200,7 @@ mod tests {
             ("look=detailed", false),
             ("coarse=1&look=detailed", true),
             ("coarse=0 look=painted", false),
+            ("look=detailed&coarse=no", false),
         ] {
             assert_eq!(Options::parse(text).coarse, coarse, "{text}");
         }

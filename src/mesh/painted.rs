@@ -64,13 +64,17 @@ impl Scene<'_> {
     fn add_faces(&self, solid: u32, dir: Dir, out: &mut Vec<Face>) {
         let bounds = self.building.solids[solid as usize].bounds;
         let (plane, layer) = outer_layer(&bounds, dir);
+        let outside = matches!(self.zone, Zone::Outside { .. });
+        if outside && self.is_buried(&layer) {
+            return;
+        }
+
         let rect = project(&bounds, dir);
         let touched = self.rooms.iter().filter_map(|(room, volume)| {
             let overlap = volume.intersect(&layer)?;
             Some((*room, project(&overlap, dir)))
         });
         let rooms: Vec<(u32, Rect)> = touched.collect();
-        let outside = matches!(self.zone, Zone::Outside { .. });
         if rooms.is_empty() && !outside {
             return;
         }
@@ -98,6 +102,15 @@ impl Scene<'_> {
             });
             out.extend(faces);
         }
+    }
+
+    /// Whether nothing of `layer` can be seen from outside: all of it lies in the closed inside of
+    /// the building. That is most of them, and much quicker to find out than what covers them.
+    fn is_buried(&self, layer: &IBox) -> bool {
+        let mut passages = self.building.passages.iter();
+
+        hollow(self.building).intersect(layer) == Some(*layer)
+            && !passages.any(|p| p.intersect(layer).is_some())
     }
 
     /// Add the part of `face` that neither looks into a room nor into a cavity, and that belongs

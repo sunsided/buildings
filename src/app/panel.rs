@@ -42,7 +42,7 @@ pub(super) struct Panel {
 
 impl Panel {
     /// Set up the panel.
-    pub fn new(gfx: &Graphics, _options: &Options) -> Result<Self> {
+    pub fn new(gfx: &Graphics) -> Result<Self> {
         let ui = Ui::new(gfx)?;
         theme::install(&ui.ctx);
 
@@ -149,8 +149,8 @@ fn show_building(
     ground: f32,
 ) {
     let plate = Rect::from_min_size(rect.min, vec2(106.0, 72.0));
-    if widgets::house_number(ui, plate, options.spec.seed).clicked() {
-        options.spec.seed = crate::noise::mix(options.spec.seed, 99) % 199 + 1;
+    if widgets::house_number(ui, plate, options.spec.seed, "Another building").clicked() {
+        options.spec.seed = next_number(options.spec.seed);
     }
 
     let text = pos2(plate.right() + 14.0, rect.top() - 2.0);
@@ -170,6 +170,12 @@ fn show_building(
     let target = Rect::from_min_size(corner, size);
     ui.painter()
         .image(picture.id(), target, whole, egui::Color32::WHITE);
+}
+
+/// The house number after `number`: down the street from 1 to 199, then from 1 again, so that
+/// clicking on reaches every one.
+const fn next_number(number: u32) -> u32 {
+    number % 199 + 1
 }
 
 /// The register of all types beside the panel. A choice closes it.
@@ -267,7 +273,7 @@ fn show_controls(ui: &mut egui::Ui, rect: Rect, options: &mut Options, register:
 fn show_tab(ctx: &egui::Context, options: &mut Options) {
     area(ctx, "tab", Align2::LEFT_TOP, Vec2::splat(MARGIN), |ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(74.0, 50.0), Sense::hover());
-        let plate = widgets::house_number(ui, rect, options.spec.seed);
+        let plate = widgets::house_number(ui, rect, options.spec.seed, "Open the panel");
         if plate.on_hover_text("Open the panel").clicked() {
             options.panel = true;
         }
@@ -299,4 +305,21 @@ fn show_hints(ctx: &egui::Context, lift: Option<i32>) {
             widgets::key_hints(ui, rect, &hints);
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    #[test]
+    fn clicking_on_reaches_every_house_number() {
+        for start in [17, 110, 199, u32::MAX] {
+            let numbers = std::iter::successors(Some(start), |n| Some(next_number(*n)));
+            let seen: BTreeSet<u32> = numbers.skip(1).take(199).collect();
+
+            assert_eq!(seen, (1..=199).collect(), "from {start}");
+        }
+    }
 }

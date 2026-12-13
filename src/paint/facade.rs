@@ -56,13 +56,8 @@ pub(super) fn panel_frame(t: &Texel) -> Rect {
     let widths = if gable { &section.rows } else { &section.cols };
     let length: i32 = widths.iter().sum();
     let start = along.div_euclid(length) * length;
-    let (mut from, mut to, mut line) = (start, start + length, start);
-    for width in widths {
-        line += width;
-        let joint = is_panel_line(widths, line - start);
-        if gable && line - start != length / 2 || !joint {
-            continue;
-        }
+    let (mut from, mut to) = (start, start + length);
+    for line in panel_lines(widths, gable).map(|line| start + line) {
         if line <= along {
             from = from.max(line);
         } else {
@@ -114,50 +109,57 @@ impl Panel {
         };
         let repeat = along.div_euclid(length);
         let within = along.rem_euclid(length);
-        let wide = |line: &i32| gable && *line != length / 2;
-        let mut line = 0;
         let mut bay = repeat * 16;
         let (mut joint, mut edge) = (false, false);
-        for width in widths {
-            // Narrow rooms share a panel.
-            if line == 0 || is_panel_line(widths, line) && !wide(&line) {
-                joint |= t.hits(within, line);
-                edge |= t.hits(within, line + 1) || t.hits(within, line - 1);
-                bay += i32::from(line > 0 && within >= line);
-            }
-
-            line += width;
+        for line in std::iter::once(0).chain(panel_lines(widths, gable)) {
+            joint |= t.hits(within, line);
+            edge |= t.hits(within, line + 1) || t.hits(within, line - 1);
+            bay += i32::from(line > 0 && within >= line);
         }
 
         let level = up - (design.plinth - 2);
-        joint |= t.hits_every(level, design.storey_height) && level >= 0;
-        edge |= t.hits_every(level + 1, design.storey_height) && level >= 0;
+        // As in `panel_frame`, the last panel reaches up to the roof. Under eaves there is a joint
+        // all the same: the Khrushchyovka has to stay as it is.
+        let last = if design.roof.wall() > 0 {
+            design.storeys - 1
+        } else {
+            i32::MAX
+        };
+        let storey = level.div_euclid(design.storey_height).min(last);
+        let is_jointed = |level: i32| {
+            let next = (level + t.size - 1).div_euclid(design.storey_height);
+            t.hits_every(level, design.storey_height) && next <= last
+        };
+        joint |= level >= 0 && is_jointed(level);
+        edge |= level >= 0 && is_jointed(level + 1);
 
         Self {
             bay,
-            storey: level.div_euclid(design.storey_height),
+            storey,
             joint,
             edge,
         }
     }
 }
 
-/// Whether a grid line is also a joint: where the columns around it add up to panels of at least
-/// 2.4 m from the last joint.
-fn is_panel_line(widths: &[i32], line: i32) -> bool {
+/// The grid lines between `widths` that are also joints, without both ends: narrow rooms share a
+/// panel, so those where the columns around add up to panels of at least 2.4 m from the last joint.
+/// A `gable` has at most one, in its middle.
+fn panel_lines(widths: &[i32], gable: bool) -> impl Iterator<Item = i32> {
+    /// The narrowest panel, in units.
+    const NARROWEST: i32 = 38;
     let total: i32 = widths.iter().sum();
     let (mut at, mut last) = (0, 0);
-    for width in widths {
-        at += width;
-        if at - last >= 38 && total - at >= 38 {
-            last = at;
-            if at == line {
-                return true;
-            }
-        }
-    }
 
-    false
+    widths.iter().filter_map(move |width| {
+        at += width;
+        let is_joint = at - last >= NARROWEST && total - at >= NARROWEST;
+        if is_joint {
+            last = at;
+        }
+
+        (is_joint && (!gable || at == total / 2)).then_some(at)
+    })
 }
 
 /// The plinth: dark render, darker towards the ground.

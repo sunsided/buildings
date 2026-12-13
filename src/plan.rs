@@ -162,7 +162,7 @@ impl Layout {
     #[must_use]
     pub fn new(plan: &SectionPlan, landing: [i32; 2], gallery: bool) -> Self {
         let mut partitions = partitions(plan, true);
-        partitions.extend(partitions_along(plan));
+        partitions.extend(self::partitions(plan, false));
         place_doors(plan, &mut partitions, landing, gallery);
 
         Self {
@@ -174,12 +174,7 @@ impl Layout {
     }
 }
 
-/// The walls along the building: those of the transposed plan.
-fn partitions_along(plan: &SectionPlan) -> Vec<Partition> {
-    partitions(plan, false)
-}
-
-/// The walls in one direction, joined where the same two rooms meet in consecutive cells.
+/// The walls in one direction, `across` the building or along it, joined where the same two rooms meet in consecutive cells.
 fn partitions(plan: &SectionPlan, across: bool) -> Vec<Partition> {
     let (lines, steps) = if across {
         (

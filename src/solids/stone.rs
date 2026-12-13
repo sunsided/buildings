@@ -26,7 +26,7 @@ pub(super) fn build(parts: &mut Parts) {
         };
         add_base(parts, wall, length);
         add_corners(parts, wall, length);
-        for storey in (BALCONIES..parts.design.storeys).step_by(3) {
+        for storey in (1..parts.design.storeys).filter(|storey| storey % BALCONIES == 0) {
             add_balcony(parts, wall, length / 2, storey);
         }
     }

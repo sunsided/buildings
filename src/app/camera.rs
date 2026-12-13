@@ -12,9 +12,9 @@ use crate::walk::{EYE, Walker};
 const STEEPEST: f32 = 1.5;
 /// Field of view while circling, from top to bottom in degrees.
 const CIRCLING: f32 = 42.0;
-/// Radius of the part with shadows around the circled point, in metres, unless the building is
-/// larger.
-const NEAR_SHADOWS: f32 = 62.0;
+/// The largest radius in which shadows are still crisp enough, in metres: their map has the same
+/// number of texels for any.
+const CRISP_SHADOWS: f32 = 150.0;
 /// Walking speed, in metres per second.
 const WALK: f32 = 1.9;
 /// Running speed, in metres per second.
@@ -34,6 +34,8 @@ pub(super) struct View {
     eyes: f32,
     /// The mouse is captured for looking around.
     captured: bool,
+    /// See [`shadows`].
+    shadows: (Vec3, f32),
 }
 
 /// A camera circling a point.
@@ -75,12 +77,14 @@ impl View {
             eyes: walker.feet.y + EYE,
             walker,
             captured: false,
+            shadows: shadows(building),
         }
     }
 
     /// Another building has taken the place of the last.
     pub fn move_to(&mut self, building: &Building) {
         self.orbit.centre = centre(building);
+        self.shadows = shadows(building);
         let overview = overview(building);
         if (overview - self.orbit.overview).abs() > 1.0 {
             self.orbit.distance = overview;
@@ -96,10 +100,11 @@ impl View {
         self.gaze = Vec2::new(0.0, 0.2);
     }
 
-    /// Start or stop walking.
+    /// Start or stop walking. The first walk starts where the program was told to, every later one in
+    /// front of the door.
     pub fn set_walking(&mut self, walking: bool, building: &Building, ctx: &Context) {
         self.walking = walking;
-        if walking {
+        if !walking {
             self.start_walk(building);
         }
 
@@ -135,14 +140,16 @@ impl View {
             .storey
     }
 
-    /// The middle and radius, in metres, of what should have crisp shadows.
+    /// The middle and radius, in metres, of the part with shadows. Beyond it the sun shines through
+    /// everything, so it holds the whole building wherever one stands, unless that is too long.
     pub fn focus(&self) -> (Vec3, f32) {
-        if self.walking {
-            (self.walker.feet, 45.0)
+        let (_, radius) = self.shadows;
+        if radius <= CRISP_SHADOWS {
+            self.shadows
+        } else if self.walking {
+            (self.walker.feet, CRISP_SHADOWS)
         } else {
-            // Closer up, less has to fit into the same shadow map.
-            let whole = self.orbit.overview.max(NEAR_SHADOWS);
-            let radius = self.orbit.distance.clamp(NEAR_SHADOWS, whole);
+            let radius = self.orbit.distance.clamp(CRISP_SHADOWS, radius);
             (self.orbit.centre, radius)
         }
     }
@@ -304,6 +311,30 @@ fn overview(building: &Building) -> f32 {
     (reach * 2.07).max(metres(building.crown()) * 1.7 + 12.0)
 }
 
+/// The middle and radius, in metres, of what holds `building` and its shadow on the ground, seen from
+/// the sun of any [`Weather`](super::weather::Weather), which stands about 36 degrees high. The middle
+/// lies below the ground, as the shadow reaches further than the building.
+fn shadows(building: &Building) -> (Vec3, f32) {
+    let corners = building.solids.iter().flat_map(|solid| {
+        let [low, high] = solid.bounds.corners();
+        let ends = [
+            (low.x, low.z),
+            (low.x, high.z),
+            (high.x, low.z),
+            (high.x, high.z),
+        ];
+        ends.map(|(x, z)| building.bend.to_world(Vec3::new(x, high.y, z)))
+    });
+    let (reach, height) = corners.fold((0.0_f32, 0.0_f32), |(reach, height), p| {
+        (reach.max(Vec2::new(p.x, p.z).length()), height.max(p.y))
+    });
+    // Sideways, along the light and across it. The map is a box, so no corner needs all three.
+    let along = reach.mul_add(0.82, height * 0.9);
+    let across = reach.mul_add(0.62, height * 1.25);
+
+    (Vec3::Y * height * -0.5, reach.max(along).max(across))
+}
+
 /// Someone in front of a street door near the middle.
 fn visitor(building: &Building) -> Walker {
     let doors: Vec<_> = building
@@ -316,4 +347,44 @@ fn visitor(building: &Building) -> Walker {
         .map_or(0.0, |d| float(d.x[0] + d.x[1]) * 0.5);
 
     Walker::new(building.bend.to_world(Vec3::new(x, 0.0, -160.0)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::weather::Weather;
+    use super::*;
+    use crate::spec::{Kind, Spec};
+
+    /// Whether `p` is in the shadow map for light from `sun` around `middle`.
+    fn is_mapped(p: Vec3, sun: Vec3, (middle, radius): (Vec3, f32)) -> bool {
+        let side = sun.cross(Vec3::Y).normalize();
+        let axes = [sun, side, side.cross(sun)];
+
+        axes.iter()
+            .all(|axis| (p - middle).dot(*axis).abs() <= radius + 0.01)
+    }
+
+    #[test]
+    fn whole_buildings_and_their_shadows_are_mapped() {
+        for kind in Kind::ALL {
+            let building = Building::generate(Spec::usual(kind, 17));
+            let area = shadows(&building);
+            assert!(area.1 <= CRISP_SHADOWS, "{kind:?}: {area:?}");
+
+            for (weather, turn) in Weather::ALL
+                .into_iter()
+                .flat_map(|w| [0.0, 0.2, 0.62].map(|t| (w, t)))
+            {
+                let light = weather.lights(turn, area).directional;
+                let sun = light.map_or(Vec3::Y, |l| Vec3::from(l.direction).normalize());
+                for corner in building.solids.iter().flat_map(|s| s.bounds.corners()) {
+                    let p = building.bend.to_world(corner);
+                    let shadow = p - sun * (p.y / sun.y);
+
+                    assert!(is_mapped(p, sun, area), "{kind:?}: {p} of {area:?}");
+                    assert!(is_mapped(shadow, sun, area), "{kind:?}: shadow of {p}");
+                }
+            }
+        }
+    }
 }
