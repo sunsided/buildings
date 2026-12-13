@@ -4,7 +4,7 @@
 fn vs_main(in: MeshVertexIn) -> VsOut {
     var out = mesh_vertex(in);
     // Not a colour: keep it from being converted.
-    out.color = in.color;
+    out.color = carried(in.color, in.inst_color);
     out.color.x += 0.5 * in.inst_color.x;
     return out;
 }
@@ -235,7 +235,8 @@ fn surface(s: Spot, kind: i32, up: f32) -> Surface {
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let drawn = draw(in);
-    if drawn.a <= pattern(in.clip.xy) {
+    let threshold = pattern(in.clip.xy);
+    if drawn.a <= threshold || !is_there(in, threshold) {
         discard;
     }
     return vec4<f32>(drawn.rgb, 1.0);

@@ -1,4 +1,5 @@
-//! Street lanterns along the service road in front of a building.
+//! Street lanterns: their shape, their light, and where they stand along the service road in front of
+//! a building.
 
 use game_toolkit::prelude::{
     Color, Graphics, MaterialDesc, MaterialId, MeshId, MeshInstance, MeshVertex, Painter,
@@ -6,8 +7,12 @@ use game_toolkit::prelude::{
 };
 use glam::{Mat4, Vec3};
 
+use crate::bend::Bend;
 use crate::building::Building;
+use crate::catalog::{Design, Shape};
 use crate::units::{Dir, float, id, metres};
+
+use super::materials::LANTERN;
 
 /// How far in front of the facade they stand, in metres: just beyond the road.
 const OFF: f32 = 12.6;
@@ -16,15 +21,20 @@ const LAMP: [f32; 2] = [5.6, 1.5];
 /// How many give light to what is around them: the scene has room for eight, and the flashlight
 /// needs two.
 ///
-/// shortcut: all others only glow; needs clustered lights once there are streets full of them.
+/// shortcut: all others only light the ground of the city, by `glow.rs`, and nothing else; needs
+/// clustered lights.
 const LIT: usize = 6;
 /// Over how many metres a lamp fades out before another one takes its place.
-const FADING: f32 = 4.0;
+const FADING: f32 = 12.0;
+/// How bright a lamp is, as the toolkit counts it.
+pub(super) const POWER: f32 = 75.0;
+/// How far its light reaches, in metres.
+pub(super) const RANGE: f32 = 19.0;
 
 /// All lanterns around a building.
 pub(super) struct Lanterns {
-    /// From the mesh of one to each place in the world.
-    places: Vec<Mat4>,
+    /// From the mesh of one to each place in the world, and the share of its pixels to draw.
+    places: Vec<(Mat4, f32)>,
     /// One of them, with its foot at the origin and the building towards `z`.
     mesh: MeshId,
     /// Painted metal, and a lamp that glows at night.
@@ -34,34 +44,37 @@ pub(super) struct Lanterns {
 impl Lanterns {
     /// Put them up for `building`.
     pub fn new(gfx: &mut Graphics, building: &Building) -> Self {
-        let source = include_str!("../lantern.wgsl");
         let (vertices, indices) = shape();
 
         Self {
-            places: places(building),
+            places: whole(building),
             mesh: gfx.create_mesh(&vertices, &indices),
-            material: gfx.create_material(&MaterialDesc::new("lantern", source)),
+            material: gfx.create_material(&MaterialDesc::new("lantern", LANTERN)),
         }
     }
 
-    /// Put them up at `places` instead: from the mesh of one to the world.
-    pub fn move_to(&mut self, places: Vec<Mat4>) {
+    /// Put them up around `building` instead.
+    pub fn move_to(&mut self, building: &Building) {
+        self.places = whole(building);
+    }
+
+    /// Put them up at `places` instead: from the mesh of one to the world, and the share of its pixels
+    /// to draw.
+    pub fn spread(&mut self, places: Vec<(Mat4, f32)>) {
         self.places = places;
     }
 
     /// Draw them all.
     pub fn draw(&self, painter: &mut Painter<'_>) {
-        for place in &self.places {
-            let instance = MeshInstance::new(place.to_cols_array_2d(), [1.0; 4]);
+        for (place, share) in &self.places {
+            let instance = MeshInstance::new(place.to_cols_array_2d(), [*share, 1.0, 1.0, 1.0]);
             painter.mesh_ex(self.mesh, instance, self.material);
         }
     }
 
     /// The lamps nearest to `eye`, and how bright each is, 0 to 1.
     pub fn lamps(&self, eye: Vec3) -> Vec<(Vec3, f32)> {
-        let [up, back] = LAMP;
-        let lamp = Vec3::new(0.0, up - 0.25, back);
-        let lamps = self.places.iter().map(|place| place.transform_point3(lamp));
+        let lamps = self.places.iter().map(|(place, _)| lamp(place));
 
         nearest(lamps.collect(), eye)
     }
@@ -73,8 +86,8 @@ impl Lanterns {
             .map(|(lamp, share)| PointLight {
                 position: lamp.to_array(),
                 color: Color::hex(0xff_b45e),
-                intensity: 75.0 * share,
-                range: 19.0,
+                intensity: POWER * share,
+                range: RANGE,
                 shadow: None,
             })
             .collect()
@@ -91,15 +104,29 @@ fn nearest(mut lamps: Vec<Vec3>, eye: Vec3) -> Vec<(Vec3, f32)> {
     lamps.iter().take(LIT).map(|l| (*l, share(l))).collect()
 }
 
-/// Where they stand around a building: between the entrances, and at both ends.
-pub(super) fn places(building: &Building) -> Vec<Mat4> {
-    let length = building.design.section.length();
+/// Where the lamp of the lantern at `place` shines from.
+pub(super) fn lamp(place: &Mat4) -> Vec3 {
+    let [up, back] = LAMP;
+
+    place.transform_point3(Vec3::new(0.0, up - 0.25, back))
+}
+
+/// Those of a single building, drawn with all their pixels.
+fn whole(building: &Building) -> Vec<(Mat4, f32)> {
+    let places = places(&building.design, building.spec.sections, &building.bend);
+
+    places.into_iter().map(|place| (place, 1.0)).collect()
+}
+
+/// Where they stand around a building of so many `sections`: between the entrances, and at both ends.
+pub(super) fn places(design: &Design, sections: i32, bend: &Bend) -> Vec<Mat4> {
+    let length = design.section.length();
     // The ends of a ring are the same place.
-    let last = building.spec.sections - i32::from(building.is_closed());
+    let last = sections - i32::from(design.shape == Shape::Ring);
     let foot = |section| Vec3::new(float(section * length), 0.0, -OFF / metres(1));
 
     (0..=last)
-        .map(|section| building.bend.frame(foot(section)))
+        .map(|section| bend.frame(foot(section)))
         .collect()
 }
 
@@ -153,7 +180,7 @@ mod tests {
     fn lanterns_stand_clear_of_all_buildings() {
         for kind in Kind::ALL {
             let building = Building::generate(Spec::usual(kind, 17));
-            for place in places(&building) {
+            for (place, _) in whole(&building) {
                 let foot = building.bend.to_local(place.w_axis.truncate());
                 for y in [0.0, 60.0] {
                     let cell = foot.with_y(y).floor().as_ivec3();

@@ -1,11 +1,16 @@
 // Houses far away: boxes with a picture on every side, see `mesh/far.rs`. `uv` is in texels, `data` the
-// rectangle of the side in the texture, `color.a` where the land has faded, in metres.
+// rectangle of the side in the texture. Of the instance's colour, `g` is the share of pixels that its
+// parts already fill as one comes closer, and `a` where the land has faded, in metres.
 
 @vertex
 fn vs_main(in: MeshVertexIn) -> VsOut {
     var out = mesh_vertex(in);
     // The corners have no tint, which would leave nothing of that of the house.
     out.color = in.inst_color;
+    // Its parts cast their own shadows. While shadows are drawn, the camera is the sun.
+    if in.inst_color.g > 0.0 && all(camera.view_proj[0] == scene.dir_shadow[0]) {
+        out.clip = vec4<f32>(0.0);
+    }
     return out;
 }
 
@@ -23,8 +28,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             sum += textureLoad(mesh_texture, vec2<i32>(at), 0).rgb;
         }
     }
+    // Exactly the pixels that the parts leave out.
+    if pattern(in.clip.xy) < in.color.g {
+        discard;
+    }
     let n = normalize(in.normal);
-    let light = scene_light(in.world, n) - scene.ambient.rgb * (0.25 - 0.25 * n.y);
+    // In front of bays and balconies: the wall of the box lies in the shadow of those of its parts.
+    let light = scene_light(in.world + n * 2.0, n) - scene.ambient.rgb * (0.25 - 0.25 * n.y);
     let seen = scene_fog(in.world, sum / f32(taps * taps) * light);
     // The land fades the same way.
     let away = distance(in.world, scene.eye_time.xyz);

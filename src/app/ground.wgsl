@@ -107,7 +107,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 // Ground of a colour in the light that is there.
 fn seen(in: VsOut, color: vec3<f32>) -> vec4<f32> {
     let up = vec3<f32>(0.0, 1.0, 0.0);
-    let lit = color * (scene_light(in.world, up) + lamp(in.world, up));
+    let sun = scene.dir_color.rgb * max(scene.dir_direction.y, 0.0) * scene_dir_lit(in.world, up);
+    let people = lamp(in.world, up) + street_light(in.world, in.world.xz + in.color.gb);
+    let lit = color * (scene.ambient.rgb + sun + people);
     // Fade before the land ends.
     let away = distance(in.world, scene.eye_time.xyz);
     let faded = smoothstep(in.color.a * 0.15, in.color.a, away);

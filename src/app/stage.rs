@@ -18,7 +18,9 @@ use crate::spec::{Kind, Look};
 use crate::units::{Dir, float, metres};
 use crate::walk::Walker;
 
+mod glow;
 mod ground;
+mod hidden;
 mod lanterns;
 mod materials;
 mod specks;
@@ -207,6 +209,7 @@ impl Stage {
     /// and its far houses.
     fn paint(&mut self, gfx: &mut Graphics) -> (Look, materials::Parts, MaterialId) {
         let look = if self.look == Look::Detailed {
+            self.prepare_detailed(gfx);
             Look::Detailed
         } else {
             Look::Painted
@@ -217,6 +220,12 @@ impl Stage {
         });
 
         (look, self.parts_for(gfx, look), far)
+    }
+
+    /// Compile what the detailed look is drawn with, unless that has been done.
+    fn prepare_detailed(&mut self, gfx: &mut Graphics) {
+        self.detailed
+            .get_or_insert_with(|| Materials::detailed(gfx));
     }
 
     /// Show the building alone.
@@ -355,8 +364,8 @@ impl Stage {
         if self.rising {
             self.clear_site(gfx, building);
         }
-        if self.look == Look::Detailed && self.detailed.is_none() {
-            self.detailed = Some(Materials::detailed(gfx));
+        if self.look == Look::Detailed {
+            self.prepare_detailed(gfx);
         }
     }
 
@@ -396,15 +405,18 @@ impl Stage {
         gfx.remove_mesh(self.ground);
         self.ground = ground::mesh(gfx, building);
         self.site = site(building);
-        self.lanterns.move_to(lanterns::places(building));
+        self.lanterns.move_to(building);
+    }
+
+    /// In the city, put up the lanterns around `eye`.
+    pub fn put_up_lanterns(&mut self, eye: Vec3) {
+        if let Some(town) = &self.town {
+            self.lanterns.spread(town.lanterns(eye));
+        }
     }
 
     /// The light of the street lanterns nearest to `eye`.
-    pub fn lanterns(&mut self, eye: Vec3) -> Vec<PointLight> {
-        if let Some(town) = &self.town {
-            self.lanterns.move_to(town.lanterns(eye));
-        }
-
+    pub fn lantern_light(&self, eye: Vec3) -> Vec<PointLight> {
         self.lanterns.lights(eye)
     }
 
@@ -440,13 +452,19 @@ impl Stage {
         let open = self.open.map_or([1.0, 0.0, 0.0, 0.0], |o| {
             [o.sections[0], o.sections[1], o.storeys[0], o.storeys[1]].map(float)
         });
-        let detailed = self.detailed.filter(|_| self.shown_look == Look::Detailed);
-        let materials = detailed.unwrap_or(self.pixels);
-        let adapted = detailed.map_or(1.0, |_| self.adapted);
-        let place = MeshInstance::new(transform::identity(), [adapted, 1.0, 1.0, 1.0]);
         let growing = self.coming.values().filter(|_| self.rising);
         // Whoever is close to the rooms gets to see them.
         let has_rooms = self.town.is_none() || self.open.is_some();
+        // A city changes its look at once, and its home may have no meshes of its own.
+        let look = if has_rooms {
+            self.shown_look
+        } else {
+            self.look
+        };
+        let detailed = self.detailed.filter(|_| look == Look::Detailed);
+        let materials = detailed.unwrap_or(self.pixels);
+        let adapted = detailed.map_or(1.0, |_| self.adapted);
+        let place = MeshInstance::new(transform::identity(), [adapted, 1.0, 1.0, 1.0]);
         if let Some(town) = &self.town {
             let view = (eye.into(), &frustum);
             town.draw(painter, view, focus, (has_rooms, adapted));

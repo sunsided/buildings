@@ -18,10 +18,12 @@ use std::sync::Arc;
 use game_toolkit::prelude::{Graphics, MaterialId, MeshId, MeshInstance, Painter, TextureId};
 use glam::{Mat4, Vec2, Vec3};
 
+use super::hidden::{self, Bounds};
 use super::materials::Parts;
-use super::{Frustum, Geometry, ground, lanterns, site, upload_mesh};
+use super::{Frustum, Geometry, glow, ground, lanterns, site, upload_mesh};
 use crate::app::worker::Worker;
 use crate::building::Building;
+use crate::catalog::Design;
 use crate::city::{self, Address, BLOCK, City, Lot, Plot, Road};
 use crate::kit::{self, Copy, Kit};
 use crate::mesh::bake::Chunk;
@@ -35,10 +37,14 @@ pub(in crate::app) const VIEW: f32 = 700.0;
 const NEAR: f32 = 90.0;
 /// The same for houses out of view, which only cast shadows into it.
 const NEAR_UNSEEN: f32 = 30.0;
+/// Over how many metres before [`NEAR`] the parts take the place of the box, pixel by pixel.
+const FADING: f32 = 15.0;
+/// How many houses, the nearest ones, are asked whether they hide others, and up to which distance.
+const HIDING: (usize, f32) = (16, 250.0);
 /// Parts are made when a house is this much further away.
 const AHEAD: f32 = 110.0;
-/// Up to this distance lanterns are drawn.
-const LANTERNS: f32 = 320.0;
+/// Up to this distance lanterns are drawn, and over how many metres before they appear pixel by pixel.
+const LANTERNS: [f32; 2] = [320.0, 80.0];
 /// From one lantern on a street to the next, in metres.
 const APART: f32 = BLOCK / 8.0;
 /// Another house must be this much nearer to become the home, in metres.
@@ -64,10 +70,12 @@ struct Model {
     building: Arc<Building>,
     /// All of it as a box.
     far: Loaded,
+    /// The box around all of it, not turned.
+    bounds: Bounds,
+    /// A box within it that hides what is behind it, if it has one.
+    body: Option<Bounds>,
     /// Its land, and what the ground shader needs to know about it.
     land: (MeshId, [f32; 4]),
-    /// Its lanterns.
-    lanterns: Vec<Mat4>,
     /// What it is made of nearby, once that has been made.
     copies: Option<Vec<Copy>>,
 }
@@ -98,6 +106,16 @@ impl Site {
     }
 }
 
+/// A block in reach.
+struct Block {
+    /// What stands on it.
+    sites: Vec<Site>,
+    /// The lanterns on it, from the mesh of one to the block.
+    lanterns: Vec<Mat4>,
+    /// The light of those and of its neighbours' on its ground.
+    glow: TextureId,
+}
+
 /// A house in reach, with the corners of the space it takes up in the world.
 struct House<'a> {
     /// The block it stands on.
@@ -114,6 +132,20 @@ struct House<'a> {
     distance: f32,
 }
 
+/// A house to be drawn.
+struct Standing<'a> {
+    /// Its meshes.
+    model: &'a Model,
+    /// From it to the world.
+    place: Mat4,
+    /// The box around it in the world.
+    bounds: Bounds,
+    /// Metres from the viewer to its land.
+    distance: f32,
+    /// The viewer may look through its windows, or into it: its rooms are there.
+    is_open: bool,
+}
+
 /// Everything in reach.
 pub(super) struct Town {
     /// The plan.
@@ -123,7 +155,7 @@ pub(super) struct Town {
     /// Where the middle of that is, in metres from the corner of its block.
     middle: Vec2,
     /// Blocks in reach.
-    blocks: BTreeMap<[i32; 2], Vec<Site>>,
+    blocks: BTreeMap<[i32; 2], Block>,
     /// Everything that is loaded about the houses.
     models: HashMap<Spec, Model>,
     /// Models that have been ordered at least as boxes.
@@ -214,9 +246,9 @@ impl Town {
     /// All houses in reach, seen from `eye`.
     fn houses(&self, eye: Vec3) -> impl Iterator<Item = House<'_>> {
         let eye = Vec2::new(eye.x, eye.z);
-        self.blocks.iter().flat_map(move |(block, lots)| {
+        self.blocks.iter().flat_map(move |(block, content)| {
             let corner = self.corner(*block);
-            lots.iter().enumerate().map(move |(number, site)| {
+            content.sites.iter().enumerate().map(move |(number, site)| {
                 let land = site.land.map(|p| p + corner);
                 House {
                     block: *block,
@@ -233,7 +265,7 @@ impl Town {
     /// Put up what is finished and order what is missing, nearest first. Returns whether anything was
     /// put up.
     pub fn load(&mut self, gfx: &mut Graphics, eye: Vec3) -> bool {
-        self.plan(eye);
+        self.plan(gfx, eye);
         let mut has_worked = false;
         for i in 0..self.far.len() {
             if let Some(made) = self.far[i].finished() {
@@ -277,7 +309,7 @@ impl Town {
     }
 
     /// Plan blocks that came into reach, and forget those that are out of it.
-    fn plan(&mut self, eye: Vec3) {
+    fn plan(&mut self, gfx: &mut Graphics, eye: Vec3) {
         let at = (Vec2::new(eye.x, eye.z) + self.middle) / BLOCK;
         let [x, z] = [at.x, at.y].map(crate::units::cell);
         let reach = crate::units::cell(VIEW / BLOCK) + 1;
@@ -285,15 +317,21 @@ impl Town {
             let away = [b[0] - self.home.block[0] - x, b[1] - self.home.block[1] - z];
             away.iter().all(|d| d.abs() <= reach)
         };
-        self.blocks.retain(|block, _| near(block));
+        self.blocks.retain(|block, content| {
+            let is_near = near(block);
+            if !is_near {
+                gfx.remove_texture(content.glow);
+            }
+
+            is_near
+        });
 
         for dz in -reach..=reach {
             for dx in -reach..=reach {
                 let block = [self.home.block[0] + x + dx, self.home.block[1] + z + dz];
-                self.blocks.entry(block).or_insert_with(|| {
-                    let lots = self.city.block(block).into_iter();
-                    lots.map(Site::new).collect()
-                });
+                self.blocks
+                    .entry(block)
+                    .or_insert_with(|| Block::new(gfx, self.city, block));
             }
         }
     }
@@ -303,8 +341,9 @@ impl Town {
         self.count(&chunk);
         let model = Model {
             far: upload(gfx, &chunk),
+            bounds: hidden::around(&building),
+            body: hidden::body(&building),
             land: (ground::lot(gfx, &building), site(&building)),
-            lanterns: lanterns::places(&building),
             copies: None,
             building,
         };
@@ -363,24 +402,21 @@ impl Town {
         Some((building, Vec3::new(moved.x, 0.0, moved.y)))
     }
 
-    /// Where the lanterns near `eye` stand.
-    pub fn lanterns(&self, eye: Vec3) -> Vec<Mat4> {
-        let mut places = Vec::new();
-        for house in self.houses(eye).filter(|h| h.distance < LANTERNS) {
-            if let Some(model) = self.models.get(&house.lot.spec) {
-                let place = self.place(house.block) * house.lot.place();
-                places.extend(model.lanterns.iter().map(|lantern| place * *lantern));
-            }
-        }
-        for (block, lots) in &self.blocks {
-            let middle = self.corner(*block) + BLOCK * 0.5;
-            if middle.distance(Vec2::new(eye.x, eye.z)) < LANTERNS + BLOCK {
-                let place = self.place(*block);
-                places.extend(street_lanterns(*block, lots).map(|lantern| place * lantern));
-            }
-        }
+    /// Where the lanterns near `eye` stand, and the share of their pixels to draw.
+    pub fn lanterns(&self, eye: Vec3) -> Vec<(Mat4, f32)> {
+        let [reach, fading] = LANTERNS;
+        let places = self.blocks.iter().flat_map(|(block, content)| {
+            let place = self.place(*block);
+            content.lanterns.iter().map(move |lantern| place * *lantern)
+        });
 
         places
+            .map(|place| {
+                let away = place.w_axis.truncate().distance(eye);
+                (place, ((reach - away) / fading).min(1.0))
+            })
+            .filter(|(_, share)| *share > 0.0)
+            .collect()
     }
 
     /// From a block to the world.
@@ -403,34 +439,69 @@ impl Town {
         focus: (Vec3, f32),
         (has_rooms, adapted): (bool, f32),
     ) {
-        for house in self.houses(eye).filter(|h| h.distance < VIEW) {
-            let Some(model) = self.models.get(&house.lot.spec) else {
-                continue;
-            };
-            let is_home = house.block == self.home.block && house.number == self.home.lot;
-            let is_seen = is_in_view(&house, model, frustum);
-            if (is_home && has_rooms) || !(is_seen || is_close(&house, focus)) {
+        let houses: Vec<_> = self.standing(eye, has_rooms).collect();
+        let bodies = bodies(&houses);
+        let (mut drawn, mut hidden, mut copies) = (0, 0, 0);
+        for house in houses.iter().filter(|h| !h.is_open) {
+            let is_ahead = frustum.sees(house.bounds);
+            let is_hidden = is_ahead
+                && bodies
+                    .iter()
+                    .any(|body| hidden::is_behind(house.bounds, *body, eye));
+            hidden += u32::from(is_hidden);
+            let is_seen = is_ahead && !is_hidden;
+            if !is_seen && !is_close(house.bounds, focus) {
                 continue;
             }
 
-            let place = self.place(house.block) * house.lot.place();
-            // For nothing but its shadow a box is enough, unless one stands right before it.
-            let reach = if is_seen { NEAR } else { NEAR_UNSEEN };
-            if let Some(copies) = model.copies.as_ref().filter(|_| house.distance < reach) {
-                self.draw_parts(painter, copies, place, adapted);
-            } else if let Some(mesh) = model.far.solid {
-                let box_ = MeshInstance::new(place.to_cols_array_2d(), [adapted, 1.0, 1.0, VIEW]);
-                painter.mesh_textured(mesh, box_, self.plain, model.far.texture);
+            drawn += 1;
+            let share = house.parts(is_seen).map_or(0.0, |(parts, share)| {
+                copies += parts.len();
+                self.draw_parts(painter, parts, house.place, [adapted, share]);
+                share
+            });
+            if let Some(mesh) = house.model.far.solid.filter(|_| share < 1.0) {
+                let tint = [adapted, share, 1.0, VIEW];
+                let box_ = MeshInstance::new(house.place.to_cols_array_2d(), tint);
+                painter.mesh_textured(mesh, box_, self.plain, house.model.far.texture);
             }
         }
+
+        log::trace!("{drawn} houses drawn, {hidden} hidden; {copies} copies of parts");
     }
 
-    /// Draw a house at `place` from its parts.
-    fn draw_parts(&self, painter: &mut Painter<'_>, copies: &[Copy], place: Mat4, adapted: f32) {
+    /// All houses in reach of `eye` that are loaded. The home is open if it `has_rooms`.
+    fn standing(&self, eye: Vec3, has_rooms: bool) -> impl Iterator<Item = Standing<'_>> {
+        let houses = self.houses(eye).filter(|h| h.distance < VIEW);
+
+        houses.filter_map(move |house| {
+            let model = self.models.get(&house.lot.spec)?;
+            let place = self.place(house.block) * house.lot.place();
+            let is_home = house.block == self.home.block && house.number == self.home.lot;
+
+            Some(Standing {
+                model,
+                place,
+                bounds: hidden::placed(model.bounds, &place),
+                distance: house.distance,
+                is_open: is_home && has_rooms,
+            })
+        })
+    }
+
+    /// Draw a house at `place` from its parts. `tint` is how used to the light indoors the eye is, and
+    /// the share of pixels to draw.
+    fn draw_parts(
+        &self,
+        painter: &mut Painter<'_>,
+        copies: &[Copy],
+        place: Mat4,
+        [adapted, share]: [f32; 2],
+    ) {
         for copy in copies {
             let part = &self.parts[copy.part as usize];
             let model = (place * copy.place).to_cols_array_2d();
-            let copy = MeshInstance::new(model, [adapted, 1.0, 1.0, 1.0])
+            let copy = MeshInstance::new(model, [adapted, share, 1.0, 1.0])
                 .with_params(copy.colours.map(f32::from));
             if let Some(mesh) = part.solid {
                 painter.mesh_textured(mesh, copy, self.materials.solid, part.texture);
@@ -455,10 +526,13 @@ impl Town {
         /// What to tell the shader about a service road: an endless building without any doors.
         const LANE: [f32; 4] = [1000.0, 0.0, 2000.0, 0.0];
         let mut draw = |mesh, place: Mat4, block: [i32; 2], params| {
+            let Some(Block { glow, .. }) = self.blocks.get(&block) else {
+                return;
+            };
             let pattern = pattern(block) - self.corner(block);
             let tint = [adapted, pattern.x, pattern.y, horizon];
             let land = MeshInstance::new(place.to_cols_array_2d(), tint);
-            painter.mesh_ex(mesh, land.with_params(params), material);
+            painter.mesh_textured(mesh, land.with_params(params), material, *glow);
         };
         for block in self.blocks.keys() {
             let corner = self.corner(*block);
@@ -499,29 +573,69 @@ impl Town {
         for mesh in lands.into_iter().chain([self.streets, self.lane]) {
             gfx.remove_mesh(mesh);
         }
+        for block in self.blocks.into_values() {
+            gfx.remove_texture(block.glow);
+        }
     }
 }
 
-/// Whether any of a house may be in view.
-fn is_in_view(house: &House<'_>, model: &Model, frustum: &Frustum) -> bool {
-    /// What stands on the roof, in metres.
-    const MORE: f32 = 5.0;
-    let top = metres(model.building.crown()) + MORE;
-    let [low, high] = house.land;
+impl Block {
+    /// What the plan of `city` has there.
+    fn new(gfx: &mut Graphics, city: City, block: [i32; 2]) -> Self {
+        let sites: Vec<_> = city.block(block).into_iter().map(Site::new).collect();
+        let mut lamps = Vec::new();
+        for [x, z] in (-1..=1).flat_map(|z| [-1, 0, 1].map(|x| [x, z])) {
+            let next = [block[0] + x, block[1] + z];
+            let sites: Vec<_> = city.block(next).into_iter().map(Site::new).collect();
+            let off = Vec3::new(float(x), 0.0, float(z)) * BLOCK;
+            let places = block_lanterns(next, &sites);
+            lamps.extend(places.iter().map(|place| lanterns::lamp(place) + off));
+        }
 
-    frustum.sees([
-        Vec3::new(low.x, -1.0, low.y),
-        Vec3::new(high.x, top, high.y),
-    ])
+        Self {
+            lanterns: block_lanterns(block, &sites),
+            glow: glow::picture(gfx, &lamps),
+            sites,
+        }
+    }
+}
+
+impl Standing<'_> {
+    /// The parts to draw it from, and for which share of its pixels; the box fills the others. `None`
+    /// if the box is enough, as it is for its shadow alone, unless one stands right before it.
+    fn parts(&self, is_seen: bool) -> Option<(&[Copy], f32)> {
+        let copies = self.model.copies.as_deref()?;
+        let share = if is_seen {
+            ((NEAR - self.distance) / FADING).min(1.0)
+        } else {
+            NEAR_UNSEEN - self.distance
+        };
+
+        (share > 0.0).then_some((copies, if is_seen { share } else { 1.0 }))
+    }
+}
+
+/// What hides others: the bodies of the nearest `houses`, unless one can look into them.
+fn bodies(houses: &[Standing<'_>]) -> Vec<Bounds> {
+    let (most, reach) = HIDING;
+    let close = houses.iter().filter(|h| h.distance < reach && !h.is_open);
+    let mut close: Vec<_> = close
+        .filter_map(|h| Some((h.distance, hidden::placed(h.model.body?, &h.place))))
+        .collect();
+    close.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    close.into_iter().take(most).map(|(_, body)| body).collect()
 }
 
 /// Whether a house is close enough to `focus`, a point and the radius of what is shown around it, to
 /// cast a shadow there.
-fn is_close(house: &House<'_>, (middle, radius): (Vec3, f32)) -> bool {
-    let middle = Vec2::new(middle.x, middle.z);
-    let [low, high] = house.land;
+fn is_close([low, high]: Bounds, (middle, radius): (Vec3, f32)) -> bool {
+    let flat = |p: Vec3| Vec2::new(p.x, p.z);
 
-    middle.clamp(low, high).distance(middle) < radius
+    flat(middle)
+        .clamp(flat(low), flat(high))
+        .distance(flat(middle))
+        < radius
 }
 
 /// Where the pattern of the ground starts on a block: it goes on from one to the next, and only
@@ -546,6 +660,18 @@ fn lanes(house: &House<'_>, building: &Building) -> impl Iterator<Item = Mat4> {
             Mat4::from_translation(Vec3::new(from, -0.01, facade))
                 * Mat4::from_scale(Vec3::new(length, 1.0, 1.0))
         })
+}
+
+/// All lanterns on a block: along its streets and in front of its houses.
+fn block_lanterns(block: [i32; 2], sites: &[Site]) -> Vec<Mat4> {
+    let yards = sites.iter().flat_map(|Site { lot, .. }| {
+        let design = Design::of(lot.spec);
+        let bend = design.bend(lot.spec.sections);
+        let places = lanterns::places(&design, lot.spec.sections, &bend);
+        places.into_iter().map(|lantern| lot.place() * lantern)
+    });
+
+    street_lanterns(block, sites).chain(yards).collect()
 }
 
 /// The lanterns on the four pavements of a block, but not in the way of cars.

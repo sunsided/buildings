@@ -56,7 +56,13 @@ const PART_BLIND: &str = concat!(
 );
 
 /// Houses far away.
-pub(super) const FAR: &str = include_str!("../far.wgsl");
+pub(super) const FAR: &str = concat!(include_str!("../pattern.wgsl"), include_str!("../far.wgsl"));
+
+/// Street lanterns.
+pub(super) const LANTERN: &str = concat!(
+    include_str!("../pattern.wgsl"),
+    include_str!("../lantern.wgsl")
+);
 
 /// Dust in rooms.
 pub(super) const DUST: &str = concat!(
@@ -101,6 +107,7 @@ const PIXELS: Sources = Sources {
     ground: concat!(
         include_str!("../street.wgsl"),
         include_str!("../lamp.wgsl"),
+        include_str!("../glow.wgsl"),
         include_str!("../ground.wgsl")
     ),
     sky: concat!(include_str!("../night.wgsl"), include_str!("../sky.wgsl")),
@@ -114,6 +121,7 @@ const DETAILED: Sources = Sources {
         include_str!("../noise.wgsl"),
         include_str!("../street.wgsl"),
         include_str!("../lamp.wgsl"),
+        include_str!("../glow.wgsl"),
         include_str!("../ground_fine.wgsl")
     ),
     sky: concat!(
@@ -226,7 +234,9 @@ impl Materials {
         let open = MaterialDesc::new("open", sources.open)
             .with_texture()
             .with_casts_shadows(false);
-        let ground = MaterialDesc::new("ground", sources.ground).with_casts_shadows(false);
+        let ground = MaterialDesc::new("ground", sources.ground)
+            .with_texture()
+            .with_casts_shadows(false);
         let sky = MaterialDesc::new("sky", sources.sky).with_casts_shadows(false);
 
         Self {
@@ -269,7 +279,7 @@ mod tests {
     #[test]
     fn all_shaders_compile() {
         check("blind", BLIND, false);
-        check("lantern", include_str!("../lantern.wgsl"), false);
+        check("lantern", LANTERN, false);
         check("part blind", PART_BLIND, false);
         check("far", FAR, true);
         check("dust", DUST, false);
@@ -282,7 +292,7 @@ mod tests {
         for (look, sources) in [("pixels", PIXELS), ("detailed", DETAILED)] {
             check(&format!("{look} solid"), sources.solid, true);
             check(&format!("{look} open"), sources.open, true);
-            check(&format!("{look} ground"), sources.ground, false);
+            check(&format!("{look} ground"), sources.ground, true);
             check(&format!("{look} sky"), sources.sky, false);
         }
     }

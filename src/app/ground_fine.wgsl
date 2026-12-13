@@ -115,7 +115,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let near = 1.0 - 0.45 * exp(-max(beyond, 0.0) * 0.9) * (1.0 - in.data.z);
     let n = vec3<f32>(0.0, 1.0, 0.0);
     let sun = scene.dir_color.rgb * max(scene.dir_direction.y, 0.0) * scene_dir_lit(in.world, n);
-    let lit = color * (scene.ambient.rgb * near + sun + lamp(in.world, n) + lanterns(in.world, n));
+    let lit = color * (scene.ambient.rgb * near + sun + lamp(in.world, n) + street_light(in.world, p));
     let away = distance(in.world, scene.eye_time.xyz);
     let faded = smoothstep(in.color.a * 0.15, in.color.a, away);
     let seen = mix(scene_fog(in.world, lit), scene.fog.rgb, faded);

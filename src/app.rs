@@ -152,10 +152,10 @@ impl Game for App {
         let in_city = self.options.city > 0;
         let focus = self.view.focus(&weather, toward, &self.building, in_city);
         let mut lights = weather.lights(self.options.sun, focus, self.view.lamp());
+        let eye = ctx.gfx.camera3d.eye.into();
+        self.stage.put_up_lanterns(eye);
         if weather.has_lanterns() {
-            lights
-                .points
-                .extend(self.stage.lanterns(ctx.gfx.camera3d.eye.into()));
+            lights.points.extend(self.stage.lantern_light(eye));
         }
         ctx.gfx.lights = lights;
         if let Some(dither) = ctx.gfx.post_effect_mut::<ShaderEffect>(self.dither) {

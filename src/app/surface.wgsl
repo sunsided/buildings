@@ -6,7 +6,7 @@
 fn vs_main(in: MeshVertexIn) -> VsOut {
     var out = mesh_vertex(in);
     // Not a colour: keep it from being converted.
-    out.color = in.color;
+    out.color = carried(in.color, in.inst_color);
     return out;
 }
 
@@ -43,7 +43,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             }
         }
     }
-    if covered / f32(taps * taps) <= pattern(in.clip.xy) {
+    let threshold = pattern(in.clip.xy);
+    if covered / f32(taps * taps) <= threshold || !is_there(in, threshold) {
         discard;
     }
 
