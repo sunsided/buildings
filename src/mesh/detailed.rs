@@ -14,7 +14,7 @@ use crate::paint::{Rgb, Texel};
 use crate::solids::sheet::Sheet;
 use crate::solids::{Material, Opacity};
 use crate::spec::Look;
-use crate::units::{Dir, Rect, cell, float, id, index, metres};
+use crate::units::{Dir, Rect, float, id, index, metres};
 
 mod banister;
 
@@ -228,24 +228,20 @@ fn fit_pattern(out: &mut Geometry, face: &Face, finish: &Finish, corner: [i32; 2
 
 /// Fill in how open each place on `face` is, rim included.
 fn add_openness(chunk: &mut Chunk, space: &Space, face: &Face, corner: [i32; 2], size: [i32; 2]) {
-    let [u, v] = face.dir.tangents();
-    let texel = float(Look::Detailed.texel());
     let width = chunk.size[0].cast_signed();
+    let inner = size.map(|s| s - 2);
+    let blocked = blocked(space, face, inner);
     for b in 0..size[1] {
         for a in 0..size[0] {
-            let inner = [a.clamp(1, size[0] - 2) - 1, b.clamp(1, size[1] - 2) - 1];
-            let mut p = Vec3::ZERO;
-            p[face.dir.axis()] = float(face.plane);
-            p[u] = (float(inner[0]) + 0.5).mul_add(texel, float(face.rect.min[0]));
-            p[v] = (float(inner[1]) + 0.5).mul_add(texel, float(face.rect.min[1]));
+            let [x, y] = [a.clamp(1, inner[0]) - 1, b.clamp(1, inner[1]) - 1];
             let at = index((corner[1] + b) * width + corner[0] + a) * 4;
-            chunk.texels[at + 3] = openness(space, face.dir, p);
+            chunk.texels[at + 3] = byte(1.0 - blocked[index(y * inner[0] + x)]);
         }
     }
 }
 
-/// The share of open space around a point on a surface, 255 for all.
-fn openness(space: &Space, dir: Dir, p: Vec3) -> u8 {
+/// The share of blocked space around each of `width` by `height` places on `face`, 0 for none.
+fn blocked(space: &Space, face: &Face, [width, height]: [i32; 2]) -> Vec<f32> {
     /// Distance along the surface, height above it, and how much a blocked place counts. Many
     /// small steps make a smooth shadow.
     const RINGS: [(f32, f32, f32); 6] = [
@@ -256,30 +252,43 @@ fn openness(space: &Space, dir: Dir, p: Vec3) -> u8 {
         (9.0, 4.5, 0.13),
         (13.0, 6.5, 0.11),
     ];
-    let normal = dir.step().as_vec3();
-    let mut blocked = 0.0;
-    for (reach, height, weight) in RINGS {
-        for (a, b) in [
-            (1.0, 0.0),
-            (0.7, 0.7),
-            (0.0, 1.0),
-            (-0.7, 0.7),
-            (-1.0, 0.0),
-            (-0.7, -0.7),
-            (0.0, -1.0),
-            (0.7, -0.7),
-        ] {
-            let mut q = p + normal * height;
-            let [u, v] = dir.tangents();
+    /// The ways to look along the surface.
+    const AROUND: [(f32, f32); 8] = [
+        (1.0, 0.0),
+        (0.7, 0.7),
+        (0.0, 1.0),
+        (-0.7, 0.7),
+        (-1.0, 0.0),
+        (-0.7, -0.7),
+        (0.0, -1.0),
+        (0.7, -0.7),
+    ];
+    let texel = Look::Detailed.texel();
+    let [u, v] = face.dir.tangents();
+    let mut first = Vec3::ZERO;
+    first[face.dir.axis()] = float(face.plane);
+    first[u] = float(texel).mul_add(0.5, float(face.rect.min[0]));
+    first[v] = float(texel).mul_add(0.5, float(face.rect.min[1]));
+
+    // Places are whole texels apart, so each step looks at cells just as far apart.
+    let mut blocked = vec![0.0; index(width * height)];
+    for (reach, up, weight) in RINGS {
+        for (a, b) in AROUND {
+            let mut q = first + face.dir.step().as_vec3() * up;
             q[u] += a * reach;
             q[v] += b * reach;
-            if space.is_opaque(IVec3::new(cell(q.x), cell(q.y), cell(q.z))) {
-                blocked += weight / 8.0;
+            let mut start = q.floor().as_ivec3();
+            for row in blocked.chunks_exact_mut(index(width)) {
+                for (sum, filled) in row.iter_mut().zip(space.line(start, u, texel)) {
+                    *sum += if filled { weight / 8.0 } else { 0.0 };
+                }
+
+                start[v] += texel;
             }
         }
     }
 
-    byte(1.0 - blocked)
+    blocked
 }
 
 /// `share` (0 to 1) as a byte.

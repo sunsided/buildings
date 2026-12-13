@@ -1,5 +1,7 @@
 //! The viewer: look at a building from all sides, or walk through it.
 
+use std::sync::Arc;
+
 use game_toolkit::prelude::*;
 use glam::Vec3;
 
@@ -12,6 +14,7 @@ mod panel;
 mod stage;
 mod theme;
 mod weather;
+mod workshop;
 
 use camera::View;
 use options::Options;
@@ -70,7 +73,7 @@ struct App {
     /// What the user chose.
     options: Options,
     /// The building on display.
-    building: Building,
+    building: Arc<Building>,
     /// Its meshes.
     stage: Stage,
     /// Where one looks from.
@@ -83,8 +86,8 @@ struct App {
     smoothing: usize,
     /// For how long frames have been slow, in seconds. Runs down while they are not.
     slow: f32,
-    /// The last frame began a zone, so how long it took says nothing about drawing.
-    has_begun_zone: bool,
+    /// The last frame worked on meshes, so how long it took says nothing about drawing.
+    has_loaded: bool,
     /// What the canvas was last set up for.
     canvas: Option<Canvas>,
 }
@@ -92,7 +95,7 @@ struct App {
 impl Game for App {
     fn init(ctx: &mut Context) -> Result<Self> {
         let options = Options::from_start();
-        let building = Building::generate(options.spec);
+        let building = Arc::new(Building::generate(options.spec));
         let effect = ShaderEffect::with_params(
             &ctx.gfx,
             "dither",
@@ -108,7 +111,7 @@ impl Game for App {
             dither: ctx.gfx.add_post_effect(PostStage::Canvas, effect),
             smoothing: 0,
             slow: 0.0,
-            has_begun_zone: false,
+            has_loaded: false,
             canvas: None,
             options,
             building,
@@ -121,7 +124,7 @@ impl Game for App {
 
     fn update(&mut self, ctx: &mut Context, dt: f32) {
         // `dt` is the time the last frame took.
-        if !self.has_begun_zone {
+        if !self.has_loaded {
             self.watch_speed(dt);
         }
 
@@ -129,7 +132,7 @@ impl Game for App {
         self.view.update(ctx, &self.building, dt);
         let eye = Vec3::from(ctx.gfx.camera3d.eye);
         let walker = self.view.walker();
-        self.has_begun_zone = self.stage.load(&mut ctx.gfx, &self.building, walker, eye);
+        self.has_loaded = self.stage.load(&mut ctx.gfx, &self.building, walker, eye);
         self.stage.adapt(&self.building, self.view.walker(), dt);
         self.fit_canvas(&mut ctx.gfx);
     }
@@ -193,7 +196,7 @@ impl App {
             self.options.coarse = !detailed;
         }
         if self.options.spec != before.spec {
-            self.building = Building::generate(self.options.spec);
+            self.building = Arc::new(Building::generate(self.options.spec));
             self.view.move_to(&self.building);
         }
         if self.options.spec != before.spec || self.options.look != before.look {

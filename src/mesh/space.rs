@@ -41,6 +41,11 @@ impl Space {
             bounds,
             filled: vec![false; index(size.x) * index(size.y) * index(size.z)],
         };
+        let ground = IBox {
+            max: bounds.max.with_y(bounds.max.y.min(0)),
+            ..bounds
+        };
+        space.fill(&ground);
         for solid in building.index.touching(&bounds) {
             let solid = &building.solids[solid as usize];
             let part = solid.bounds.intersect(&bounds);
@@ -68,6 +73,18 @@ impl Space {
         let off = p - self.bounds.min;
 
         index(off.x) + index(size.x) * (index(off.y) + index(size.y) * index(off.z))
+    }
+
+    /// Whether the cell `p`, which lies within the bounds, is filled, then every `step`th after it
+    /// along `axis`. Going on beyond the bounds gives cells from elsewhere.
+    pub fn line(&self, p: IVec3, axis: usize, step: i32) -> impl Iterator<Item = bool> + '_ {
+        let size = self.bounds.size();
+        let stride = [1, size.x, size.x * size.y][axis] * step;
+
+        self.filled[self.place(p)..]
+            .iter()
+            .step_by(index(stride))
+            .copied()
     }
 
     /// Like [`Building::is_opaque`], for cells within the bounds.
