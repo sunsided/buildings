@@ -36,13 +36,15 @@ pub const LANE: f32 = 12.0;
 const DISTRICT: i32 = 4;
 
 /// What types stand together.
-const REGIONS: [&[Kind]; 6] = [
+const REGIONS: [&[Kind]; 8] = [
     &[Kind::Khrushchyovka, Kind::Brezhnevka, Kind::P44],
     &[Kind::Stalinka, Kind::Kommunalka, Kind::Khrushchyovka],
     &[Kind::Wbs70, Kind::P2, Kind::Qp64],
     &[Kind::Falowiec, Kind::Series119],
     &[Kind::TuffHouse, Kind::Series111],
     &[Kind::Danchi],
+    &[Kind::BeijingType2],
+    &[Kind::HdbSlab],
 ];
 
 /// Different buildings of one type and length. Few enough that all of them fit into memory: a walk

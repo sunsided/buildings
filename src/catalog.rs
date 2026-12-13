@@ -158,6 +158,8 @@ impl Design {
             Kind::TuffHouse => regional::tuff_house(spec.seed),
             Kind::Series111 => regional::series111(),
             Kind::Danchi => asia::danchi(),
+            Kind::BeijingType2 => asia::beijing_type2(),
+            Kind::HdbSlab => asia::hdb_slab(),
         }
     }
 

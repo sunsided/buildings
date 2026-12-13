@@ -35,11 +35,15 @@ pub enum Kind {
     Series111,
     /// Walk-up block of the Japan Housing Corporation's standard designs of 1967.
     Danchi,
+    /// The first standard design of Beijing: brick walk-ups of equal bays.
+    BeijingType2,
+    /// Long block of the Housing and Development Board, its flats in a row along open corridors.
+    HdbSlab,
 }
 
 impl Kind {
     /// Every type, in catalogue order.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::Khrushchyovka,
         Self::Brezhnevka,
         Self::Stalinka,
@@ -55,6 +59,8 @@ impl Kind {
         Self::TuffHouse,
         Self::Series111,
         Self::Danchi,
+        Self::BeijingType2,
+        Self::HdbSlab,
     ];
 
     /// The name people use for it.
@@ -76,6 +82,8 @@ impl Kind {
             Self::TuffHouse => "Tuff house",
             Self::Series111 => "Series 111",
             Self::Danchi => "Danchi",
+            Self::BeijingType2 => "Beijing Type 2",
+            Self::HdbSlab => "HDB slab",
         }
     }
 
@@ -98,6 +106,8 @@ impl Kind {
             Self::TuffHouse => "Volcanic stone, Armenia, around 1960",
             Self::Series111 => "Frame and panels, Armenia, from 1975",
             Self::Danchi => "Kodan type 67, Japan, from 1967",
+            Self::BeijingType2 => "Five equal bays, Beijing, 1955",
+            Self::HdbSlab => "Flats along a corridor, Singapore, from 1966",
         }
     }
 
@@ -119,6 +129,7 @@ impl Kind {
             Self::RingHouse => 26,
             Self::Falowiec => 5,
             Self::FrankfurterTor => 1,
+            Self::HdbSlab => 2,
             Self::Stalinka
             | Self::Kommunalka
             | Self::P44

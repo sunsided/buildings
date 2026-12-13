@@ -105,7 +105,7 @@ fn brown() -> Ramp {
 /// All colours that copies of a part can have, each once.
 #[must_use]
 pub fn ramps() -> Vec<Ramp> {
-    let walls: [&[Ramp]; 11] = [
+    let walls: [&[Ramp]; 12] = [
         &palette::WALLS,
         &palette::AGGREGATE,
         &palette::TILES_MOSCOW,
@@ -114,6 +114,7 @@ pub fn ramps() -> Vec<Ramp> {
         &palette::TENEMENT,
         &palette::WHITEWASH,
         &palette::DANCHI,
+        &palette::BEIJING,
         &palette::RIGA,
         &palette::TUFF,
         &palette::MEISSEN,

@@ -116,11 +116,15 @@ fn add_stair_opening(parts: &mut Parts, kind: OpeningKind, section: i32, storey:
     });
 }
 
-/// The door of a flat to the gallery, in the part of its hall along the facade.
-fn add_gallery_door(parts: &mut Parts, front: &Front, section: i32, storey: i32) {
-    let start = parts.section_start(section);
+/// The door of a flat to the gallery, in the middle of the part `run` of the facade.
+fn add_gallery_door(
+    parts: &mut Parts,
+    (front, run): (&Front, [i32; 2]),
+    section: i32,
+    storey: i32,
+) {
     let floor = parts.floor(storey);
-    let left = start + i32::midpoint(front.run[0], front.run[1]) - DOOR_WIDTH / 2;
+    let left = i32::midpoint(run[0], run[1]) - DOOR_WIDTH / 2;
     let x = [left, left + DOOR_WIDTH];
     let y = [floor, floor + DOOR_HEIGHT];
     let hall = parts.room(front.key, section, storey);
@@ -146,19 +150,38 @@ fn add_gallery_door(parts: &mut Parts, front: &Front, section: i32, storey: i32)
     parts.add(Material::Leaf, leaf, 1);
 }
 
+/// Splits the facade `run` of a living room into the space for its door to the gallery and the rest.
+/// The door comes last, in mirrored flats first.
+const fn beside_window([from, to]: [i32; 2], is_mirrored: bool) -> ([i32; 2], [i32; 2]) {
+    /// Width of a door with the wall on both sides of it, in units.
+    const SPACE: i32 = DOOR_WIDTH + 4;
+    if is_mirrored {
+        ([from, from + SPACE], [from + SPACE, to])
+    } else {
+        ([to - SPACE, to], [from, to - SPACE])
+    }
+}
+
 /// The openings of one room on one facade, with its balcony if it has one.
 fn add_room_openings(parts: &mut Parts, front: &Front, section: i32, storey: i32) {
     let (_, kind) = parts.design.section.room(front.key);
     if !kind.is_lit() {
         return;
     }
-    if parts.design.gallery.is_some() && kind == RoomKind::Hall {
-        add_gallery_door(parts, front, section, storey);
-        return;
+    let start = parts.section_start(section);
+    let mut run = front.run.map(|x| start + x);
+    let is_entered = parts.design.section.is_entered(front.key);
+    if parts.design.gallery.is_some() && !front.far && is_entered {
+        if kind == RoomKind::Hall {
+            add_gallery_door(parts, (front, run), section, storey);
+            return;
+        }
+
+        let (door, rest) = beside_window(run, front.key.is_lowercase());
+        add_gallery_door(parts, (front, door), section, storey);
+        run = rest;
     }
 
-    let start = parts.section_start(section);
-    let run = front.run.map(|x| start + x);
     let has_balcony =
         parts.design.section.balconies.contains(front.key) && storey >= parts.design.balconies_from;
     let seed = parts.seed(u32::from(front.key), section, storey);

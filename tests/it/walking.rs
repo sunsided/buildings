@@ -181,7 +181,9 @@ fn visit_along_gallery(building: &Building, stairs: &Stairs, mut walker: Walker,
     );
     go(&mut walker, building, Vec2::new(stairs.centre, -12.0));
     let mut visited = 0;
-    for door in doors_to(building, RoomKind::Hall, level) {
+    let plan = &building.design.section;
+    let halls = doors_to(building, RoomKind::Hall, level);
+    for door in halls.chain(doors_to(building, RoomKind::Living, level)) {
         let x = middle(&door.bounds).x;
         let mut guest = walker;
         go(&mut guest, building, Vec2::new(x, -12.0));
@@ -191,7 +193,8 @@ fn visit_along_gallery(building: &Building, stairs: &Stairs, mut walker: Walker,
         visited += 1;
     }
 
-    assert_eq!(visited, 10);
+    let flats = plan.legend.iter().map(|(_, flat, _)| *flat).max();
+    assert_eq!(Some(visited), flats);
 }
 
 #[test]

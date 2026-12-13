@@ -98,6 +98,17 @@ impl SectionPlan {
         (flat, kind)
     }
 
+    /// Whether one steps from the gallery of a house into the room drawn as `key`: the hall of a flat,
+    /// or its living room if it has none.
+    #[must_use]
+    pub fn is_entered(&self, key: char) -> bool {
+        let (flat, kind) = self.room(key);
+        let mut own = self.legend.iter().filter(|(_, f, _)| *f == flat);
+
+        kind == RoomKind::Hall
+            || kind == RoomKind::Living && own.all(|(.., k)| *k != RoomKind::Hall)
+    }
+
     /// The letter at a cell, `None` outside the plan.
     fn key(&self, col: i32, row: i32) -> Option<char> {
         let row = self.map.get(usize::try_from(row).ok()?)?;
@@ -228,7 +239,7 @@ fn partitions(plan: &SectionPlan, across: bool) -> Vec<Partition> {
 fn place_doors(plan: &SectionPlan, walls: &mut [Partition], landing: [i32; 2], gallery: bool) {
     let mut reached: BTreeSet<char> = BTreeSet::new();
     for &(key, _, kind) in &plan.legend {
-        if kind == RoomKind::Stair || gallery && kind == RoomKind::Hall {
+        if kind == RoomKind::Stair || gallery && plan.is_entered(key) {
             reached.insert(key);
         }
     }

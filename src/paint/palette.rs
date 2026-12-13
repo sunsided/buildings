@@ -202,6 +202,12 @@ pub const DANCHI: [Ramp; 3] = [
     Ramp::new([0x83_898d, 0x9c_a1a3, 0xb3_b6b5, 0xc5_c7c3, 0xd6_d6d0]),
 ];
 
+/// Brick of Beijing: grey or red.
+pub const BEIJING: [Ramp; 2] = [
+    Ramp::new([0x4f_5458, 0x66_6b6d, 0x7c_8080, 0x90_9391, 0xa6_a7a2]),
+    BRICK,
+];
+
 /// White and brown grit of Riga's estates.
 pub const RIGA: [Ramp; 3] = [
     Ramp::new([0x88_8984, 0xa3_a39c, 0xbb_bab1, 0xcd_cbc1, 0xde_dbd1]),
