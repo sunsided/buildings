@@ -21,10 +21,12 @@ use crate::walk::Walker;
 mod ground;
 mod lanterns;
 mod materials;
+mod specks;
 mod town;
 
 use lanterns::Lanterns;
 use materials::Materials;
+use specks::Specks;
 use town::Town;
 pub(super) use town::VIEW;
 
@@ -130,6 +132,8 @@ pub(super) struct Stage {
     site: [f32; 4],
     /// Street lanterns in front of the building on display.
     lanterns: Lanterns,
+    /// Dust in rooms, and insects around the lanterns.
+    specks: Specks,
     /// A cube to draw the sky on.
     sky: MeshId,
 }
@@ -158,6 +162,7 @@ impl Stage {
             ground: ground::mesh(gfx, building),
             site: site(building),
             lanterns: Lanterns::new(gfx, building),
+            specks: Specks::new(gfx),
             sky: sky_mesh(gfx),
         };
         stage.replace(building, look);
@@ -403,6 +408,15 @@ impl Stage {
         self.lanterns.lights(eye)
     }
 
+    /// Stir up the dust around a `walker` whose eye is at `eye`. There is none where no rooms are.
+    pub fn stir(&mut self, building: &Building, walker: Option<&Walker>, eye: Vec3) {
+        if walker.is_some() && self.open.is_some() {
+            self.specks.fill(building, eye);
+        } else {
+            self.specks.clear();
+        }
+    }
+
     /// Let the eye get used to the light where it is, over `dt` seconds.
     pub fn adapt(&mut self, building: &Building, walker: Option<&Walker>, dt: f32) {
         /// How long most of that takes, in seconds.
@@ -454,6 +468,9 @@ impl Stage {
         }
 
         self.lanterns.draw(painter);
+        self.specks.draw_dust(painter);
+        self.specks
+            .draw_insects(painter, &self.lanterns.lamps(eye.into()));
 
         if self.town.is_none() {
             // A touch below the floors at street level, which would flicker with it otherwise.

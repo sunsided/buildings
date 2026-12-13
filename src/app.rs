@@ -140,6 +140,7 @@ impl Game for App {
         let walker = self.view.walker();
         self.has_loaded = self.stage.load(&mut ctx.gfx, &self.building, walker, eye);
         self.stage.adapt(&self.building, self.view.walker(), dt);
+        self.stage.stir(&self.building, self.view.walker(), eye);
         self.fit_canvas(&mut ctx.gfx);
     }
 

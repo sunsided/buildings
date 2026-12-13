@@ -57,13 +57,18 @@ impl Lanterns {
         }
     }
 
-    /// The light of those nearest to `eye`.
-    pub fn lights(&self, eye: Vec3) -> Vec<PointLight> {
+    /// The lamps nearest to `eye`, and how bright each is, 0 to 1.
+    pub fn lamps(&self, eye: Vec3) -> Vec<(Vec3, f32)> {
         let [up, back] = LAMP;
         let lamp = Vec3::new(0.0, up - 0.25, back);
         let lamps = self.places.iter().map(|place| place.transform_point3(lamp));
 
         nearest(lamps.collect(), eye)
+    }
+
+    /// The light of those nearest to `eye`.
+    pub fn lights(&self, eye: Vec3) -> Vec<PointLight> {
+        self.lamps(eye)
             .into_iter()
             .map(|(lamp, share)| PointLight {
                 position: lamp.to_array(),
