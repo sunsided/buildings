@@ -1,19 +1,22 @@
 # Microdistrict
 
+> 🇺🇦 **Support Ukraine:** the first two building types here come from Kyiv, and homes like them are being destroyed by Russia's war. You can [donate through UNITED24](https://u24.gov.ua/donate), the official fundraising platform of Ukraine, or [read the stories of destroyed apartment buildings](https://u24.gov.ua/rebuild).
+
 A generator for socialist-era mass housing, and some of its relatives elsewhere, in pixel-art 3D. Pick a type and a house number (that's the seed), and you get a building with stairwells, lifts, flats and somebody's questionable balcony glazing, and you can walk through all of it. Or let it build an endless city of them and get lost between the blocks, preferably at night.
 
 **[Run it in the browser](https://sunsided.github.io/buildings/)**, or go [straight into the city at night](https://sunsided.github.io/buildings/?city=1&time=night). The download is about 5 MB.
 
-![An eleven-storey WBS 70 block in the city, with the control panel next to it](docs/pictures/wbs70.png)
+![A twelve-storey KT block from Kyiv, with the control panel next to it](docs/pictures/kt.png)
 
 ![A Khrushchyovka at night, seen from between two street lanterns](docs/pictures/night.png)
 
 ## What's in it
 
-There are 17 types so far:
+There are 19 types so far:
 
 | Region | Types |
 |---|---|
+| Ukraine | KT (111-161) and Khrushchivka (1-464), both as built in Kyiv |
 | Soviet Union | Khrushchyovka (1-464), Brezhnevka (1-515/9), Stalinka, Kommunalka, P-44, the ring house of Moscow |
 | East Germany | WBS 70, P2, QP 64, Frankfurter Tor |
 | Poland, Latvia, Armenia | Falowiec, Series 119, tuff house, Series 111 |
@@ -23,7 +26,7 @@ Every building comes new, worn or grimy, and in one of three finishes: painted p
 
 ## How true is it?
 
-It depends on the type. Some layouts follow dimensioned drawings, such as those of the danchi, the Beijing house and the HDB slab. For many others I only found storeys, years or the size of a panel, so their rooms follow what the type is known for and not a plan. The comments at the top of each file in [`src/catalog`](src/catalog) say which numbers have a source, with links, and which ones are estimated. If you have a real plan of one of these, an issue with a link to it is very welcome.
+It depends on the type. Some layouts follow dimensioned drawings, such as those of both Kyiv types, the danchi, the Beijing house and the HDB slab. For many others I only found storeys, years or the size of a panel, so their rooms follow what the type is known for and not a plan. The comments at the top of each file in [`src/catalog`](src/catalog) say which numbers have a source, with links, and which ones are estimated. If you have a real plan of one of these, an issue with a link to it is very welcome.
 
 The city itself is made up.
 
