@@ -1,17 +1,72 @@
-//! The building types: one submodule each, holding its dimensions, flat layouts and facade
-//! rules, with a note on where the numbers come from.
+//! The building types: their dimensions, flat layouts and facade rules, with a note on where the
+//! numbers come from.
 
+use crate::bend::Bend;
+use crate::noise;
+use crate::paint::palette::{Ramp, WALLS};
 use crate::plan::SectionPlan;
-use crate::spec::Kind;
-use crate::units::PER_METRE;
+use crate::spec::{Kind, Spec};
+use crate::units::{PER_METRE, float, id};
 
+mod gdr;
 mod khrushchyovka;
+mod layouts;
+mod regional;
+mod soviet;
+
+/// What covers the outer walls.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Cladding {
+    /// Concrete panels with sealed joints, gritty or whitewashed.
+    Panels,
+    /// Panels covered with small ceramic tiles.
+    Tiles,
+    /// Smooth plaster, with deep joints as of large stones on the lowest storeys.
+    Stucco,
+    /// Squared blocks of tuff.
+    Tuff,
+}
+
+/// What hangs on the facade where the plan asks for balconies.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Balcony {
+    /// A slab with a railing or a closed front.
+    Open,
+    /// Stacked between walls as high as the storey.
+    Loggia,
+}
+
+/// How the top of the facade ends.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Roof {
+    /// The roof slab sticks out.
+    Eaves,
+    /// The outer walls go on for so many units above the roof.
+    Parapet(i32),
+    /// Stepped mouldings and a low wall.
+    Cornice,
+}
+
+/// The line a building follows.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// A straight block.
+    Straight,
+    /// A closed circle around a yard on the entrance side.
+    Ring,
+    /// Gentle turns to alternating sides.
+    Wave,
+}
 
 /// The rules of one building type. Lengths are in units (see [`crate::units`]).
 #[derive(Clone, Debug)]
 pub struct Design {
-    /// The layout every section and storey repeats.
+    /// The layout of every storey, except where `ground` applies.
     pub section: SectionPlan,
+    /// Another layout for the ground floor, on the same grid.
+    pub ground: Option<SectionPlan>,
+    /// It applies to every so many sections.
+    pub ground_every: i32,
     /// Number of storeys.
     pub storeys: i32,
     /// Floor to floor. A multiple of 4, so both flights of a storey have whole steps.
@@ -22,23 +77,136 @@ pub struct Design {
     pub sill: i32,
     /// Window and balcony door head above the floor.
     pub head: i32,
+    /// What balconies are.
+    pub balcony: Balcony,
     /// How far balconies stick out.
     pub balcony_depth: i32,
     /// The lowest storey with balconies, counted from 0.
     pub balconies_from: i32,
+    /// The share of balconies that tenants have glazed, 0 to 1.
+    pub glazed: f32,
+    /// Width of the open galleries along the entrance side that lead to the flats, if there are
+    /// any. The stairs then start at the facade.
+    pub gallery: Option<i32>,
+    /// What covers the outer walls.
+    pub cladding: Cladding,
+    /// The colours they come in.
+    pub walls: &'static [Ramp],
+    /// How the top of the facade ends.
+    pub roof: Roof,
+    /// Frames around windows and a ledge above the lowest storeys.
+    pub mouldings: bool,
+    /// Every room is the home of another household.
+    pub shared_flats: bool,
+    /// The line the building follows.
+    pub shape: Shape,
 }
 
 impl Design {
-    /// The design of `kind`.
+    /// The design for `spec`.
     #[must_use]
-    pub fn of(kind: Kind) -> Self {
-        match kind {
+    pub fn of(spec: Spec) -> Self {
+        match spec.kind {
             Kind::Khrushchyovka => khrushchyovka::design(),
+            Kind::Brezhnevka => soviet::brezhnevka(),
+            Kind::Stalinka => soviet::stalinka(spec.seed),
+            Kind::Kommunalka => soviet::kommunalka(spec.seed),
+            Kind::P44 => soviet::p44(),
+            Kind::RingHouse => soviet::ring_house(),
+            Kind::Wbs70 => gdr::wbs70(spec.seed),
+            Kind::P2 => gdr::p2(),
+            Kind::Qp64 => gdr::qp64(),
+            Kind::Falowiec => regional::falowiec(),
+            Kind::Series119 => regional::series119(),
+            Kind::TuffHouse => regional::tuff_house(spec.seed),
+            Kind::Series111 => regional::series111(),
         }
     }
+
+    /// A panel block with `section`, to be adjusted by the types.
+    fn block(section: SectionPlan, storeys: i32) -> Self {
+        Self {
+            section,
+            ground: None,
+            ground_every: 1,
+            storeys,
+            storey_height: cm(275),
+            plinth: cm(88),
+            sill: cm(88),
+            head: cm(225),
+            balcony: Balcony::Open,
+            balcony_depth: cm(88),
+            balconies_from: 1,
+            glazed: 0.0,
+            gallery: None,
+            cladding: Cladding::Panels,
+            walls: &WALLS,
+            roof: Roof::Eaves,
+            mouldings: false,
+            shared_flats: false,
+            shape: Shape::Straight,
+        }
+    }
+
+    /// Whether the ground floor of `section` has the layout [`Self::ground`].
+    #[must_use]
+    pub const fn has_own_ground(&self, section: i32) -> bool {
+        self.ground.is_some() && section % self.ground_every == self.ground_every / 2
+    }
+
+    /// The layout of a storey.
+    #[must_use]
+    pub fn plan(&self, section: i32, storey: i32) -> &SectionPlan {
+        let ground = self.ground.as_ref();
+        ground
+            .filter(|_| storey == 0 && self.has_own_ground(section))
+            .unwrap_or(&self.section)
+    }
+
+    /// Place `sections` sections in the world.
+    #[must_use]
+    pub fn bend(&self, sections: i32) -> Bend {
+        let length = self.section.length();
+        let depth = self.section.depth();
+        let whole = length * sections;
+        match self.shape {
+            Shape::Straight => Bend::straight(whole, depth),
+            Shape::Ring => {
+                let lines = self.section.bends.iter();
+                let count = id(lines.len()).cast_signed() * sections;
+                let angle = -std::f32::consts::TAU / float(count);
+                let turns = joints(&self.section, sections).map(|(x, _)| (x, angle));
+
+                Bend::chain(&turns.chain([(whole, angle)]).collect::<Vec<_>>(), depth)
+            }
+            Shape::Wave => {
+                /// Turn at each joint, in radians.
+                const TURN: f32 = 0.052;
+                let turns = joints(&self.section, sections).map(|(x, section)| {
+                    let left = matches!(section % 4, 0 | 3);
+                    let angle = if left { TURN } else { -TURN };
+                    (x, if x == 0 { 0.0 } else { angle })
+                });
+
+                Bend::chain(&turns.chain([(whole, 0.0)]).collect::<Vec<_>>(), depth)
+            }
+        }
+    }
+}
+
+/// Every place where a building of `sections` sections may turn, with its section.
+fn joints(plan: &SectionPlan, sections: i32) -> impl Iterator<Item = (i32, i32)> + '_ {
+    let length = plan.length();
+
+    (0..sections).flat_map(move |s| plan.bends.iter().map(move |x| (s * length + x, s)))
 }
 
 /// `n` centimetres in units, rounded to the voxel grid.
 const fn cm(n: i32) -> i32 {
     (n * PER_METRE + 100) / 200 * 2
+}
+
+/// One of `options`, by the building's seed.
+fn choice(seed: u32, options: &[i32]) -> i32 {
+    noise::pick(noise::mix(seed, 70), options)
 }

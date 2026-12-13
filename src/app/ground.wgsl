@@ -1,6 +1,7 @@
 // The ground around a building: lawn, paths to the doors, a service road on the entrance side
 // and the street on the other. `params`: half the building's length and depth, the length of a
 // section, and where in it the door is. `color.a`: where the land has faded, in metres.
+// `data`: the place counted along and across the building from its middle, in metres.
 
 fn hash(p: vec2<f32>) -> f32 {
     var q = vec2<u32>(vec2<i32>(p) + vec2<i32>(65536));
@@ -37,11 +38,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let reach = max(fwidth(in.world.x), fwidth(in.world.z)) * 8.0;
     let grain = (hash(texel) - 0.5) * clamp(2.0 - reach, 0.0, 1.0);
 
-    let off = vec2<f32>(abs(p.x) - in.params.x, abs(p.y) - in.params.y);
+    // The same place as the building sees it, which may be bent.
+    let q = in.data.xy + p - in.world.xz;
+    let off = vec2<f32>(abs(q.x) - in.params.x, abs(q.y) - in.params.y);
     let beyond = max(off.x, off.y);
-    let door = abs(fract((p.x + in.params.x - in.params.w) / in.params.z + 0.5) - 0.5) * in.params.z;
-    let yard = -p.y - in.params.y;
-    let street = p.y - in.params.y;
+    let door = abs(fract((q.x + in.params.x - in.params.w) / in.params.z + 0.5) - 0.5) * in.params.z;
+    let yard = -q.y - in.params.y;
+    let street = q.y - in.params.y;
     let along = off.x < 12.0;
 
     let patches = blobs(p * 0.22) * 0.6 + blobs(p * 0.9) * 0.4;
@@ -63,7 +66,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let path = yard > 0.0 && yard < 7.0 && door < 1.2 && off.x < 0.0;
     if beyond < 0.9 || path {
         color = paving;
-        let joints = fract(p * 1.0) < vec2<f32>(0.125);
+        let joints = fract(q * 1.0) < vec2<f32>(0.125);
         if any(joints) { color *= 0.8; }
     }
     if along && yard > 6.8 && yard < 12.0 {
@@ -74,7 +77,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if street > 12.5 && street < 22.5 {
         color = asphalt;
         if street < 12.75 { color = paving * 1.15; }
-        if abs(street - 17.5) < 0.07 && fract(p.x / 6.0) < 0.5 {
+        if abs(street - 17.5) < 0.07 && fract(q.x / 6.0) < 0.5 {
             color = vec3<f32>(0.62, 0.62, 0.58);
         }
     }

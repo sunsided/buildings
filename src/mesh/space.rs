@@ -2,6 +2,7 @@
 
 use glam::IVec3;
 
+use super::Face;
 use crate::building::Building;
 use crate::solids::Opacity;
 use crate::units::{IBox, index};
@@ -15,6 +16,23 @@ pub(super) struct Space {
 }
 
 impl Space {
+    /// The cells around `faces`, up to `reach` away from them.
+    pub fn around(building: &Building, faces: &[Face], reach: i32) -> Self {
+        let boxes = faces.iter().map(|f| {
+            let mut bounds = IBox::new([f.plane; 2], [f.plane; 2], [f.plane; 2]);
+            for (i, axis) in f.dir.tangents().into_iter().enumerate() {
+                bounds.min[axis] = f.rect.min[i];
+                bounds.max[axis] = f.rect.max[i];
+            }
+
+            bounds
+        });
+        let all = boxes.reduce(|a, b| a.union(&b));
+        let nothing = IBox::new([0; 2], [0; 2], [0; 2]);
+
+        Self::new(building, all.map_or(nothing, |b| b.grown(reach)))
+    }
+
     /// The cells of `bounds` in `building`.
     pub fn new(building: &Building, bounds: IBox) -> Self {
         let size = bounds.size();

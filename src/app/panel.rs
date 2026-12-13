@@ -8,10 +8,12 @@ use super::options::Options;
 use super::theme;
 use super::weather::Weather;
 use crate::building::Building;
-use crate::spec::{Look, Spec};
+use crate::spec::{Kind, Look, Spec};
 use crate::thumbnail;
 
 mod widgets;
+
+use widgets::Turn;
 
 /// Distance from the window's edges.
 const MARGIN: f32 = 16.0;
@@ -22,7 +24,7 @@ const PADDING: f32 = 16.0;
 /// Height of the whitewashed part.
 const WALL: f32 = 206.0;
 /// Height of the painted part.
-const DADO: f32 = 294.0;
+const DADO: f32 = 334.0;
 /// Thickness of the line between them.
 const LINE: f32 = 4.0;
 /// Height of a row of controls.
@@ -34,6 +36,8 @@ pub(super) struct Panel {
     ui: Ui,
     /// The picture of the building on display.
     picture: Option<(Spec, egui::TextureHandle)>,
+    /// The register of all types is open.
+    register: bool,
 }
 
 impl Panel {
@@ -42,7 +46,11 @@ impl Panel {
         let ui = Ui::new(gfx)?;
         theme::install(&ui.ctx);
 
-        Ok(Self { ui, picture: None })
+        Ok(Self {
+            ui,
+            picture: None,
+            register: false,
+        })
     }
 
     /// How much of the window's left side the open panel covers, in window pixels.
@@ -55,20 +63,25 @@ impl Panel {
         self.ui.on_window_event(event)
     }
 
-    /// Draw the panel over the frame and apply what the user does with it.
+    /// Draw the panel over the frame and apply what the user does with it. Someone walking may be
+    /// in a lift, given by its storey.
     pub fn show(
         &mut self,
         gfx: &mut Graphics,
         frame: &mut Frame,
         options: &mut Options,
-        building: &Building,
+        (building, lift): (&Building, Option<i32>),
     ) {
         let picture = self.picture_of(building);
+        let register = &mut self.register;
         self.ui.run(gfx, frame, |ctx| {
             if options.walking {
-                show_hints(ctx);
+                show_hints(ctx, lift);
             } else if options.panel {
-                show_panel(ctx, options, &picture);
+                show_panel(ctx, options, &picture, register);
+                if *register {
+                    show_register(ctx, options, register);
+                }
             } else {
                 show_tab(ctx, options);
             }
@@ -112,13 +125,18 @@ fn area(
 }
 
 /// The open panel.
-fn show_panel(ctx: &egui::Context, options: &mut Options, picture: &egui::TextureHandle) {
+fn show_panel(
+    ctx: &egui::Context,
+    options: &mut Options,
+    picture: &egui::TextureHandle,
+    register: &mut bool,
+) {
     area(ctx, "panel", Align2::LEFT_TOP, Vec2::splat(MARGIN), |ui| {
         let size = vec2(WIDTH, WALL + LINE + DADO);
         let (rect, _) = ui.allocate_exact_size(size, Sense::click_and_drag());
         let [wall, dado] = widgets::backdrop(ui, rect, WALL, LINE);
         show_building(ui, wall.shrink(PADDING), options, picture, wall.bottom());
-        show_controls(ui, dado.shrink(PADDING), options);
+        show_controls(ui, dado.shrink(PADDING), options, register);
     });
 }
 
@@ -154,32 +172,80 @@ fn show_building(
         .image(picture.id(), target, whole, egui::Color32::WHITE);
 }
 
+/// The register of all types beside the panel. A choice closes it.
+fn show_register(ctx: &egui::Context, options: &mut Options, open: &mut bool) {
+    /// Where each part of the register starts, with its heading.
+    const PARTS: [(usize, &str); 3] = [(0, "Soviet Union"), (6, "East Germany"), (9, "Elsewhere")];
+    /// Width of the register.
+    const BOARD: f32 = 344.0;
+    let offset = vec2(MARGIN + WIDTH + 12.0, MARGIN);
+    area(ctx, "register", Align2::LEFT_TOP, offset, |ui| {
+        let entries = Kind::ALL.map(|kind| {
+            let origin = kind.origin();
+            (
+                kind.name(),
+                origin.rsplit_once(", ").map_or(origin, |o| o.1),
+            )
+        });
+        let height = widgets::register_height(entries.len(), PARTS.len());
+        let (rect, _) = ui.allocate_exact_size(vec2(BOARD, height), Sense::click());
+        let chosen = Kind::ALL.iter().position(|k| *k == options.spec.kind);
+        let choice = widgets::register(ui, rect, &PARTS, &entries, chosen.unwrap_or(0));
+        if let Some(i) = choice {
+            choose(options, Kind::ALL[i]);
+            *open = false;
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            *open = false;
+        }
+    });
+}
+
+/// Switch to a building of `kind` with its usual number of stairwells.
+const fn choose(options: &mut Options, kind: Kind) {
+    options.spec = Spec::usual(kind, options.spec.seed);
+}
+
 /// The lower part: everything one can set.
-fn show_controls(ui: &mut egui::Ui, rect: Rect, options: &mut Options) {
+fn show_controls(ui: &mut egui::Ui, rect: Rect, options: &mut Options, register: &mut bool) {
     let row = |i: f32| {
         let top = rect.top() + i * (ROW + 10.0);
         Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), ROW))
     };
 
-    let control = widgets::label(ui, row(0.0), "Stairwells");
-    options.spec.sections =
-        widgets::stepper(ui, control, "Stairwells", options.spec.sections, 1..=8);
+    let control = widgets::label(ui, row(0.0), "Type");
+    let kind = options.spec.kind;
+    let at = Kind::ALL.iter().position(|k| *k == kind).unwrap_or(0);
+    match widgets::chooser(ui, control, "Type", kind.name(), *register) {
+        Some(Turn::Back) => choose(
+            options,
+            Kind::ALL[(at + Kind::ALL.len() - 1) % Kind::ALL.len()],
+        ),
+        Some(Turn::On) => choose(options, Kind::ALL[(at + 1) % Kind::ALL.len()]),
+        Some(Turn::List) => *register = !*register,
+        None => {}
+    }
 
-    let control = widgets::label(ui, row(1.0), "Finish");
+    let control = widgets::label(ui, row(1.0), "Stairwells");
+    let range = options.spec.kind.sections();
+    options.spec.sections =
+        widgets::stepper(ui, control, "Stairwells", options.spec.sections, range);
+
+    let control = widgets::label(ui, row(2.0), "Finish");
     let names = Look::ALL.map(Look::name);
     let chosen = Look::ALL.iter().position(|l| *l == options.look);
     options.look = Look::ALL[widgets::switch(ui, control, "Finish", names, chosen.unwrap_or(0))];
 
-    let control = widgets::label(ui, row(2.0), "Picture");
+    let control = widgets::label(ui, row(3.0), "Picture");
     let chosen = usize::from(!options.coarse);
     options.coarse = widgets::switch(ui, control, "Picture", ["Coarse", "Fine"], chosen) == 0;
 
-    let control = widgets::label(ui, row(3.0), "Weather");
+    let control = widgets::label(ui, row(4.0), "Weather");
     let names = Weather::ALL.map(Weather::name);
     let chosen = usize::from(options.weather == Weather::Clear);
     options.weather = Weather::ALL[widgets::switch(ui, control, "Weather", names, chosen)];
 
-    let control = widgets::label(ui, row(4.0), "Sun");
+    let control = widgets::label(ui, row(5.0), "Sun");
     widgets::sun(ui, control, &mut options.sun);
 
     let button = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 44.0), rect.max);
@@ -199,8 +265,8 @@ fn show_tab(ctx: &egui::Context, options: &mut Options) {
     });
 }
 
-/// The keys for walking, at the bottom of the window.
-fn show_hints(ctx: &egui::Context) {
+/// The keys for walking, or for the lift one is in, at the bottom of the window.
+fn show_hints(ctx: &egui::Context, lift: Option<i32>) {
     const HINTS: [(&str, &str); 4] = [
         ("W A S D", "walk"),
         ("Shift", "run"),
@@ -214,7 +280,14 @@ fn show_hints(ctx: &egui::Context) {
         vec2(0.0, -MARGIN),
         |ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(372.0, 34.0), Sense::hover());
-            widgets::key_hints(ui, rect, &HINTS);
+            let Some(storey) = lift else {
+                widgets::key_hints(ui, rect, &HINTS);
+                return;
+            };
+
+            let storey = format!("storey {}", storey + 1);
+            let hints = [("E", "up"), ("Q", "down"), ("Lift", storey.as_str())];
+            widgets::key_hints(ui, rect, &hints);
         },
     );
 }

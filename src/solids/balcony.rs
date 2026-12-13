@@ -1,0 +1,131 @@
+//! What sticks out of the facade to stand on: balconies, loggias and galleries.
+
+use crate::building::Parts;
+use crate::catalog::Balcony;
+use crate::noise;
+use crate::solids::Material;
+use crate::units::IBox;
+
+/// Height of balcony fronts, in units.
+const PARAPET: i32 = 16;
+/// Height of the panes tenants put on top of them, in units.
+const PANES: i32 = 20;
+/// Thickness of the walls beside a loggia, in units.
+const SIDE: i32 = 2;
+
+/// The balcony of the room behind `x` at `storey`.
+pub(super) fn add(parts: &mut Parts, far: bool, x: [i32; 2], storey: i32, seed: u32) {
+    let floor = parts.floor(storey);
+    let depth = parts.design.balcony_depth;
+    let slab = parts.outside(far, x, [floor - 2, floor], [0, depth]);
+    parts.add(Material::Concrete, slab, seed);
+
+    let is_glazed = noise::chance(noise::mix(seed, 7), parts.design.glazed);
+    let material = if is_glazed || noise::chance(noise::mix(seed, 3), 0.6) {
+        Material::BalconySheet
+    } else {
+        Material::Bars
+    };
+    match parts.design.balcony {
+        Balcony::Open => add_open(parts, (far, x, floor), (material, is_glazed), seed),
+        Balcony::Loggia => add_loggia(parts, (far, x, storey), (material, is_glazed), seed),
+    }
+}
+
+/// Front and sides of a balcony that hangs free, and the box tenants made of it if it is glazed.
+fn add_open(
+    parts: &mut Parts,
+    (far, x, floor): (bool, [i32; 2], i32),
+    (material, is_glazed): (Material, bool),
+    seed: u32,
+) {
+    let depth = parts.design.balcony_depth;
+    let y = [floor, floor + PARAPET];
+    let front = parts.outside(far, x, y, [depth - 1, depth]);
+    parts.add(material, front, seed);
+    for side in [[x[0], x[0] + 1], [x[1] - 1, x[1]]] {
+        let bounds = parts.outside(far, side, y, [0, depth - 1]);
+        parts.add(material, bounds, seed);
+    }
+
+    if !is_glazed {
+        return;
+    }
+
+    let y = [y[1], y[1] + PANES];
+    for side in [[x[0], x[0] + 1], [x[1] - 1, x[1]]] {
+        let bounds = parts.outside(far, side, y, [0, depth - 1]);
+        parts.add(material, bounds, seed);
+    }
+    let panes = parts.outside(far, x, y, [depth - 1, depth]);
+    parts.add(Material::Window, panes, seed);
+    let cover = parts.outside(far, x, [y[1], y[1] + 1], [0, depth]);
+    parts.add(Material::Metal, cover, seed);
+}
+
+/// Front, side walls and, on the last storey, the cover of a loggia.
+fn add_loggia(
+    parts: &mut Parts,
+    (far, x, storey): (bool, [i32; 2], i32),
+    (material, is_glazed): (Material, bool),
+    seed: u32,
+) {
+    let depth = parts.design.balcony_depth;
+    let [floor, next] = [0, 1].map(|s| parts.floor(storey + s));
+    let foot = if storey == 0 { 0 } else { floor };
+    for side in [[x[0], x[0] + SIDE], [x[1] - SIDE, x[1]]] {
+        let wall = parts.outside(far, side, [foot, next - 2], [0, depth]);
+        parts.add(Material::Concrete, wall, 0);
+    }
+    if storey + 1 == parts.design.storeys {
+        let cover = parts.outside(far, x, [next - 2, next], [0, depth]);
+        parts.add(Material::Concrete, cover, 0);
+    }
+
+    let between = [x[0] + SIDE, x[1] - SIDE];
+    let front = [depth - 1, depth];
+    let parapet = parts.outside(far, between, [floor, floor + PARAPET], front);
+    parts.add(material, parapet, seed);
+    if is_glazed {
+        let panes = parts.outside(far, between, [floor + PARAPET, next - 2], front);
+        parts.add(Material::Window, panes, seed);
+    }
+}
+
+/// The open galleries of all storeys along the entrance side, `depth` deep. The lowest is a step
+/// above the street, the last has a cover.
+pub(super) fn add_galleries(parts: &mut Parts, depth: i32) {
+    let x = [0, parts.length()];
+    let storeys = parts.design.storeys;
+    let ground = IBox::new(x, [0, parts.floor(0)], [-depth, 0]);
+    parts.add(Material::Concrete, ground, 0);
+    for storey in 1..=storeys {
+        let floor = parts.floor(storey);
+        let slab = IBox::new(x, [floor - 2, floor], [-depth, 0]);
+        parts.add(Material::Concrete, slab, 0);
+        if storey < storeys {
+            add_parapet(parts, x, floor, depth);
+        }
+    }
+
+    for section in 0..=parts.spec.sections {
+        let edge = parts.section_start(section);
+        let post = edge.clamp(SIDE, x[1] - SIDE);
+        for storey in 0..storeys {
+            let y = [parts.floor(storey), parts.floor(storey + 1) - 2];
+            let post = IBox::new([post - SIDE, post + SIDE], y, [-depth, 4 - depth]);
+            parts.add(Material::Concrete, post, 0);
+        }
+    }
+}
+
+/// The closed front and ends of a gallery at `floor`.
+fn add_parapet(parts: &mut Parts, x: [i32; 2], floor: i32, depth: i32) {
+    let y = [floor, floor + PARAPET + 2];
+    let front = IBox::new(x, y, [-depth, SIDE - depth]);
+    parts.add(Material::Concrete, front, 0);
+    for end in [[x[0], x[0] + SIDE], [x[1] - SIDE, x[1]]] {
+        let bounds = IBox::new(end, y, [SIDE - depth, 0]);
+        parts.add(Material::Concrete, bounds, 0);
+    }
+}

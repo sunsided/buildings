@@ -1,8 +1,9 @@
 //! Floors and inner walls of the flats, with open doors.
 
 use crate::building::{Door, Parts};
-use crate::plan::{self, DOOR_HEIGHT, DOOR_WIDTH, INNER, OUTER, Partition, RoomKind};
-use crate::solids::Material;
+use crate::noise;
+use crate::plan::{DOOR_HEIGHT, DOOR_WIDTH, INNER, OUTER, Partition, RoomKind};
+use crate::solids::{Material, stairs};
 use crate::units::{IBox, Rect};
 
 /// Build all storeys of all sections.
@@ -12,29 +13,43 @@ pub fn build(parts: &mut Parts) {
             add_slab(parts, section, storey);
         }
 
-        for wall in parts.layout.partitions.clone() {
-            for storey in 0..parts.design.storeys {
+        let own_ground = parts.design.has_own_ground(section);
+        for wall in parts.layout(section, 1).partitions.clone() {
+            for storey in i32::from(own_ground)..parts.design.storeys {
                 add_partition(parts, &wall, section, storey);
+            }
+        }
+
+        if own_ground {
+            for wall in parts.layout(section, 0).partitions.clone() {
+                add_partition(parts, &wall, section, 0);
             }
         }
     }
 }
 
-/// The slab below `storey` (the ceiling of the last one for the top), open at the stairwell.
+/// The slab below `storey` (the ceiling of the last one for the top), open at the stairwell and
+/// above what leads in from the street.
 fn add_slab(parts: &mut Parts, section: i32, storey: i32) {
     let start = parts.section_start(section);
     let floor = parts.floor(storey);
-    let [from, to] = parts.stairwell();
+    let [[from, to], depth] = parts.stairwell();
     let slab = Rect {
         min: [start, OUTER],
         max: [parts.section_start(section + 1), parts.depth() - OUTER],
     };
-    let well = Rect {
-        min: [start + from + INNER, OUTER],
-        max: [start + to, plan::reach(&parts.design.section, 'S')],
-    };
-    let hole = (storey < parts.design.storeys).then_some(well);
-    for piece in slab.without(hole.iter()) {
+    let mut holes = Vec::new();
+    if storey < parts.design.storeys {
+        holes.push(Rect {
+            min: [start + from + INNER, stairs::front(depth)],
+            max: [start + to, depth[1]],
+        });
+    }
+    if storey == 0 {
+        holes.extend(parts.ways_in(section));
+    }
+
+    for piece in slab.without(holes.iter()) {
         let [x, z] = [0, 1].map(|axis| [piece.min[axis], piece.max[axis]]);
         parts.add(Material::Inner, IBox::new(x, [floor - INNER, floor], z), 0);
     }
@@ -43,7 +58,7 @@ fn add_slab(parts: &mut Parts, section: i32, storey: i32) {
 /// One wall of one storey, with its door.
 fn add_partition(parts: &mut Parts, wall: &Partition, section: i32, storey: i32) {
     // The outermost wall of the first section is the gable.
-    if wall.sides[0].is_none() && section == 0 {
+    if wall.sides[0].is_none() && section == 0 && !parts.is_closed() {
         return;
     }
 
@@ -69,6 +84,13 @@ fn add_partition(parts: &mut Parts, wall: &Partition, section: i32, storey: i32)
         let [along, y] = [0, 1].map(|axis| [piece.min[axis], piece.max[axis]]);
         let bounds = place(parts, wall, section, along, y, [0, INNER]);
         parts.add(Material::Inner, bounds, 0);
+        if wall.sides[0].is_none() && section == 0 {
+            // The last section of a ring looks at the same wall from the other end.
+            let mut again = bounds;
+            again.min.x += parts.length();
+            again.max.x += parts.length();
+            parts.add(Material::Inner, again, 0);
+        }
     }
 
     if let Some(door) = wall.door {
@@ -111,10 +133,14 @@ fn add_door(parts: &mut Parts, wall: &Partition, door: [i32; 2], section: i32, s
     let floor = parts.floor(storey);
     let y = [floor, floor + DOOR_HEIGHT];
     let bounds = place(parts, wall, section, door, y, [0, INNER]);
-    let rooms = [before, after].map(|key| parts.room(key, section, storey));
+    let rooms = [before, after].map(|key| Some(parts.room(key, section, storey)));
     parts.doors.push(Door { rooms, bounds });
 
     let kinds = [before, after].map(|key| parts.design.section.room(key).1);
+    if kinds.contains(&RoomKind::Lift) {
+        return;
+    }
+
     let opens_back = match kinds {
         [RoomKind::Stair, _] => false,
         [_, RoomKind::Stair] => true,
@@ -138,4 +164,44 @@ fn add_door(parts: &mut Parts, wall: &Partition, door: [i32; 2], section: i32, s
     );
     let outer_door = kinds.contains(&RoomKind::Stair);
     parts.add(Material::Leaf, bounds, u32::from(outer_door));
+
+    if outer_door && parts.design.shared_flats {
+        add_bells(parts, &bounds, if opens_back { 1 } else { -1 });
+    }
+}
+
+/// One doorbell per household beside the flat door whose open leaf is `leaf`, on the landing,
+/// which lies `towards` that way along the axis of the leaf.
+fn add_bells(parts: &mut Parts, leaf: &IBox, towards: i32) {
+    /// The bells beside each other, then above each other.
+    const GRID: [i32; 2] = [2, 3];
+    let size = leaf.size();
+    let along_x = size.x < size.z;
+    let axis = if along_x { 2 } else { 0 };
+    let wall = if towards > 0 {
+        leaf.max[axis] + INNER
+    } else {
+        leaf.min[axis] - INNER
+    };
+    let out = if towards > 0 {
+        [wall, wall + 1]
+    } else {
+        [wall - 1, wall]
+    };
+    let door_seed = noise::at(parts.spec.seed, leaf.min);
+    let edge = if along_x { leaf.min.x } else { leaf.min.z } + DOOR_WIDTH;
+    for column in 0..GRID[0] {
+        for row in 0..GRID[1] {
+            let at = edge + column * 2;
+            let y = leaf.min.y + 20 + row * 3;
+            let (x, z) = if along_x {
+                ([at, at + 1], out)
+            } else {
+                (out, [at, at + 1])
+            };
+            // Each household brought its own.
+            let own = noise::mix(door_seed, (column * GRID[1] + row).cast_unsigned());
+            parts.add(Material::Wood, IBox::new(x, [y, y + 2], z), own);
+        }
+    }
 }

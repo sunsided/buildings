@@ -1,23 +1,84 @@
 //! The flat roof and what stands on it.
 
 use crate::building::Parts;
+use crate::catalog::Roof;
 use crate::noise;
+use crate::plan::OUTER;
 use crate::solids::Material;
 use crate::units::IBox;
 
 /// How far the eaves stick out, in units.
 const EAVES: i32 = 6;
 
-/// Build the roof slab, shafts and aerials.
+/// Build the roof slab, its edge, shafts and aerials.
 pub fn build(parts: &mut Parts) {
     let top = parts.floor(parts.design.storeys);
-    let x = [-4, parts.length() + 4];
-    let z = [-EAVES, parts.depth() + EAVES];
-    parts.add(Material::Roof, IBox::new(x, [top, top + 2], z), 0);
+    match parts.design.roof {
+        Roof::Eaves => {
+            let x = [-4, parts.length() + 4];
+            let z = [-EAVES, parts.depth() + EAVES];
+            parts.add(Material::Roof, IBox::new(x, [top, top + 2], z), 0);
+        }
+        Roof::Parapet(height) => {
+            add_sunk_roof(parts, top);
+            add_rim(
+                parts,
+                Material::Metal,
+                [top + height, top + height + 1],
+                [-OUTER, 1],
+            );
+        }
+        Roof::Cornice => {
+            add_sunk_roof(parts, top);
+            for (y, out) in [
+                ([top - 6, top - 4], 2),
+                ([top - 4, top - 2], 4),
+                ([top - 2, top + 2], 8),
+                ([top + 2, top + 10], -1),
+                ([top + 10, top + 12], 1),
+            ] {
+                let within = if y[0] < top { 0 } else { -OUTER };
+                add_rim(parts, Material::Moulding, y, [within, out]);
+            }
+        }
+    }
 
     for section in 0..parts.spec.sections {
         add_shafts(parts, section, top + 2);
         add_aerial(parts, section, top + 2);
+    }
+}
+
+/// A roof slab between the outer walls.
+fn add_sunk_roof(parts: &mut Parts, top: i32) {
+    let [x, z] = [
+        [OUTER, parts.length() - OUTER],
+        [OUTER, parts.depth() - OUTER],
+    ];
+    let x = if parts.is_closed() {
+        [0, parts.length()]
+    } else {
+        x
+    };
+    parts.add(Material::Roof, IBox::new(x, [top, top + 2], z), 0);
+}
+
+/// A band around the building, reaching `out` units out of the facades. A closed one has no ends.
+fn add_rim(parts: &mut Parts, material: Material, y: [i32; 2], out: [i32; 2]) {
+    let reach = if parts.is_closed() { 0 } else { out[1] };
+    let x = [-reach, parts.length() + reach];
+    for far in [false, true] {
+        let bounds = parts.outside(far, x, y, out);
+        parts.add(material, bounds, 0);
+    }
+    if parts.is_closed() {
+        return;
+    }
+
+    let z = [-out[0], parts.depth() + out[0]];
+    let length = parts.length();
+    for x in [[-out[1], -out[0]], [length + out[0], length + out[1]]] {
+        parts.add(material, IBox::new(x, y, z), 0);
     }
 }
 

@@ -1,12 +1,23 @@
 //! The outside: panels and their joints, plinth, balconies, roof.
 
-use super::palette::{self, ENAMELS, Rgb, WALLS};
-use super::{Rgba, Texel};
+use super::palette::{self, ENAMELS, Rgb};
+use super::{Rgba, Texel, cladding};
+use crate::catalog::{Cladding, Roof};
 use crate::noise;
 use crate::units::{Dir, IBox, Rect};
 
-/// The outer wall: concrete panels one bay wide and one storey high, with sealed joints.
+/// The outer wall, as its cladding has it.
 pub(super) fn wall(t: &Texel) -> Rgb {
+    match t.building.design.cladding {
+        Cladding::Panels => panels(t),
+        Cladding::Tiles => cladding::tiles(t),
+        Cladding::Stucco => cladding::stucco(t),
+        Cladding::Tuff => cladding::tuff(t),
+    }
+}
+
+/// Concrete panels one bay wide and one storey high, with sealed joints.
+fn panels(t: &Texel) -> Rgb {
     let ramp = wall_paint(t);
     let panel = Panel::of(t);
     // Panels were cast on different days.
@@ -28,7 +39,10 @@ pub(super) fn wall(t: &Texel) -> Rgb {
 
 /// What the panels of this building are covered with.
 pub(super) fn wall_paint(t: &Texel) -> palette::Ramp {
-    noise::pick(noise::mix(t.building.spec.seed, 30), &WALLS)
+    noise::pick(
+        noise::mix(t.building.spec.seed, 30),
+        t.building.design.walls,
+    )
 }
 
 /// The panel `t` is on, from joint to joint.
@@ -37,7 +51,7 @@ pub(super) fn panel_frame(t: &Texel) -> Rect {
     let design = &t.building.design;
     let section = &design.section;
     let gable = t.dir.axis() == 0;
-    let widths = if gable { section.rows } else { section.cols };
+    let widths = if gable { &section.rows } else { &section.cols };
     let length: i32 = widths.iter().sum();
     let start = along.div_euclid(length) * length;
     let (mut from, mut to, mut line) = (start, start + length, start);
@@ -61,7 +75,11 @@ pub(super) fn panel_frame(t: &Texel) -> Rect {
     let storey = storey.min(design.storeys - 1);
     let bottom = base + storey * design.storey_height;
     let top = if last {
-        t.building.top()
+        let rise = match design.roof {
+            Roof::Parapet(height) => height,
+            Roof::Eaves | Roof::Cornice => 0,
+        };
+        t.building.top() + rise
     } else {
         bottom + design.storey_height
     };
@@ -73,28 +91,28 @@ pub(super) fn panel_frame(t: &Texel) -> Rect {
 }
 
 /// The place of a texel within the panels of a wall.
-struct Panel {
+pub(super) struct Panel {
     /// Which panel along the wall.
-    bay: i32,
+    pub bay: i32,
     /// Which storey, 0 below the first joint.
-    storey: i32,
+    pub storey: i32,
     /// On the sealed joint between panels.
-    joint: bool,
+    pub joint: bool,
     /// Right below or beside a joint, where panels are chipped and shaded.
-    edge: bool,
+    pub edge: bool,
 }
 
 impl Panel {
     /// Locate `t`.
-    fn of(t: &Texel) -> Self {
+    pub fn of(t: &Texel) -> Self {
         let [along, up] = t.at();
         let design = &t.building.design;
         let section = &design.section;
         let gable = t.dir.axis() == 0;
         let (widths, length) = if gable {
-            (section.rows, section.depth())
+            (&section.rows, section.depth())
         } else {
-            (section.cols, section.length())
+            (&section.cols, section.length())
         };
         let repeat = along.div_euclid(length);
         let within = along.rem_euclid(length);

@@ -5,8 +5,6 @@
 
 use std::collections::BTreeSet;
 
-use crate::units::index;
-
 /// Thickness of inner walls and floor slabs, in units.
 pub const INNER: i32 = 2;
 /// Thickness of the outer walls, in units.
@@ -31,6 +29,12 @@ pub enum RoomKind {
     Kitchen,
     /// Bath and toilet.
     Bath,
+    /// Kitchen in the middle of the house, without a window.
+    InnerKitchen,
+    /// The cabin of a lift, waiting at every storey.
+    Lift,
+    /// A way through the house on the ground floor, open at both ends.
+    Passage,
 }
 
 impl RoomKind {
@@ -38,21 +42,32 @@ impl RoomKind {
     const fn leads_on(self) -> bool {
         matches!(self, Self::Hall | Self::Living)
     }
+
+    /// Whether it can have a window.
+    #[must_use]
+    pub const fn is_lit(self) -> bool {
+        !matches!(
+            self,
+            Self::Stair | Self::InnerKitchen | Self::Lift | Self::Passage
+        )
+    }
 }
 
 /// The drawing of one section: the part of a building around one stairwell.
 #[derive(Clone, Debug)]
 pub struct SectionPlan {
     /// Column widths in units, along the building. Even.
-    pub cols: &'static [i32],
+    pub cols: Vec<i32>,
     /// Row depths in units, from the entrance side. Even.
-    pub rows: &'static [i32],
+    pub rows: Vec<i32>,
     /// One string per row, one letter per column.
-    pub map: &'static [&'static str],
+    pub map: Vec<String>,
     /// What each letter means: the flat on the landing (0 for shared space) and the room kind.
-    pub legend: &'static [(char, u8, RoomKind)],
+    pub legend: Vec<(char, u8, RoomKind)>,
     /// Letters of rooms with a balcony.
-    pub balconies: &'static str,
+    pub balconies: String,
+    /// Grid lines between columns where a curved building turns.
+    pub bends: Vec<i32>,
 }
 
 impl SectionPlan {
@@ -139,12 +154,12 @@ pub struct Layout {
 
 impl Layout {
     /// Derive the layout of `plan`. Flat doors open onto the landing, the part of the stairwell
-    /// from `landing` (a depth in units) on.
+    /// within the depths `landing`, or onto a `gallery` outside.
     #[must_use]
-    pub fn new(plan: &SectionPlan, landing: i32) -> Self {
+    pub fn new(plan: &SectionPlan, landing: [i32; 2], gallery: bool) -> Self {
         let mut partitions = partitions(plan, true);
         partitions.extend(partitions_along(plan));
-        place_doors(plan, &mut partitions, landing);
+        place_doors(plan, &mut partitions, landing, gallery);
 
         Self {
             partitions,
@@ -162,9 +177,15 @@ fn partitions_along(plan: &SectionPlan) -> Vec<Partition> {
 /// The walls in one direction, joined where the same two rooms meet in consecutive cells.
 fn partitions(plan: &SectionPlan, across: bool) -> Vec<Partition> {
     let (lines, steps) = if across {
-        (SectionPlan::lines(plan.cols), SectionPlan::lines(plan.rows))
+        (
+            SectionPlan::lines(&plan.cols),
+            SectionPlan::lines(&plan.rows),
+        )
     } else {
-        (SectionPlan::lines(plan.rows), SectionPlan::lines(plan.cols))
+        (
+            SectionPlan::lines(&plan.rows),
+            SectionPlan::lines(&plan.cols),
+        )
     };
     let key = |line: i32, step: i32| {
         if across {
@@ -204,10 +225,10 @@ fn partitions(plan: &SectionPlan, across: bool) -> Vec<Partition> {
 
 /// Give every flat a door to the landing and connect all its rooms: from the hall where they
 /// touch it, else through a room that leads on.
-fn place_doors(plan: &SectionPlan, walls: &mut [Partition], landing: i32) {
+fn place_doors(plan: &SectionPlan, walls: &mut [Partition], landing: [i32; 2], gallery: bool) {
     let mut reached: BTreeSet<char> = BTreeSet::new();
-    for &(key, _, kind) in plan.legend {
-        if kind == RoomKind::Stair {
+    for &(key, _, kind) in &plan.legend {
+        if kind == RoomKind::Stair || gallery && kind == RoomKind::Hall {
             reached.insert(key);
         }
     }
@@ -223,7 +244,7 @@ fn place_doors(plan: &SectionPlan, walls: &mut [Partition], landing: i32) {
 fn next_door(
     plan: &SectionPlan,
     walls: &[Partition],
-    landing: i32,
+    landing: [i32; 2],
     reached: &BTreeSet<char>,
 ) -> Option<(usize, [i32; 2], char)> {
     let options = walls.iter().enumerate().filter_map(|(i, wall)| {
@@ -251,7 +272,7 @@ fn door_rank(plan: &SectionPlan, from: char, to: char) -> Option<u8> {
     let (from_flat, from_kind) = plan.room(from);
     let (to_flat, to_kind) = plan.room(to);
     match from_kind {
-        RoomKind::Stair => (to_kind == RoomKind::Hall).then_some(0),
+        RoomKind::Stair => matches!(to_kind, RoomKind::Hall | RoomKind::Lift).then_some(0),
         _ if from_flat != to_flat || !from_kind.leads_on() => None,
         RoomKind::Hall => Some(1),
         _ => Some(2),
@@ -260,10 +281,10 @@ fn door_rank(plan: &SectionPlan, from: char, to: char) -> Option<u8> {
 
 /// Where a door fits into `wall`, next to its near end so the rest of the wall stays free.
 /// From a stairwell it has to be on the landing.
-fn door_extent(wall: &Partition, from: RoomKind, landing: i32) -> Option<[i32; 2]> {
+fn door_extent(wall: &Partition, from: RoomKind, landing: [i32; 2]) -> Option<[i32; 2]> {
     let mut clear = [wall.span[0] + INNER, wall.span[1]];
     if from == RoomKind::Stair && wall.across {
-        clear[0] = clear[0].max(landing);
+        clear = [clear[0].max(landing[0]), clear[1].min(landing[1])];
     }
 
     let spare = clear[1] - clear[0] - DOOR_WIDTH;
@@ -273,11 +294,11 @@ fn door_extent(wall: &Partition, from: RoomKind, landing: i32) -> Option<[i32; 2
 
 /// The rooms along both facades.
 fn fronts(plan: &SectionPlan) -> Vec<Front> {
-    let lines = SectionPlan::lines(plan.cols);
+    let lines = SectionPlan::lines(&plan.cols);
     let mut fronts: Vec<Front> = Vec::new();
     for (far, row) in [(false, plan.map.first()), (true, plan.map.last())] {
         let start = fronts.len();
-        for (key, span) in row.unwrap_or(&"").chars().zip(lines.windows(2)) {
+        for (key, span) in row.map_or("", String::as_str).chars().zip(lines.windows(2)) {
             match fronts[start..].last_mut() {
                 Some(f) if f.key == key => f.run[1] = span[1],
                 _ => fronts.push(Front {
@@ -294,8 +315,8 @@ fn fronts(plan: &SectionPlan) -> Vec<Front> {
 
 /// Each room's cells as rectangles: runs within a row, joined over rows where they line up.
 fn areas(plan: &SectionPlan) -> Vec<(char, [i32; 2], [i32; 2])> {
-    let cols = SectionPlan::lines(plan.cols);
-    let rows = SectionPlan::lines(plan.rows);
+    let cols = SectionPlan::lines(&plan.cols);
+    let rows = SectionPlan::lines(&plan.rows);
     let mut areas: Vec<(char, [i32; 2], [i32; 2])> = Vec::new();
     for (row, z) in plan.map.iter().zip(rows.windows(2)) {
         for (key, x) in runs(row, &cols) {
@@ -325,30 +346,18 @@ fn runs(row: &str, cols: &[i32]) -> Vec<(char, [i32; 2])> {
     runs
 }
 
-/// The extent of a letter along the building; used for the stairwell.
+/// The extent `[x, z]` of the stairwell in `plan`, from grid line to grid line.
 ///
 /// # Panics
 ///
-/// If the plan has no such letter.
+/// If the plan has none.
 #[must_use]
-pub fn extent(plan: &SectionPlan, key: char) -> [i32; 2] {
-    let lines = SectionPlan::lines(plan.cols);
-    let cols = plan.map.iter().flat_map(|row| row.chars().enumerate());
-    let (low, high) = cols
-        .filter(|(_, k)| *k == key)
-        .fold((i32::MAX, i32::MIN), |(low, high), (i, _)| {
-            (low.min(lines[i]), high.max(lines[i + 1]))
-        });
+pub fn stairwell(plan: &SectionPlan) -> [[i32; 2]; 2] {
+    let areas = areas(plan).into_iter();
+    let own = areas.filter(|(key, ..)| plan.room(*key).1 == RoomKind::Stair);
+    let around = |a: [i32; 2], b: [i32; 2]| [a[0].min(b[0]), a[1].max(b[1])];
 
-    assert!(low < high, "no room {key} in the plan");
-    [low, high]
-}
-
-/// The depth up to which a letter reaches from the entrance side.
-#[must_use]
-pub fn reach(plan: &SectionPlan, key: char) -> i32 {
-    let rows = (0..).zip(plan.map).filter(|(_, row)| row.contains(key));
-    let last = rows.map(|(i, _)| i).max().unwrap_or(0);
-
-    plan.rows[..=index(last)].iter().sum()
+    own.map(|(_, x, z)| [x, z])
+        .reduce(|a, b| [around(a[0], b[0]), around(a[1], b[1])])
+        .expect("a section has a stairwell")
 }

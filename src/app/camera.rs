@@ -12,6 +12,9 @@ use crate::walk::{EYE, Walker};
 const STEEPEST: f32 = 1.5;
 /// Field of view while circling, from top to bottom in degrees.
 const CIRCLING: f32 = 42.0;
+/// Radius of the part with shadows around the circled point, in metres, unless the building is
+/// larger.
+const NEAR_SHADOWS: f32 = 62.0;
 /// Walking speed, in metres per second.
 const WALK: f32 = 1.9;
 /// Running speed, in metres per second.
@@ -41,12 +44,15 @@ struct Orbit {
     angle: Vec2,
     /// Metres from the point.
     distance: f32,
+    /// The distance from which the whole building is in view.
+    overview: f32,
 }
 
 impl View {
     /// The view the program starts with.
     pub fn new(options: &Options, building: &Building) -> Self {
-        let [yaw, pitch, distance] = options.view;
+        let from_afar = [32.0, 16.0, overview(building)];
+        let [yaw, pitch, distance] = options.view.unwrap_or(from_afar);
         let angle = Vec2::new(yaw.to_radians(), pitch.to_radians());
         let walker = match options.at {
             Some(at) => Walker::new(building.bend.to_world(Vec3::from(at))),
@@ -59,6 +65,7 @@ impl View {
                 centre: centre(building),
                 angle,
                 distance,
+                overview: overview(building),
             },
             gaze: if options.walking {
                 angle
@@ -74,6 +81,11 @@ impl View {
     /// Another building has taken the place of the last.
     pub fn move_to(&mut self, building: &Building) {
         self.orbit.centre = centre(building);
+        let overview = overview(building);
+        if (overview - self.orbit.overview).abs() > 1.0 {
+            self.orbit.distance = overview;
+            self.orbit.overview = overview;
+        }
         self.start_walk(building);
     }
 
@@ -114,12 +126,24 @@ impl View {
         self.walking.then_some(&self.walker)
     }
 
+    /// The storey of the lift the walking person stands in, if any.
+    pub fn lift_storey(&self, building: &Building) -> Option<i32> {
+        let walker = self.walker()?;
+
+        building
+            .lift_at(building.bend.to_local(walker.feet))?
+            .storey
+    }
+
     /// The middle and radius, in metres, of what should have crisp shadows.
     pub fn focus(&self) -> (Vec3, f32) {
         if self.walking {
             (self.walker.feet, 45.0)
         } else {
-            (self.orbit.centre, 62.0)
+            // Closer up, less has to fit into the same shadow map.
+            let whole = self.orbit.overview.max(NEAR_SHADOWS);
+            let radius = self.orbit.distance.clamp(NEAR_SHADOWS, whole);
+            (self.orbit.centre, radius)
         }
     }
 
@@ -127,6 +151,7 @@ impl View {
     pub fn update(&mut self, ctx: &Context, building: &Building, dt: f32) {
         if self.walking {
             self.look(ctx);
+            self.ride(ctx, building);
             self.step(ctx, building, dt);
         } else {
             self.circle(ctx);
@@ -149,7 +174,7 @@ impl View {
         }
 
         let zoom = 0.9_f32.powf(ctx.input.scroll().1);
-        orbit.distance = (orbit.distance * zoom).clamp(3.0, 260.0);
+        orbit.distance = (orbit.distance * zoom).clamp(3.0, (orbit.overview * 1.8).max(260.0));
     }
 
     /// Turn the head with the captured mouse, or by dragging. Either way the gaze follows the
@@ -171,6 +196,15 @@ impl View {
 
         self.gaze += Vec2::new(turn.x, -turn.y);
         self.gaze.y = self.gaze.y.clamp(-STEEPEST, STEEPEST);
+    }
+
+    /// Take the lift one storey with E (up) or Q (down).
+    fn ride(&mut self, ctx: &Context, building: &Building) {
+        let pressed = |key| i32::from(ctx.input.key_pressed(key));
+        let storeys = pressed(Key::KeyE) - pressed(Key::KeyQ);
+        if storeys != 0 && self.walker.ride(building, storeys) {
+            self.eyes = self.walker.feet.y + EYE;
+        }
     }
 
     /// Walk with WASD or the arrow keys.
@@ -202,6 +236,7 @@ impl View {
                 centre,
                 angle,
                 distance,
+                ..
             } = self.orbit;
             let back = gaze_direction(Vec2::new(angle.x, -angle.y));
             let eye = centre - back * distance;
@@ -249,6 +284,18 @@ fn window_drag(ctx: &Context) -> Vec2 {
 /// The point to circle around: a bit below the middle of the building.
 fn centre(building: &Building) -> Vec3 {
     Vec3::new(0.0, metres(building.top()) * 0.45, 0.0)
+}
+
+/// The distance from which all of `building` is in view.
+fn overview(building: &Building) -> f32 {
+    let [x, z] = [building.length(), building.depth()];
+    let ends = (0..=32).flat_map(|i| [0, z].map(|z| (x * i / 32, z)));
+    let reach = ends
+        .map(|(x, z)| building.bend.to_world(Vec3::new(float(x), 0.0, float(z))))
+        .map(|p| p.x.abs().max(p.z.abs()))
+        .fold(0.0, f32::max);
+
+    (reach * 2.07).max(metres(building.top()) * 1.9)
 }
 
 /// Someone in front of a street door near the middle.

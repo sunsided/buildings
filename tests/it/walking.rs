@@ -1,7 +1,8 @@
 //! A scripted visitor walks through the building.
 
-use buildings::building::Building;
+use buildings::building::{Building, Door};
 use buildings::plan::RoomKind;
+use buildings::spec::{Kind, Spec};
 use buildings::units::{IBox, float};
 use buildings::walk::Walker;
 use glam::{Vec2, Vec3};
@@ -27,7 +28,7 @@ fn go(walker: &mut Walker, building: &Building, goal: Vec2) -> f32 {
     }
 
     let here = building.bend.to_local(walker.feet);
-    panic!("stuck at {here} on the way to {goal}");
+    panic!("{:?}: stuck at {here} on the way to {goal}", building.spec);
 }
 
 /// The middle of a box, seen from above.
@@ -36,66 +37,133 @@ fn middle(bounds: &IBox) -> Vec2 {
     Vec2::new(sum.x, sum.z)
 }
 
+/// Where one walks in the stairwell of the first section.
+struct Stairs {
+    /// The middle between the flights.
+    centre: f32,
+    /// The middle of the flights up from a storey landing, and of those up from a half landing.
+    flights: [f32; 2],
+    /// The depth of the half landings.
+    half: f32,
+    /// The depth of the storey landings.
+    landing: f32,
+}
+
+impl Stairs {
+    /// Those of `building`.
+    fn of(building: &Building) -> Self {
+        let stair = building.rooms.iter().find(|r| r.kind == RoomKind::Stair);
+        let well = stair.expect("a stairwell").volumes[0];
+        let [front, back] = [float(well.min.z + 11), float(well.max.z - 10)];
+        let has_gallery = building.design.gallery.is_some();
+        let [half, landing] = if has_gallery {
+            [back, front]
+        } else {
+            [front, back]
+        };
+
+        Self {
+            centre: float(well.min.x + well.max.x) * 0.5,
+            flights: [float(well.min.x + 14), float(well.max.x - 12)],
+            half,
+            landing,
+        }
+    }
+
+    /// Someone who came in from the street to the landing of the ground floor, and its height.
+    fn visitor(&self, building: &Building) -> (Walker, f32) {
+        let start = building.bend.to_world(Vec3::new(self.centre, 0.0, -50.0));
+        let mut walker = Walker::new(start);
+        let [left, right] = self.flights;
+        if building.design.gallery.is_some() {
+            go(&mut walker, building, Vec2::new(self.centre, self.landing));
+            let level = go(&mut walker, building, Vec2::new(left, self.landing));
+            return (walker, level);
+        }
+
+        go(&mut walker, building, Vec2::new(self.centre, self.half));
+        go(&mut walker, building, Vec2::new(right, self.half));
+        let level = go(&mut walker, building, Vec2::new(right, self.landing));
+        (walker, level)
+    }
+}
+
+/// Fails unless `level` is the floor of `storey`.
+fn assert_on_storey(building: &Building, level: f32, storey: i32) {
+    let floor = float(building.design.plinth + storey * building.design.storey_height);
+    assert!(
+        (level - floor).abs() < 0.1,
+        "{:?}: at {level}, not {floor}",
+        building.spec
+    );
+}
+
 #[test]
 fn a_visitor_gets_from_the_street_into_every_top_floor_flat() {
     for building in samples() {
-        let stair = building.rooms.iter().find(|r| r.kind == RoomKind::Stair);
-        let well = stair.expect("a stairwell").volumes[0];
-        let [left, right] = [float(well.min.x + 14), float(well.max.x - 12)];
-        let centre = float(well.min.x + well.max.x) * 0.5;
-        let half = 14.0;
-        let landing = float(well.max.z - 10);
-        let start = building.bend.to_world(Vec3::new(centre, 0.0, -30.0));
-        let mut walker = Walker::new(start);
-
-        go(&mut walker, &building, Vec2::new(centre, half));
-        go(&mut walker, &building, Vec2::new(right, half));
-        let mut level = go(&mut walker, &building, Vec2::new(right, landing));
+        let stairs = Stairs::of(&building);
+        let [left, right] = stairs.flights;
+        let (mut walker, mut level) = stairs.visitor(&building);
         for storey in 0..building.design.storeys {
-            let floor = building.design.plinth + storey * building.design.storey_height;
-            assert!(
-                (level - float(floor)).abs() < 0.1,
-                "at {level}, not {floor}"
-            );
+            assert_on_storey(&building, level, storey);
             if storey + 1 < building.design.storeys {
                 for goal in [
-                    [left, landing],
-                    [left, half],
-                    [right, half],
-                    [right, landing],
+                    [left, stairs.landing],
+                    [left, stairs.half],
+                    [right, stairs.half],
+                    [right, stairs.landing],
                 ] {
                     level = go(&mut walker, &building, Vec2::from(goal));
                 }
             }
         }
 
-        visit_flats(&building, walker, level);
+        if building.design.gallery.is_some() {
+            visit_along_gallery(&building, &stairs, walker, level);
+        } else {
+            visit_flats(&building, walker, level);
+        }
     }
+}
+
+/// The first section's doors at `level` that lead into a room of `kind`.
+fn doors_to(building: &Building, kind: RoomKind, level: f32) -> impl Iterator<Item = &Door> {
+    let length = building.design.section.length();
+    building.doors.iter().filter(move |d| {
+        let mut rooms = d.rooms.iter().flatten();
+        let is_outer = d.rooms.contains(&None) || rooms.clone().any(|&r| is_stair(building, r));
+        rooms.any(|&r| building.rooms[r as usize].kind == kind)
+            && is_outer
+            && d.bounds.min.x < length
+            && (float(d.bounds.min.y) - level).abs() < 0.1
+    })
+}
+
+/// Whether the room is a stairwell.
+fn is_stair(building: &Building, room: u32) -> bool {
+    building.rooms[room as usize].kind == RoomKind::Stair
+}
+
+/// From the landing at `level`, go through `door`; returns the height reached.
+fn enter(building: &Building, guest: &mut Walker, door: &Door) -> f32 {
+    let here = building.bend.to_local(guest.feet);
+    let way = middle(&door.bounds);
+    let sideways = door.bounds.size().x == 2;
+    let turn = if sideways {
+        Vec2::new(here.x, way.y)
+    } else {
+        Vec2::new(way.x, here.z)
+    };
+    go(guest, building, turn);
+
+    go(guest, building, way + (way - turn).normalize() * 8.0)
 }
 
 /// From the landing at `level`, enter every flat there and come back.
 fn visit_flats(building: &Building, walker: Walker, level: f32) {
-    let on_landing = building.doors.iter().filter(|d| {
-        let kinds = d.rooms.map(|r| &building.rooms[r as usize]);
-        kinds
-            .iter()
-            .any(|r| r.kind == RoomKind::Stair && r.section == 0)
-            && (float(d.bounds.min.y) - level).abs() < 0.1
-    });
     let mut visited = 0;
-    for door in on_landing {
-        let mut guest = walker;
-        let here = building.bend.to_local(guest.feet);
-        let way = middle(&door.bounds);
-        let sideways = door.bounds.size().x == 2;
-        let turn = if sideways {
-            Vec2::new(here.x, way.y)
-        } else {
-            Vec2::new(way.x, here.z)
-        };
-        go(&mut guest, building, turn);
-        let beyond = way + (way - turn).normalize() * 8.0;
-        let reached = go(&mut guest, building, beyond);
+    for door in doors_to(building, RoomKind::Hall, level) {
+        let reached = enter(building, &mut walker.clone(), door);
 
         assert!((reached - level).abs() < 0.1, "fell to {reached}");
         visited += 1;
@@ -104,12 +172,122 @@ fn visit_flats(building: &Building, walker: Walker, level: f32) {
     assert!(visited >= 2, "only {visited} flats on the landing");
 }
 
+/// From the landing at `level`, enter every flat along the gallery.
+fn visit_along_gallery(building: &Building, stairs: &Stairs, mut walker: Walker, level: f32) {
+    go(
+        &mut walker,
+        building,
+        Vec2::new(stairs.centre, stairs.landing),
+    );
+    go(&mut walker, building, Vec2::new(stairs.centre, -12.0));
+    let mut visited = 0;
+    for door in doors_to(building, RoomKind::Hall, level) {
+        let x = middle(&door.bounds).x;
+        let mut guest = walker;
+        go(&mut guest, building, Vec2::new(x, -12.0));
+        let reached = go(&mut guest, building, Vec2::new(x, 10.0));
+
+        assert!((reached - level).abs() < 0.1, "fell to {reached}");
+        visited += 1;
+    }
+
+    assert_eq!(visited, 10);
+}
+
+#[test]
+fn every_lift_goes_to_the_top_and_back() {
+    for building in samples() {
+        let stairs = Stairs::of(&building);
+        let (walker, ground) = stairs.visitor(&building);
+        let top = building.design.storeys - 1;
+        for door in doors_to(&building, RoomKind::Lift, ground) {
+            let mut guest = walker;
+            assert!(!guest.ride(&building, 1), "rode without a lift");
+
+            let landing = Vec2::new(stairs.centre, stairs.landing);
+            go(&mut guest, &building, landing);
+            enter(&building, &mut guest, door);
+            assert!(!guest.ride(&building, -1), "rode into the ground");
+            assert!(guest.ride(&building, top));
+            let level = go(&mut guest, &building, landing);
+            assert_on_storey(&building, level, top);
+        }
+
+        let has_lift = building.rooms.iter().any(|r| r.kind == RoomKind::Lift);
+        assert!(has_lift || building.design.storeys <= 6);
+    }
+}
+
+#[test]
+fn one_can_walk_around_a_ring_and_through_its_passages() {
+    let building = Building::generate(Spec::usual(Kind::RingHouse, 1));
+    let length = float(building.length());
+    let yard = |x: f32| Vec2::new(x.rem_euclid(length), -40.0);
+    let mut walker = Walker::new(building.bend.to_world(Vec3::new(10.0, 0.0, -40.0)));
+    for step in 1..=52 {
+        go(
+            &mut walker,
+            &building,
+            yard(10.0 + float(step) * length / 52.0),
+        );
+    }
+
+    assert_eq!(building.passages.len(), 5);
+    for passage in &building.passages {
+        let x = middle(passage).x;
+        let mut guest = Walker::new(building.bend.to_world(Vec3::new(x, 0.0, -40.0)));
+        let level = go(
+            &mut guest,
+            &building,
+            Vec2::new(x, float(building.depth()) + 40.0),
+        );
+        assert!(level.abs() < 0.1, "at {level}");
+    }
+}
+
+#[test]
+fn a_ring_is_155_metres_across_with_entrances_in_its_yard() {
+    let building = Building::generate(Spec::usual(Kind::RingHouse, 1));
+    let reach = |z: i32| {
+        let p = building.bend.to_world(Vec3::new(40.0, 0.0, float(z)));
+        Vec2::new(p.x, p.z).length()
+    };
+    let [inner, outer] = [reach(0), reach(building.depth())];
+
+    assert!(inner < outer, "{inner} and {outer}");
+    assert!((2.0 * outer - 155.0).abs() < 1.0, "{} across", 2.0 * outer);
+}
+
+#[test]
+fn walls_stop_someone_where_a_ring_closes() {
+    let building = Building::generate(Spec::usual(Kind::RingHouse, 1));
+    let floor = float(building.design.plinth);
+    let depth = float(building.depth()) - 20.0;
+    let length = float(building.length());
+    for (from, towards) in [(12.0, -1.0), (length - 12.0, 1.0)] {
+        let mut walker = Walker::new(building.bend.to_world(Vec3::new(from, floor, depth)));
+        let goal = Vec3::new(building.wrapped(from + 24.0 * towards), floor, depth);
+        let way = building.bend.to_world(goal) - walker.feet;
+        for _ in 0..200 {
+            walker.walk(
+                &building,
+                Vec2::new(way.x, way.z).normalize() * 0.04,
+                1.0 / 60.0,
+            );
+        }
+
+        let here = building.bend.to_local(walker.feet);
+        assert!((here.x - from).abs() < 12.0, "from {from} to {here}");
+        assert!((here.y - floor).abs() < 0.1, "fell to {here}");
+    }
+}
+
 #[test]
 fn walls_stop_a_visitor() {
     for building in samples() {
-        let outside = building.bend.to_world(Vec3::new(20.0, 0.0, -30.0));
+        let outside = building.bend.to_world(Vec3::new(44.0, 0.0, -30.0));
         let mut walker = Walker::new(outside);
-        let into = building.bend.to_world(Vec3::new(20.0, 0.0, 60.0)) - outside;
+        let into = building.bend.to_world(Vec3::new(44.0, 0.0, 60.0)) - outside;
         for _ in 0..600 {
             walker.walk(
                 &building,

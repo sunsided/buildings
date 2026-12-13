@@ -243,6 +243,165 @@ pub(super) fn stepper(
     result
 }
 
+/// What a click on a [`chooser`] asks for.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(super) enum Turn {
+    /// The entry before.
+    Back,
+    /// The next entry.
+    On,
+    /// The whole list, or to close it.
+    List,
+}
+
+/// One of many: its name between arrows to its neighbours. The name opens the list.
+pub(super) fn chooser(
+    ui: &egui::Ui,
+    rect: Rect,
+    name: &str,
+    value: &str,
+    open: bool,
+) -> Option<Turn> {
+    /// Width of the arrows.
+    const ARROW: f32 = 28.0;
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::same(ROUND), theme::OIL_PAINT_DEEP);
+    let mut turn = None;
+    let middle = rect.shrink2(vec2(ARROW, 0.0));
+    let list = interact(ui, middle, Role::Button, &format!("{name}: all"));
+    if list.clicked() {
+        turn = Some(Turn::List);
+    }
+
+    let face = middle.shrink2(vec2(0.0, 3.0));
+    if open || list.hovered() {
+        let fill = if open {
+            theme::WHITEWASH
+        } else {
+            theme::OIL_PAINT_LIGHT
+        };
+        painter.rect_filled(face, CornerRadius::same(2), fill);
+    }
+    let color = if open { theme::INK } else { theme::CHALK };
+    let centre = middle.center();
+    painter.text(
+        centre,
+        Align2::CENTER_CENTER,
+        value,
+        theme::bold(17.0),
+        color,
+    );
+    focus_ring(ui, &list, middle);
+
+    for (way, verb, left) in [
+        (Turn::Back, "previous", rect.left()),
+        (Turn::On, "next", rect.right() - ARROW),
+    ] {
+        let part = Rect::from_min_size(pos2(left, rect.top()), vec2(ARROW, rect.height()));
+        let response = interact(ui, part, Role::Button, &format!("{name}: {verb}"));
+        if response.clicked() {
+            turn = Some(way);
+        }
+
+        let button = part.shrink(3.0);
+        let fill = if response.hovered() {
+            theme::OIL_PAINT_LIGHT
+        } else {
+            theme::OIL_PAINT
+        };
+        painter.rect_filled(button, CornerRadius::same(2), fill);
+        let side = if way == Turn::On { 3.0 } else { -3.0 };
+        let tip = button.center() + vec2(side, 0.0);
+        let stroke = Stroke::new(2.0, theme::CHALK);
+        for end in [-5.5, 5.5] {
+            painter.line_segment([tip, tip + vec2(-side * 1.8, end)], stroke);
+        }
+        focus_ring(ui, &response, part);
+    }
+
+    turn
+}
+
+/// Height of an entry of a [`register`].
+const ENTRY: f32 = 30.0;
+/// Height of a heading in it.
+const HEADING: f32 = 34.0;
+/// Space around its contents.
+const FRAME: f32 = 14.0;
+
+/// The height of a register with so many entries and headings.
+pub(super) fn register_height(entries: usize, headings: usize) -> f32 {
+    units(entries) * ENTRY + units(headings) * HEADING + 2.0 * FRAME
+}
+
+/// A board like the register of tenants beside a street door: each of `entries` is a name and a
+/// remark, `parts` say before which of them a heading goes. Returns the one clicked.
+pub(super) fn register(
+    ui: &egui::Ui,
+    rect: Rect,
+    parts: &[(usize, &str)],
+    entries: &[(&str, &str)],
+    chosen: usize,
+) -> Option<usize> {
+    let painter = ui.painter();
+    let corners = CornerRadius::same(ROUND);
+    let shadow = rect.translate(vec2(4.0, 4.0));
+    painter.rect_filled(shadow, corners, Color32::from_black_alpha(70));
+    painter.rect_filled(rect, corners, theme::WHITEWASH);
+    let rim = Stroke::new(2.0, theme::OIL_PAINT);
+    painter.rect_stroke(rect.shrink(4.0), corners, rim, StrokeKind::Inside);
+
+    let mut clicked = None;
+    let mut top = rect.top() + FRAME - 4.0;
+    for (i, (name, remark)) in entries.iter().enumerate() {
+        if let Some((_, heading)) = parts.iter().find(|(first, _)| *first == i) {
+            let at = pos2(rect.left() + FRAME + 8.0, top + HEADING - 6.0);
+            let font = theme::bold(15.0);
+            painter.text(at, Align2::LEFT_BOTTOM, heading, font, theme::OXIDE);
+            top += HEADING;
+        }
+
+        let row = Rect::from_min_size(
+            pos2(rect.left() + FRAME, top),
+            vec2(rect.width() - 2.0 * FRAME, ENTRY),
+        );
+        if register_entry(ui, row, [name, remark], i == chosen).clicked() {
+            clicked = Some(i);
+        }
+        top += ENTRY;
+    }
+
+    clicked
+}
+
+/// One line of a register: the name at the left, a remark at the right.
+fn register_entry(ui: &egui::Ui, row: Rect, [name, remark]: [&str; 2], chosen: bool) -> Response {
+    let response = interact(ui, row, Role::RadioButton, name);
+    let painter = ui.painter();
+    let (fill, ink, soft) = if chosen {
+        (theme::ENAMEL, theme::CHALK, theme::CHALK)
+    } else if response.hovered() {
+        (theme::WHITEWASH_SHADE, theme::INK, theme::INK)
+    } else {
+        (Color32::TRANSPARENT, theme::INK, theme::INK_SOFT)
+    };
+    let face = row.shrink2(vec2(0.0, 1.0));
+    painter.rect_filled(face, CornerRadius::same(ROUND), fill);
+    let left = row.left_center() + vec2(8.0, 0.0);
+    painter.text(left, Align2::LEFT_CENTER, name, theme::bold(18.0), ink);
+    let right = row.right_center() - vec2(8.0, 0.0);
+    painter.text(
+        right,
+        Align2::RIGHT_CENTER,
+        remark,
+        theme::plain(13.0),
+        soft,
+    );
+    focus_ring(ui, &response, face);
+
+    response
+}
+
 /// A plus or minus sign around `at`.
 fn add_sign(ui: &egui::Ui, at: Pos2, plus: bool, color: Color32) {
     let stroke = Stroke::new(2.0, color);

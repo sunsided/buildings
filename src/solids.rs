@@ -4,10 +4,12 @@
 
 use crate::units::IBox;
 
+mod balcony;
 pub mod facade;
 pub mod inside;
 pub mod roof;
 pub mod stairs;
+mod trim;
 
 /// How light passes a surface, which decides how it is drawn and what it hides.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -27,6 +29,8 @@ pub enum Material {
     Facade,
     /// Outer wall below the ground floor.
     Plinth,
+    /// Plaster or dressed stone around windows, along ledges and cornices.
+    Moulding,
     /// Bare concrete: balcony slabs, canopies, steps outside.
     Concrete,
     /// Sheet metal: window sills, flashing, aerials.

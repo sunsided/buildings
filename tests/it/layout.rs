@@ -41,8 +41,13 @@ fn every_room_is_reachable_from_its_stairwell() {
         while reached.len() > before {
             before = reached.len();
             for door in &building.doors {
-                if door.rooms.iter().any(|r| reached.contains(r)) {
-                    reached.extend(door.rooms);
+                // `None` is the gallery, which every stairwell opens to.
+                if door
+                    .rooms
+                    .iter()
+                    .any(|r| r.is_none_or(|r| reached.contains(&r)))
+                {
+                    reached.extend(door.rooms.iter().flatten());
                 }
             }
         }
@@ -55,7 +60,7 @@ fn every_room_is_reachable_from_its_stairwell() {
 fn doorways_are_free_and_touch_both_rooms() {
     for building in samples() {
         for door in &building.doors {
-            for room in door.rooms {
+            for room in door.rooms.into_iter().flatten() {
                 let volumes = &building.rooms[room as usize].volumes;
                 let reach = door.bounds.grown(1);
                 assert!(volumes.iter().any(|v| v.intersect(&reach).is_some()));
@@ -69,7 +74,7 @@ fn doorways_are_free_and_touch_both_rooms() {
                     let solid = &building.solids[i as usize];
                     !solid.material.passable() && solid.bounds.intersect(&door.bounds).is_some()
                 });
-            assert_eq!(filled, None, "{:?}", door.bounds);
+            assert_eq!(filled, None, "{:?}: {:?}", building.spec, door.bounds);
         }
     }
 }
@@ -87,12 +92,14 @@ fn every_window_lights_one_room() {
             });
             let kinds: Vec<_> = lit.map(|r| r.kind).collect();
 
-            assert_eq!(kinds.len(), 1, "{opening:?}");
+            assert_eq!(kinds.len(), 1, "{:?}: {opening:?}", building.spec);
             let stair = matches!(
                 opening.kind,
                 OpeningKind::StairWindow | OpeningKind::StreetDoor
             );
-            assert_eq!(kinds[0] == RoomKind::Stair, stair, "{opening:?}");
+            if opening.kind != OpeningKind::GalleryDoor {
+                assert_eq!(kinds[0] == RoomKind::Stair, stair, "{opening:?}");
+            }
         }
     }
 }
@@ -101,7 +108,10 @@ fn every_window_lights_one_room() {
 fn living_rooms_bedrooms_and_kitchens_have_windows() {
     for building in samples() {
         for room in &building.rooms {
-            if matches!(room.kind, RoomKind::Hall | RoomKind::Bath | RoomKind::Stair) {
+            if !matches!(
+                room.kind,
+                RoomKind::Living | RoomKind::Bedroom | RoomKind::Kitchen
+            ) {
                 continue;
             }
 

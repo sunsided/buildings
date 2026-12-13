@@ -114,7 +114,10 @@ impl Scene<'_> {
             return;
         };
         let cavity = hollow(self.building).intersect(layer);
-        let cavity = cavity.map(|c| project(&c, dir));
+        let passages = self.building.passages.iter();
+        let open = passages.filter_map(|p| Some(project(&p.intersect(layer)?, dir)));
+        let open: Vec<Rect> = open.collect();
+        let cavity = cavity.map_or_else(Vec::new, |c| project(&c, dir).without(&open));
         let holes = rooms.iter().map(|(_, r)| r).chain(cavity.iter());
 
         out.extend(

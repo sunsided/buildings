@@ -3,7 +3,7 @@
 use buildings::building::Building;
 use buildings::mesh::bake::Chunk;
 use buildings::mesh::{self, Face, Zone};
-use buildings::spec::{Look, Spec};
+use buildings::spec::{Kind, Look, Spec};
 use buildings::units::IBox;
 
 use crate::samples;
@@ -12,35 +12,43 @@ use crate::samples;
 /// back faces are drawn as well.
 #[test]
 fn no_two_faces_are_in_the_same_place() {
-    let building = Building::generate(Spec {
-        sections: 1,
-        ..Spec::default()
-    });
-    for look in Look::ALL {
+    for (kind, look) in each_kind_and_look() {
+        let building = Building::generate(Spec {
+            sections: 1,
+            ..Spec::usual(kind, 3)
+        });
         let mut faces: Vec<_> = zones(&building)
             .into_iter()
             .flat_map(|zone| mesh::faces(&building, zone, look))
             .collect();
         faces.sort_by_key(|f| (f.dir.axis(), f.plane));
         for plane in faces.chunk_by(|a, b| (a.dir.axis(), a.plane) == (b.dir.axis(), b.plane)) {
-            assert_disjoint(plane, look);
+            assert_disjoint(plane, (kind, look));
         }
     }
 }
 
 /// Fails if two of `faces`, all in one plane, share a cell.
-fn assert_disjoint(faces: &[Face], look: Look) {
+fn assert_disjoint(faces: &[Face], case: (Kind, Look)) {
     for (i, a) in faces.iter().enumerate() {
         for b in &faces[i + 1..] {
-            assert_eq!(a.rect.intersect(&b.rect), None, "{look:?}: {a:?} and {b:?}");
+            assert_eq!(a.rect.intersect(&b.rect), None, "{case:?}: {a:?} and {b:?}");
         }
     }
+}
+
+/// Every type in every look.
+fn each_kind_and_look() -> impl Iterator<Item = (Kind, Look)> {
+    Kind::ALL
+        .into_iter()
+        .flat_map(|kind| Look::ALL.map(|look| (kind, look)))
 }
 
 /// All zones of the first section.
 fn zones(building: &Building) -> Vec<Zone> {
     let flats = (0..building.design.storeys).map(|storey| Zone::Flats { section: 0, storey });
     let mut zones = Zone::outside(building);
+    zones.retain(|z| z.section() == 0);
     zones.extend(flats);
     zones.push(Zone::Stairwell { section: 0 });
     zones
@@ -81,14 +89,14 @@ fn outline(building: &Building, look: Look) -> IBox {
 
 #[test]
 fn chunks_fit_webgl2_textures() {
-    let building = Building::generate(Spec::default());
-    for look in Look::ALL {
+    for (kind, look) in each_kind_and_look() {
+        let building = Building::generate(Spec::usual(kind, 3));
         for zone in zones(&building) {
             let chunk = Chunk::new(&building, zone, look);
 
             assert!(
                 chunk.size.iter().all(|&s| s <= 2048),
-                "{zone:?}: {:?}",
+                "{kind:?} {look:?} {zone:?}: {:?}",
                 chunk.size
             );
             assert_eq!(
@@ -109,15 +117,17 @@ fn chunks_fit_webgl2_textures() {
     reason = "record numbers and texture sizes are small whole numbers"
 )]
 fn detailed_vertices_have_records() {
-    let building = Building::generate(Spec::default());
-    for zone in zones(&building) {
-        let chunk = Chunk::new(&building, zone, Look::Detailed);
-        for vertex in chunk.solid.vertices.iter().chain(&chunk.open.vertices) {
-            // Eight texels each, the first with the number of a pattern in alpha.
-            let pattern = chunk.texels[vertex.record as usize * 8 * 4 + 3];
+    for kind in Kind::ALL {
+        let building = Building::generate(Spec::usual(kind, 3));
+        for zone in zones(&building) {
+            let chunk = Chunk::new(&building, zone, Look::Detailed);
+            for vertex in chunk.solid.vertices.iter().chain(&chunk.open.vertices) {
+                // Eight texels each, the first with the number of a pattern in alpha.
+                let pattern = chunk.texels[vertex.record as usize * 8 * 4 + 3];
 
-            assert!((1..=23).contains(&pattern), "{zone:?}: {vertex:?}");
-            assert!(vertex.texel[1] < chunk.size[1] as f32, "{zone:?}");
+                assert!((1..=27).contains(&pattern), "{zone:?}: {vertex:?}");
+                assert!(vertex.texel[1] < chunk.size[1] as f32, "{zone:?}");
+            }
         }
     }
 }

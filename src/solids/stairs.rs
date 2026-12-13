@@ -41,13 +41,32 @@ pub const fn half(design: &Design) -> i32 {
     design.storey_height / 2
 }
 
-/// The depth at which the storey landings begin.
+/// The depths between which the storey landings lie.
 #[must_use]
-pub const fn landing(design: &Design) -> i32 {
-    OUTER + HALF_LANDING + half(design) / RISE * TREAD
+pub fn landing(design: &Design) -> [i32; 2] {
+    let [_, depth] = plan::stairwell(&design.section);
+    let reach = HALF_LANDING + half(design) / RISE * TREAD;
+    let front = front(depth);
+    if design.gallery.is_some() {
+        [front, depth[1] - reach]
+    } else {
+        [front + reach, depth[1]]
+    }
 }
 
-/// Where things are in one stairwell.
+/// Where the clear space of a stairwell within the depths `depth` begins: behind the facade, or
+/// behind an inner wall.
+#[must_use]
+pub const fn front(depth: [i32; 2]) -> i32 {
+    if depth[0] == 0 {
+        OUTER
+    } else {
+        depth[0] + INNER
+    }
+}
+
+/// Where things are in one stairwell. Depths are counted from the half landings; behind a gallery
+/// those are at the back.
 struct Well {
     /// Clear width.
     x: [i32; 2],
@@ -55,29 +74,67 @@ struct Well {
     a: [i32; 2],
     /// The `B` flights.
     b: [i32; 2],
+    /// The depth where the half landings begin.
+    front: i32,
     /// The flights, from the half landing to the storey landing.
     run: [i32; 2],
     /// The wall behind the landing.
     back: i32,
+    /// Depths are counted from the back.
+    turned: bool,
+}
+
+impl Well {
+    /// The well of the section starting at `start`.
+    fn new(parts: &Parts, start: i32) -> Self {
+        let [[from, to], depth] = parts.stairwell();
+        let x = [start + from + INNER, start + to];
+        let lane = (x[1] - x[0] - GAP) / 2;
+        let front = front(depth);
+        let first = front + HALF_LANDING;
+
+        Self {
+            x,
+            a: [x[0], x[0] + lane],
+            b: [x[1] - lane, x[1]],
+            front,
+            run: [first, first + half(&parts.design) / RISE * TREAD],
+            back: depth[1],
+            turned: parts.design.gallery.is_some(),
+        }
+    }
+
+    /// A box in the stairwell.
+    fn place(&self, x: [i32; 2], y: [i32; 2], z: [i32; 2]) -> IBox {
+        let z = if self.turned {
+            [self.front + self.back - z[1], self.front + self.back - z[0]]
+        } else {
+            z
+        };
+
+        IBox::new(x, y, z)
+    }
+
+    /// Which way a flight climbs that leads away from the half landings, then one towards them.
+    const fn climbs(&self) -> [u32; 2] {
+        if self.turned {
+            [CLIMBS_OUT, CLIMBS_IN]
+        } else {
+            [CLIMBS_IN, CLIMBS_OUT]
+        }
+    }
 }
 
 /// Build the stairwells of all sections.
 pub fn build(parts: &mut Parts) {
-    let [from, to] = parts.stairwell();
-    let back = plan::reach(&parts.design.section, 'S');
     for section in 0..parts.spec.sections {
-        let start = parts.section_start(section);
-        let x = [start + from + INNER, start + to];
-        let lane = (x[1] - x[0] - GAP) / 2;
-        let well = Well {
-            x,
-            a: [x[0], x[0] + lane],
-            b: [x[1] - lane, x[1]],
-            run: [OUTER + HALF_LANDING, landing(&parts.design)],
-            back,
-        };
-
-        add_entry(parts, &well);
+        let well = Well::new(parts, parts.section_start(section));
+        if well.turned {
+            let base = IBox::new(well.x, [0, parts.design.plinth], [well.front, well.back]);
+            parts.add(Material::Stair, base, 0);
+        } else {
+            add_entry(parts, &well);
+        }
         for storey in 0..parts.design.storeys {
             add_storey(parts, &well, storey);
         }
@@ -108,34 +165,41 @@ fn add_entry(parts: &mut Parts, well: &Well) {
 fn add_storey(parts: &mut Parts, well: &Well, storey: i32) {
     let floor = parts.floor(storey);
     let half = half(&parts.design);
-    let landing = IBox::new(well.x, [floor - INNER, floor], [well.run[1], well.back]);
+    let landing = well.place(well.x, [floor - INNER, floor], [well.run[1], well.back]);
     parts.add(Material::Stair, landing, 0);
     if storey + 1 == parts.design.storeys {
         let guard = [well.run[1] - 1, well.run[1]];
-        let rail = IBox::new([well.x[0], well.b[0]], [floor, floor + BANISTER], guard);
+        let rail = well.place([well.x[0], well.b[0]], [floor, floor + BANISTER], guard);
         parts.add(Material::Bars, rail, 0);
         return;
     }
 
     let middle = floor + half;
-    let turn = IBox::new(well.x, [middle - INNER, middle], [OUTER, well.run[0]]);
+    let turn = well.place(well.x, [middle - INNER, middle], [well.front, well.run[0]]);
     parts.add(Material::Stair, turn, 0);
+    let [inwards, outwards] = well.climbs();
     for step in 0..half / RISE {
         let up = (step + 1) * RISE;
         let z = well.run[1] - (step + 1) * TREAD;
-        let rail = (well.a[1], CLIMBS_OUT);
-        add_step(parts, well.a, rail, [z, z + TREAD], floor + up);
+        let rail = (well.a[1], outwards);
+        let spot = well.place(well.a, [0, floor + up], [z, z + TREAD]);
+        add_step(parts, spot, rail);
         let z = well.run[0] + step * TREAD;
-        let rail = (well.b[0] - 1, CLIMBS_IN);
-        add_step(parts, well.b, rail, [z, z + TREAD], middle + up);
+        let rail = (well.b[0] - 1, inwards);
+        let spot = well.place(well.b, [0, middle + up], [z, z + TREAD]);
+        add_step(parts, spot, rail);
     }
 }
 
-/// One step with its top at `top`, and the piece of banister on it, given where that is and which
-/// way it climbs.
-fn add_step(parts: &mut Parts, lane: [i32; 2], (rail, climb): (i32, u32), z: [i32; 2], top: i32) {
-    let step = IBox::new(lane, [top - 2 * RISE, top], z);
+/// The step on top of the column `spot`, and the piece of banister on it, given where that is and
+/// which way it climbs.
+fn add_step(parts: &mut Parts, spot: IBox, (rail, climb): (i32, u32)) {
+    let top = spot.max.y;
+    let mut step = spot;
+    step.min.y = top - 2 * RISE;
     parts.add(Material::Stair, step, 0);
+
+    let z = [spot.min.z, spot.max.z];
     let banister = IBox::new([rail, rail + 1], [top, top + BANISTER], z);
     parts.add(Material::Bars, banister, climb);
 }

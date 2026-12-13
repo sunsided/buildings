@@ -16,7 +16,8 @@
 //! look has the faces of the painted one, but leaves the painting to its shader. Packing and
 //! bending to the world are shared.
 
-use crate::building::Building;
+use crate::building::{Building, Room};
+use crate::plan::RoomKind;
 use crate::spec::Look;
 use crate::units::{Dir, IBox, Rect};
 
@@ -46,7 +47,7 @@ pub enum Zone {
         /// The storey.
         storey: i32,
     },
-    /// The whole stairwell of a section.
+    /// The whole stairwell of a section, with its lifts.
     Stairwell {
         /// The section.
         section: i32,
@@ -54,15 +55,17 @@ pub enum Zone {
 }
 
 impl Zone {
-    /// All outside zones of `building`.
+    /// All outside zones of `building`, from the ground up.
     #[must_use]
     pub fn outside(building: &Building) -> Vec<Self> {
         let bands = (building.design.storeys + BAND - 1) / BAND;
         let sections = 0..building.spec.sections;
+        let zones = (0..bands).flat_map(|band| {
+            let sections = sections.clone();
+            sections.map(move |section| Self::Outside { section, band })
+        });
 
-        sections
-            .flat_map(|section| (0..bands).map(move |band| Self::Outside { section, band }))
-            .collect()
+        zones.collect()
     }
 
     /// The section it belongs to.
@@ -83,8 +86,12 @@ impl Zone {
             Self::Stairwell { section } => (section, None),
         };
         let all = (0..).zip(&building.rooms);
+        let place = |r: &Room| {
+            let storey = r.storey.filter(|_| r.kind != RoomKind::Lift);
+            (r.section, storey)
+        };
 
-        all.filter(|(_, r)| (r.section, r.storey) == wanted)
+        all.filter(|(_, r)| place(r) == wanted)
             .map(|(i, _)| i)
             .collect()
     }
@@ -116,10 +123,10 @@ fn outside_region(building: &Building, section: i32, band: i32) -> IBox {
     let last_band = (building.design.storeys - 1) / BAND;
     let mut x = [section * length, (section + 1) * length];
     let mut y = [0, 1].map(|b| building.design.plinth + (band + b) * height);
-    if section == 0 {
+    if section == 0 && !building.is_closed() {
         x[0] -= FAR;
     }
-    if section == building.spec.sections - 1 {
+    if section == building.spec.sections - 1 && !building.is_closed() {
         x[1] += FAR;
     }
     if band == 0 {
@@ -156,11 +163,14 @@ pub fn faces(building: &Building, zone: Zone, look: Look) -> Vec<Face> {
     }
 }
 
-/// The closed inside of the building, where faces that see no room are never visible.
+/// The closed inside of the building, where faces that see no room are never visible, except in
+/// passages.
 fn hollow(building: &Building) -> IBox {
     let outer = crate::plan::OUTER;
+    // Beyond the ends of a ring is the inside of its other end.
+    let end = if building.is_closed() { -outer } else { outer };
     IBox::new(
-        [outer, building.length() - outer],
+        [end, building.length() - end],
         [0, building.top()],
         [outer, building.depth() - outer],
     )

@@ -2,6 +2,7 @@
 
 use glam::{IVec3, Vec3};
 
+use super::space::Space;
 use super::{Face, Zone};
 use crate::building::Building;
 use crate::paint::{self, Rgba, Texel};
@@ -59,6 +60,9 @@ pub struct Chunk {
     pub texels: Vec<u8>,
 }
 
+/// How far from a surface the painter looks for what casts soft shadows on it, in units.
+const SHADOWS: i32 = 6;
+
 impl Chunk {
     /// Build the chunk of `zone`.
     #[must_use]
@@ -73,6 +77,7 @@ impl Chunk {
             .map(|f| texels(&f.rect, look.texel()))
             .collect();
         let atlas = Atlas::pack(&sizes);
+        let space = Space::around(building, &faces, SHADOWS);
         let mut chunk = Self {
             solid: Geometry::default(),
             open: Geometry::default(),
@@ -91,7 +96,7 @@ impl Chunk {
                 Opacity::Glass | Opacity::Cutout => &mut chunk.open,
             };
             add_quad(geometry, building, face, corner, look.texel());
-            paint_face(&mut chunk, building, face, corner, look.texel());
+            paint_face(&mut chunk, (building, &space), face, corner, look.texel());
         }
 
         chunk
@@ -232,24 +237,32 @@ pub(super) fn place(building: &Building, face: &Face) -> [f32; 3] {
 }
 
 /// Paint all texels of `face`.
-fn paint_face(chunk: &mut Chunk, building: &Building, face: &Face, corner: [i32; 2], texel: i32) {
+fn paint_face(
+    chunk: &mut Chunk,
+    (building, space): (&Building, &Space),
+    face: &Face,
+    corner: [i32; 2],
+    texel: i32,
+) {
     let [u, v] = face.dir.tangents();
     let [w, h] = texels(&face.rect, texel);
     let width = chunk.size[0].cast_signed();
     let mut cell = IVec3::ZERO;
     cell[face.dir.axis()] = face.plane - i32::from(face.dir.positive());
+    let first = Texel {
+        building,
+        solid: &building.solids[face.solid as usize],
+        dir: face.dir,
+        room: face.room.map(|r| &building.rooms[r as usize]),
+        cell,
+        size: texel,
+    };
     for b in 0..h {
         for a in 0..w {
             cell[u] = face.rect.min[0] + a * texel;
             cell[v] = face.rect.min[1] + b * texel;
-            let Rgba(color) = paint::texel(&Texel {
-                building,
-                solid: &building.solids[face.solid as usize],
-                dir: face.dir,
-                room: face.room.map(|r| &building.rooms[r as usize]),
-                cell,
-                size: texel,
-            });
+            let place = Texel { cell, ..first };
+            let Rgba(color) = paint::texel(&place, |p| space.is_opaque(p));
             let at = index((corner[1] + b) * width + corner[0] + a) * 4;
             chunk.texels[at..at + 4].copy_from_slice(&color);
         }

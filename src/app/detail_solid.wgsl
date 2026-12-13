@@ -43,11 +43,18 @@ fn panel(s: Spot) -> Surface {
         out = matt(color, grain.yz * 0.010 + wide.yz * 0.02);
     }
 
+    return jointed(s, out, edge, wide.x);
+}
+
+// A panel with the dirt that gathers on it, framed by its joints: `edge` is the way to the nearest.
+fn jointed(s: Spot, face: Surface, edge: vec3<f32>, wide: f32) -> Surface {
+    let q = s.p + s.seed * 50.0;
+    var out = face;
     // Rain washes dirt down from the joints, in streaks.
     let streak = bumps(vec2<f32>(q.x * 7.0, q.y * 0.45)).x + bumps(vec2<f32>(q.x * 23.0, q.y)).x * 0.5;
     let reach = smoothstep(s.size.y * 0.35, s.size.y, s.p.y) + 0.35;
     out.color *= 1.0 - 0.16 * smoothstep(0.1, 1.1, streak) * reach;
-    out.color *= 1.0 - 0.14 * smoothstep(0.5, 0.0, edge.x) * (0.6 + wide.x);
+    out.color *= 1.0 - 0.14 * smoothstep(0.5, 0.0, edge.x) * (0.6 + wide);
 
     // The joint: a chamfer, then grey sealant smeared along it by hand.
     let smear = 0.014 + 0.006 * bumps(q * 9.0).x;
@@ -57,6 +64,90 @@ fn panel(s: Spot) -> Surface {
     let seal = vec3<f32>(0.115, 0.118, 0.122) * (1.0 + 0.5 * bumps(q * 31.0).x * keep(s.px, 0.05));
     out.color = mix(out.color, seal, joint * 0.9);
     out.slope = mix(out.slope, edge.yz * 0.3, joint);
+    return out;
+}
+
+// Panels with ceramic tiles of about 6 cm, finer than `cladding::tiles` paints them.
+fn mosaic(s: Spot) -> Surface {
+    let wide = layers((s.p + s.seed * 50.0) * 0.8, s.px * 0.8, 5);
+    let edge = edge_of(s.p, vec2<f32>(0.0), s.size);
+    let pitch = 0.0625;
+    let q = s.p / pitch;
+    let id = hash_cell(floor(q) + floor(s.seed * 90.0));
+    let rim = edge_of(fract(q) * pitch, vec2<f32>(0.0), vec2<f32>(pitch));
+    let k = keep(s.px, pitch);
+    let joint = below(rim.x, 0.003, s.px) * k;
+    let level = 0.66 + (s.seed.x - 0.5) * 0.14 + (id.x - 0.5) * 0.34 * k + wide.x * 0.22;
+    let lean = rim.yz * band(rim.x, 0.003, 0.008, s.px) * 0.5 * k + (id - 0.5) * 0.05 * k;
+    var out = glossy(tone(s, level), lean, 0.34, 42.0);
+    out.color = mix(out.color, s.first * 0.72, joint * 0.8);
+    // Some have come off.
+    let patch_noise = bumps(floor(q) * 0.23 + s.seed * 40.0).x;
+    let gone = step(0.62, patch_noise + (id.y - 0.5) * 0.5) * k;
+    out.color = mix(out.color, s.first * (0.62 + 0.3 * id.x), gone);
+    out.gloss *= (1.0 - joint) * (1.0 - gone);
+    return jointed(s, out, edge, wide.x);
+}
+
+// Plaster over brick; low down cut into large stones, as `cladding::stucco` paints them.
+fn stucco(s: Spot) -> Surface {
+    let q = s.p + s.seed * 20.0;
+    let wide = layers(q * 0.6, s.px * 0.6, 5);
+    let fine = layers(q * 30.0, s.px * 30.0, 3);
+    var out = matt(tone(s, 0.74 + wide.x * 0.35 + fine.x * 0.08), wide.yz * 0.012 + fine.yz * 0.006);
+    let streak = bumps(vec2<f32>(q.x * 5.0, q.y * 0.3)).x;
+    out.color *= 1.0 - 0.14 * smoothstep(0.15, 0.9, streak);
+    if s.details.x > 0.5 {
+        let size = vec2<f32>(1.125, 0.5625);
+        let row = floor(s.p.y / size.y);
+        let at = vec2<f32>(fract(s.p.x / size.x + fract(row * 0.5)), fract(s.p.y / size.y)) * size;
+        let edge = edge_of(at, vec2<f32>(0.0), size);
+        let groove = below(edge.x, 0.016, s.px);
+        out.slope += edge.yz * band(edge.x, 0.016, 0.055, s.px) * 1.1;
+        out.color *= 1.0 - 0.45 * groove;
+        return out;
+    }
+    let flake = layers(q * 0.9 + 11.0, s.px * 0.9, 6).x;
+    let bare = smoothstep(0.43, 0.44 + s.px, flake);
+    let rim = smoothstep(0.405, 0.43, flake) * (1.0 - bare);
+    let course = vec2<f32>(0.26, 0.077);
+    let line = floor(s.p.y / course.y);
+    let part = fract(vec2<f32>(s.p.x / course.x + fract(line * 0.5), s.p.y / course.y)) * course;
+    let mortar = below(edge_of(part, vec2<f32>(0.0), course).x, 0.006, s.px);
+    let stones = mix(s.second * (0.8 + fine.x * 0.5), s.first * 0.9, mortar);
+    out.color = mix(out.color * (1.0 + rim * 0.12), stones, bare);
+    return out;
+}
+
+// Blocks of tuff: porous, each of its own shade.
+fn stone(s: Spot) -> Surface {
+    let size = vec2<f32>(0.875, 0.4375);
+    let row = floor(s.p.y / size.y);
+    let across = s.p.x / size.x + hash_cell(vec2<f32>(row, 50.0)).x;
+    let id = hash_cell(vec2<f32>(floor(across), row) + floor(s.seed * 60.0));
+    let at = vec2<f32>(fract(across), fract(s.p.y / size.y)) * size;
+    let edge = edge_of(at, vec2<f32>(0.0), size);
+    let rough = layers(s.p * 7.0 + id * 30.0, s.px * 7.0, 6);
+    let pore = pebble(s.p * 34.0);
+    let hole = below(pore.dist, 0.08 + 0.2 * pore.id.x, s.px * 34.0) * step(0.55, pore.id.y)
+        * keep(s.px, 0.02);
+    let joint = below(edge.x, 0.009 + 0.003 * rough.x, s.px);
+    let color = tone(s, 0.22 + id.x * 0.62 + rough.x * 0.35) * (1.0 - 0.45 * hole);
+    let slope = rough.yz * 0.016 - pore.off * hole + edge.yz * band(edge.x, 0.009, 0.026, s.px) * 0.6;
+    return matt(mix(color, s.first * 0.55, joint * 0.8), slope * (1.0 - joint));
+}
+
+// Inside a lift: laminate like wood, a steel rail at hip height, and a kick plate.
+fn cabin(s: Spot) -> Surface {
+    let g = grain(s.p.yx, s.px, floor(s.p.x / 0.5625) * 0.37);
+    let seam = below(abs(fract(s.p.x / 0.5625) - 0.5) * -0.5625 + 0.28125, 0.004, s.px);
+    var out = glossy(tone(s, 0.5 + g * 0.35) * (1.0 - 0.6 * seam), vec2<f32>(0.0), 0.30, 40.0);
+    let rail = band(s.p.y, 0.875, 1.0, s.px);
+    let steel = max(rail, below(s.p.y, 0.19, s.px));
+    let brushed = bumps(vec2<f32>(s.p.x * 3.0, s.p.y * 300.0)).x * keep(s.px, 0.004);
+    out.color = mix(out.color, s.first * (0.85 + 0.15 * brushed), steel);
+    out.slope.y = rail * (0.94 - s.p.y) * -8.0;
+    out.gloss = mix(out.gloss, 0.55, steel);
     return out;
 }
 
@@ -383,6 +474,10 @@ fn surface(s: Spot, kind: i32, up: f32) -> Surface {
         case 20: { return parquet(s); }
         case 21: { return tile_floor(s); }
         case 22: { return linoleum(s); }
+        case 24: { return mosaic(s); }
+        case 25: { return stucco(s); }
+        case 26: { return stone(s); }
+        case 27: { return cabin(s); }
         default: { return matt(painted_wood(s, 0.4), vec2<f32>(0.0)); }
     }
 }

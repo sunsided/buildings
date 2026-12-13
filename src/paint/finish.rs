@@ -5,7 +5,8 @@
 //! in every look.
 
 use super::palette::{self, CHALK, CONCRETE, ENAMELS, Ramp, Rgb, WOOD};
-use super::{Texel, facade, inside, window};
+use super::{Texel, cladding, facade, inside, window};
+use crate::catalog::Cladding;
 use crate::noise;
 use crate::plan::RoomKind;
 use crate::solids::Material;
@@ -62,6 +63,14 @@ pub enum Pattern {
     Linoleum = 22,
     /// Plain painted wood: the edges of windows and doors.
     Plain = 23,
+    /// Panels with small ceramic tiles.
+    Mosaic = 24,
+    /// Plaster. Detail: 1 if it imitates large stones.
+    Stucco = 25,
+    /// Blocks of stone.
+    Stone = 26,
+    /// Laminated panels with a steel rail: the cabin of a lift.
+    Cabin = 27,
 }
 
 /// Everything the shader has to know about a surface.
@@ -91,8 +100,13 @@ impl Finish {
             Material::Bars => bars(t),
             Material::Leaf => leaf(t),
             Material::Stair => Self::new(t, Pattern::Stair, CONCRETE).accents(CHALK, CHALK),
+            Material::Wood => {
+                let paint = noise::pick(t.solid.seed, &ENAMELS);
+                Self::new(t, Pattern::Slats, paint).accents(WOOD, WOOD)
+            }
             _ if t.room.is_some() => room(t),
-            Material::Facade | Material::Inner => panel(t),
+            Material::Facade | Material::Inner => wall(t),
+            Material::Moulding => Self::new(t, Pattern::Concrete, cladding::moulding_paint(t)),
             Material::Plinth => Self::new(t, Pattern::Plinth, CONCRETE).endless(),
             Material::BalconySheet => Self::new(t, Pattern::Sheet, facade::balcony_paint(t)),
             Material::Concrete => Self::new(t, Pattern::Concrete, CONCRETE),
@@ -102,10 +116,6 @@ impl Finish {
             }
             Material::Roof => Self::new(t, Pattern::Metal, palette::METAL).endless(),
             Material::Brick => Self::new(t, Pattern::Brick, palette::BRICK),
-            Material::Wood => {
-                let paint = noise::pick(t.solid.seed, &ENAMELS);
-                Self::new(t, Pattern::Slats, paint).accents(WOOD, WOOD)
-            }
         }
     }
 
@@ -156,12 +166,48 @@ impl Finish {
     }
 }
 
+/// The outer wall, as its cladding has it.
+fn wall(t: &Texel) -> Finish {
+    let ramp = facade::wall_paint(t);
+    let seed = t.building.spec.seed;
+    let coat = |pattern| Finish::new(t, pattern, ramp).accents(CONCRETE, palette::BRICK);
+    match t.building.design.cladding {
+        Cladding::Panels => panel(t),
+        Cladding::Tiles => Finish {
+            pattern: Pattern::Mosaic,
+            ..panel(t)
+        },
+        Cladding::Stucco => {
+            let limit = cladding::rusticated_up_to(t);
+            let low = t.cell.y < limit;
+            let base = t.building.design.plinth - 2;
+            let finish = coat(Pattern::Stucco).details([u8::from(low), 0]);
+            let mut finish = Finish { seed, ..finish }.above(if low { base } else { limit });
+            if low {
+                finish.frame.max[1] = limit;
+            }
+
+            finish
+        }
+        Cladding::Tuff => Finish {
+            seed,
+            ..coat(Pattern::Stone)
+        }
+        .endless(),
+    }
+}
+
 /// A wall panel: every panel was cast on a different day.
 fn panel(t: &Texel) -> Finish {
     let ramp = facade::wall_paint(t);
     let frame = facade::panel_frame(t);
     let place = glam::IVec3::new(frame.min[0], frame.min[1], t.dir.step().x + 2);
-    let painted = ramp != palette::WALLS[0];
+    let bare = [
+        palette::WALLS[0],
+        palette::AGGREGATE[1],
+        palette::AGGREGATE[2],
+    ];
+    let painted = !bare.contains(&ramp);
 
     Finish {
         seed: noise::at(noise::mix(t.building.spec.seed, 31), place),
@@ -237,9 +283,11 @@ fn room(t: &Texel) -> Finish {
         (Dir::Up, RoomKind::Living | RoomKind::Bedroom) => {
             Finish::new(t, Pattern::Parquet, WOOD).endless()
         }
-        (Dir::Up, RoomKind::Bath) => Finish::new(t, Pattern::TileFloor, CHALK)
-            .accents(ENAMELS[3], CHALK)
-            .endless(),
+        (Dir::Up, RoomKind::Bath | RoomKind::InnerKitchen) => {
+            Finish::new(t, Pattern::TileFloor, CHALK)
+                .accents(ENAMELS[3], CHALK)
+                .endless()
+        }
         (Dir::Up, _) => Finish::new(t, Pattern::Linoleum, WOOD).endless(),
         (_, RoomKind::Stair) => Finish::new(t, Pattern::OilPaint, inside::stair_paint(t))
             .accents(ENAMELS[3], CHALK)
@@ -248,10 +296,15 @@ fn room(t: &Texel) -> Finish {
             .accents(CHALK, CHALK)
             .details([u8::MAX, 0])
             .above(inside::floor(t, room)),
-        (_, RoomKind::Kitchen) => Finish::new(t, Pattern::Tiles, taste(82))
-            .accents(taste(83), WOOD)
-            .details([inside::TILES, 0])
+        (_, RoomKind::Lift) => Finish::new(t, Pattern::Cabin, WOOD)
+            .accents(palette::METAL, palette::METAL)
             .above(inside::floor(t, room)),
+        (_, RoomKind::Kitchen | RoomKind::InnerKitchen) => {
+            Finish::new(t, Pattern::Tiles, taste(82))
+                .accents(taste(83), WOOD)
+                .details([inside::TILES, 0])
+                .above(inside::floor(t, room))
+        }
         _ => {
             let (motif, paper) = inside::paper(room);
             Finish::new(t, Pattern::Wallpaper, paper)

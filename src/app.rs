@@ -138,13 +138,17 @@ impl Game for App {
             let camera = ctx.gfx.camera3d;
             let mut painter = frame.painter(&mut ctx.gfx);
             painter.clear(weather.haze());
-            self.stage
-                .draw(&mut painter, &self.building, &camera, weather.horizon());
+            self.stage.draw(&mut painter, &camera, weather.horizon());
         }
 
         let before = self.options;
-        self.panel
-            .show(&mut ctx.gfx, frame, &mut self.options, &self.building);
+        let lift = self.view.lift_storey(&self.building);
+        self.panel.show(
+            &mut ctx.gfx,
+            frame,
+            &mut self.options,
+            (&self.building, lift),
+        );
         self.apply(before, ctx);
     }
 }

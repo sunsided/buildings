@@ -22,14 +22,17 @@ pub(super) fn room(t: &Texel) -> Rgb {
         Dir::Down => CHALK.at(3.0 + t.grain(80, 20) * 0.6),
         Dir::Up => ground(t, room),
         // Skirting board, except where floors are tiled.
-        _ if up < 2 && !matches!(room.kind, RoomKind::Stair | RoomKind::Bath) => {
+        _ if up < 2 && !matches!(room.kind, RoomKind::Stair | RoomKind::Bath | RoomKind::Lift) => {
             palette::WOOD.at(1.2)
         }
         _ => match room.kind {
             RoomKind::Stair => oil_paint(t, t.at()[1] - stair_level(t)),
             RoomKind::Bath => tiles(t, 2.8, taste(room, 81)),
-            RoomKind::Kitchen if up < i32::from(TILES) => tiles(t, 3.0, taste(room, 82)),
-            RoomKind::Kitchen => t.rough(&taste(room, 83), 3.4, 84),
+            RoomKind::Lift => cabin(t, up),
+            RoomKind::Kitchen | RoomKind::InnerKitchen if up < i32::from(TILES) => {
+                tiles(t, 3.0, taste(room, 82))
+            }
+            RoomKind::Kitchen | RoomKind::InnerKitchen => t.rough(&taste(room, 83), 3.4, 84),
             _ => wallpaper(t, room),
         },
     }
@@ -111,10 +114,21 @@ fn oil_paint(t: &Texel, up: i32) -> Rgb {
     CHALK.at(3.0 + t.grain(90, 14) * 0.7)
 }
 
+/// The walls of a lift: laminate that imitates wood, with a steel rail and kicked panels below.
+fn cabin(t: &Texel, up: i32) -> Rgb {
+    if (14..16).contains(&up) || up < 3 {
+        return palette::METAL.at(if up == 15 { 3.4 } else { 2.2 });
+    }
+    if t.hits_every(t.at()[0], 9) {
+        return palette::WOOD.at(0.8);
+    }
+
+    palette::WOOD.at(2.4 + t.grain(96, 5) * 0.6)
+}
+
 /// A colour this household chose for `key`.
 pub(super) fn taste(room: &Room, key: u32) -> Ramp {
-    let flat = room.flat.unwrap_or(0);
-    noise::pick(noise::mix(flat, key), &palette::WALLS)
+    noise::pick(noise::mix(room.household, key), &palette::WALLS)
 }
 
 /// Square tiles of 25 cm with light joints.
@@ -130,7 +144,7 @@ fn tiles(t: &Texel, level: f32, ramp: Ramp) -> Rgb {
 
 /// The number of the motif on a room's wallpaper (stripes, diamonds, sprigs), and its colours.
 pub(super) fn paper(room: &Room) -> (u8, Ramp) {
-    let seed = noise::mix(room.flat.unwrap_or(0), 92 + room.kind as u32);
+    let seed = noise::mix(room.household, 92 + room.kind as u32);
     let motif = match noise::mix(seed, 1) % 3 {
         0 => 0,
         1 => 1,
@@ -164,7 +178,7 @@ fn ground(t: &Texel, room: &Room) -> Rgb {
     let [x, z] = t.at();
     match room.kind {
         RoomKind::Living | RoomKind::Bedroom => parquet(t, [x, z]),
-        RoomKind::Bath => {
+        RoomKind::Bath | RoomKind::InnerKitchen => {
             let dark = (x.div_euclid(4) + z.div_euclid(4)).rem_euclid(2) == 0;
             if dark {
                 ENAMELS[3].at(1.8)

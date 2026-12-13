@@ -108,3 +108,55 @@ pub const ENAMELS: [Ramp; 5] = [
     // White that was.
     Ramp::new([0x8a_9296, 0xa6_acac, 0xbf_c3bf, 0xd2_d3cb, 0xe3_e2d6]),
 ];
+
+/// Grit and whitewash of East German panels: grey, sand, and a warm brown.
+pub const AGGREGATE: [Ramp; 4] = [
+    WALLS[0],
+    Ramp::new([0x86_8175, 0x9f_988a, 0xb5_ad9c, 0xc6_bfad, 0xd6_d0c0]),
+    Ramp::new([0x7a_6657, 0x94_7d6a, 0xab_927d, 0xbf_a791, 0xd0_bba7]),
+    WALLS[1],
+];
+
+/// Small tiles of Moscow towers: white, pale blue, sand.
+pub const TILES_MOSCOW: [Ramp; 3] = [
+    Ramp::new([0x93_9a9f, 0xae_b4b6, 0xc6_cac9, 0xd8_dad6, 0xe8_e8e2]),
+    Ramp::new([0x6b_8ba0, 0x86_a5b6, 0xa2_bdc9, 0xbb_d0d6, 0xd2_e0e1]),
+    Ramp::new([0x9a_8a6c, 0xb6_a583, 0xcd_bd9a, 0xde_d0b0, 0xec_e1c7]),
+];
+
+/// Tiles of central East Berlin: white or yellow.
+pub const TILES_BERLIN: [Ramp; 2] = [
+    Ramp::new([0x94_9690, 0xb0_b1a9, 0xc9_c9bf, 0xdb_dad0, 0xea_e8de]),
+    Ramp::new([0xa0_8742, 0xbc_a055, 0xd3_b76a, 0xe2_ca85, 0xee_dca6]),
+];
+
+/// Stucco: ochre, pink, pale green, sand.
+pub const STUCCO: [Ramp; 4] = [
+    Ramp::new([0x93_7034, 0xb0_8945, 0xc8_a159, 0xd9_b672, 0xe7_cb92]),
+    Ramp::new([0x93_6253, 0xb0_7a68, 0xc6_9280, 0xd7_aa98, 0xe5_c2b2]),
+    Ramp::new([0x69_7c66, 0x82_967d, 0x9b_ae94, 0xb3_c3ab, 0xca_d6c2]),
+    Ramp::new([0x8e_7f66, 0xaa_9a7e, 0xc2_b297, 0xd4_c6ad, 0xe3_d8c3]),
+];
+
+/// Whitewash of the falowiec.
+pub const WHITEWASH: [Ramp; 2] = [
+    Ramp::new([0x8b_9093, 0xa8_acac, 0xc1_c4c1, 0xd5_d6d0, 0xe6_e5dd]),
+    WALLS[1],
+];
+
+/// White and brown grit of Riga's estates.
+pub const RIGA: [Ramp; 3] = [
+    Ramp::new([0x88_8984, 0xa3_a39c, 0xbb_bab1, 0xcd_cbc1, 0xde_dbd1]),
+    AGGREGATE[2],
+    WALLS[0],
+];
+
+/// Tuff: pink, ochre, and the dark stone of Gyumri.
+pub const TUFF: [Ramp; 3] = [
+    Ramp::new([0x7d_4f48, 0x9a_675d, 0xb3_7f73, 0xc7_978a, 0xd9_b1a4]),
+    Ramp::new([0x80_6248, 0x9b_7b5c, 0xb2_9372, 0xc6_aa8a, 0xd8_c1a4]),
+    Ramp::new([0x3c_3839, 0x50_4a4a, 0x66_5e5c, 0x7c_7370, 0x93_8a85]),
+];
+
+/// Pink and grey panels of Yerevan.
+pub const YEREVAN: [Ramp; 3] = [WALLS[3], WALLS[0], AGGREGATE[1]];

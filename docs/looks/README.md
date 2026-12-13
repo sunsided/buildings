@@ -14,7 +14,8 @@ All share `type=Khrushchyovka&seed=17&sections=4&coarse=1&weather=hazy&sun=0.62`
 | `hazy-street.png` | `look=painted&walk=1&view=25,30,0&at=400,0,-120` |
 
 Taken in Chrome at 1280 x 800, where one coarse pixel is two screen pixels. The building in the
-overview now stands further right, clear of the panel; clouds drift with time.
+overview now stands further right, clear of the panel, which has gained controls since; clouds
+drift with time.
 
 What makes the look:
 

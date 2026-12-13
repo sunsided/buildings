@@ -13,6 +13,7 @@ use crate::noise;
 use crate::solids::{Material, Solid};
 use crate::units::Dir;
 
+mod cladding;
 mod facade;
 pub mod finish;
 mod inside;
@@ -115,15 +116,16 @@ impl Texel<'_> {
     }
 }
 
-/// The colour of `t`, with soft shadows in corners.
+/// The colour of `t`, with soft shadows in corners. `is_opaque` is [`Building::is_opaque`] or a
+/// faster way to ask the same.
 #[must_use]
-pub fn texel(t: &Texel) -> Rgba {
+pub fn texel(t: &Texel, is_opaque: impl Fn(IVec3) -> bool) -> Rgba {
     let Rgba([r, g, b, alpha]) = surface(t);
     if alpha == HOLE {
         return Rgba::NOTHING;
     }
 
-    let Rgb([r, g, b]) = Rgb([r, g, b]).scaled(1.0 - occlusion(t));
+    let Rgb([r, g, b]) = Rgb([r, g, b]).scaled(1.0 - occlusion(t, is_opaque));
     Rgba([r, g, b, alpha])
 }
 
@@ -136,31 +138,32 @@ fn surface(t: &Texel) -> Rgba {
         Material::Bars => facade::bars(t),
         Material::Leaf => inside::leaf(t).into(),
         Material::Stair => inside::stair(t).into(),
+        Material::Wood => facade::slats(t).into(),
         _ if t.room.is_some() => inside::room(t).into(),
         Material::Facade | Material::Inner => facade::wall(t).into(),
         Material::Plinth => facade::plinth(t).into(),
+        Material::Moulding => cladding::moulding(t).into(),
         Material::BalconySheet => facade::sheet(t).into(),
         Material::Concrete => t.rough(&palette::CONCRETE, 2.4, 20).into(),
         Material::Metal => t.rough(&palette::METAL, 2.0, 21).into(),
         Material::Roof => facade::roof(t).into(),
         Material::Brick => facade::brick(t).into(),
-        Material::Wood => facade::slats(t).into(),
     }
 }
 
 /// How much darker a place is for being near a corner: 0 in the open, in visible steps.
-fn occlusion(t: &Texel) -> f32 {
+fn occlusion(t: &Texel, is_opaque: impl Fn(IVec3) -> bool) -> f32 {
     /// Darkening per blocked direction.
     const STEP: f32 = 0.09;
     let front = t.cell + t.dir.step() * 2;
-    let blocked = t.dir.tangents().into_iter().flat_map(|axis| {
+    let around = t.dir.tangents().into_iter().flat_map(|axis| {
         [-3, 3].map(|off| {
             let mut p = front;
             p[axis] += off;
-            t.building.is_opaque(p)
+            p
         })
     });
-    let near = blocked.filter(|b| *b).count();
+    let near = around.filter(|p| is_opaque(*p)).count();
 
     [0.0, STEP, STEP * 2.0, STEP * 2.5, STEP * 3.0][near]
 }

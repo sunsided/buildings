@@ -6,7 +6,7 @@
 use glam::{Vec2, Vec3};
 
 use crate::building::Building;
-use crate::units::{IBox, PER_METRE, cell, float};
+use crate::units::{IBox, PER_METRE, cell, float, metres};
 
 /// Half the width of a person, in units.
 const HALF_WIDTH: f32 = 3.5;
@@ -47,14 +47,35 @@ impl Walker {
             building,
             feet: start,
         };
-        let delta = goal - start;
+        let mut delta = goal - start;
+        if building.is_closed() {
+            // The short way across the place where the ends of a ring meet.
+            let lap = float(building.length());
+            delta.x -= (delta.x / lap).round() * lap;
+        }
         let strides = (delta.length() / STRIDE).ceil().max(1.0);
         for _ in 0..cell(strides) {
             body.slide(delta / strides);
         }
 
         self.drop(&mut body, dt);
+        body.feet.x = building.wrapped(body.feet.x);
         self.feet = building.bend.to_world(body.feet);
+    }
+
+    /// Take the lift up or down by `storeys`. Returns whether there is one here that goes there.
+    ///
+    /// A cabin waits at every storey, so a ride only changes the height.
+    pub fn ride(&mut self, building: &Building, storeys: i32) -> bool {
+        let here = building.bend.to_local(self.feet);
+        let from = building.lift_at(here).and_then(|lift| lift.storey);
+        let goal = from.map(|storey| storey + storeys);
+        if !goal.is_some_and(|storey| (0..building.design.storeys).contains(&storey)) {
+            return false;
+        }
+
+        self.feet.y += metres(storeys * building.design.storey_height);
+        true
     }
 
     /// Follow the ground down a step, or fall.
@@ -122,8 +143,26 @@ impl Body<'_> {
     fn tops(&self, feet: Vec3, height: f32) -> impl Iterator<Item = f32> {
         /// Touching is not overlapping, whatever the rounding.
         const SLACK: f32 = 0.01;
-        let low = feet - Vec3::new(HALF_WIDTH, -SLACK, HALF_WIDTH);
-        let high = feet + Vec3::new(HALF_WIDTH, height - SLACK, HALF_WIDTH);
+        let length = float(self.building.length());
+        // Near the ends of a ring, what is at the other end is just as near.
+        let laps: &[f32] = if !self.building.is_closed() {
+            &[0.0]
+        } else if feet.x < length * 0.5 {
+            &[0.0, 1.0]
+        } else {
+            &[0.0, -1.0]
+        };
+
+        laps.iter().flat_map(move |lap| {
+            let feet = feet + Vec3::X * lap * length;
+            let low = feet - Vec3::new(HALF_WIDTH, -SLACK, HALF_WIDTH);
+            let high = feet + Vec3::new(HALF_WIDTH, height - SLACK, HALF_WIDTH);
+            self.solids_between(low, high)
+        })
+    }
+
+    /// The tops of all boxes overlapping the space between two corners.
+    fn solids_between(&self, low: Vec3, high: Vec3) -> impl Iterator<Item = f32> {
         let reach = IBox {
             min: low.floor().as_ivec3(),
             max: high.ceil().as_ivec3(),

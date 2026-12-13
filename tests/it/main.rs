@@ -2,13 +2,14 @@
 //! walk everywhere.
 
 mod layout;
+mod pinned;
 mod surface;
 mod walking;
 
 use buildings::building::Building;
 use buildings::spec::{Kind, Spec};
 
-/// Every type with a few seeds and sizes.
+/// Every type with a few seeds and sizes; those that come in one size have that.
 fn samples() -> impl Iterator<Item = Building> {
     Kind::ALL.into_iter().flat_map(|kind| {
         (0..6).map(move |seed: u32| {

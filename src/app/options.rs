@@ -22,7 +22,8 @@ pub(super) struct Options {
     /// The panel is open.
     pub panel: bool,
     /// Where one looks from at the start: yaw and pitch in degrees, then the distance in metres.
-    pub view: [f32; 3],
+    /// Without a choice, from where the whole building is in view.
+    pub view: Option<[f32; 3]>,
     /// Where one starts walking: `x`, `y` and `z` in building units.
     pub at: Option<[f32; 3]>,
 }
@@ -37,7 +38,7 @@ impl Default for Options {
             sun: 0.62,
             walking: false,
             panel: true,
-            view: [32.0, 16.0, 62.0],
+            view: None,
             at: None,
         }
     }
@@ -54,6 +55,7 @@ impl Options {
     fn parse(text: &str) -> Self {
         let mut options = Self::default();
         let mut coarse = None;
+        let mut sections = None;
         for pair in text.split(['&', ' ']).filter_map(|p| p.split_once('=')) {
             if options.set(pair.0, pair.1).is_none() {
                 log::warn!("ignoring start option {}={}", pair.0, pair.1);
@@ -61,8 +63,16 @@ impl Options {
             if pair.0 == "coarse" {
                 coarse = Some(options.coarse);
             }
+            if pair.0 == "sections" {
+                sections = Some(options.spec.sections);
+            }
         }
         options.coarse = coarse.unwrap_or(options.look != Look::Detailed);
+        options.spec = Spec {
+            sections: sections.unwrap_or(options.spec.kind.usual_sections()),
+            ..options.spec
+        }
+        .valid();
 
         options
     }
@@ -71,11 +81,11 @@ impl Options {
     fn set(&mut self, name: &str, value: &str) -> Option<()> {
         match name {
             "type" => {
-                let same = |k: &Kind| k.name().eq_ignore_ascii_case(value);
+                let same = |k: &Kind| plain(k.name()) == plain(value);
                 self.spec.kind = Kind::ALL.into_iter().find(same)?;
             }
             "seed" => self.spec.seed = value.parse().ok()?,
-            "sections" => self.spec.sections = value.parse::<i32>().ok()?.clamp(1, 8),
+            "sections" => self.spec.sections = value.parse().ok()?,
             "look" => {
                 self.look = match value {
                     "painted" => Look::Painted,
@@ -92,13 +102,19 @@ impl Options {
             "sun" => self.sun = number(value)?.rem_euclid(1.0),
             "walk" => self.walking = value == "1",
             "panel" => self.panel = value == "1",
-            "view" => self.view = triple(value)?,
+            "view" => self.view = Some(triple(value)?),
             "at" => self.at = Some(triple(value)?),
             _ => return None,
         }
 
         Some(())
     }
+}
+
+/// Only the letters and digits of a name, all small: `WBS 70` may be given as `wbs70`.
+fn plain(name: &str) -> String {
+    let letters = name.chars().filter(char::is_ascii_alphanumeric);
+    letters.map(|c| c.to_ascii_lowercase()).collect()
 }
 
 /// A finite number.
@@ -134,13 +150,25 @@ mod tests {
         let mut options = Options::default();
 
         assert_eq!(options.set("view", "10,-5,30"), Some(()));
-        assert_eq!(options.view, [10.0, -5.0, 30.0]);
+        assert_eq!(options.view, Some([10.0, -5.0, 30.0]));
         assert_eq!(options.set("view", "10,30"), None);
         assert_eq!(options.set("weather", "hazy"), Some(()));
         assert_eq!(options.weather, Weather::Hazy);
         assert_eq!(options.set("sun", "inf"), None);
-        assert_eq!(options.set("sections", "900"), Some(()));
-        assert_eq!(options.spec.sections, 8);
+    }
+
+    #[test]
+    fn a_type_decides_how_many_sections_there_can_be() {
+        for (text, kind, sections) in [
+            ("", Kind::Khrushchyovka, 4),
+            ("sections=900", Kind::Khrushchyovka, 8),
+            ("sections=2&type=wbs70", Kind::Wbs70, 2),
+            ("type=RingHouse&sections=3", Kind::RingHouse, 26),
+            ("type=Falowiec", Kind::Falowiec, 5),
+        ] {
+            let spec = Options::parse(text).spec;
+            assert_eq!((spec.kind, spec.sections), (kind, sections), "{text}");
+        }
     }
 
     #[test]

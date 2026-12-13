@@ -15,6 +15,7 @@ use crate::spec::Look;
 use crate::units::{Dir, float, metres};
 use crate::walk::Walker;
 
+mod ground;
 mod materials;
 
 use materials::Materials;
@@ -22,8 +23,8 @@ use materials::Materials;
 /// Distance from the facade, in units, at which the rooms behind it get loaded.
 const NEARBY: f32 = 170.0;
 
-/// Half the size of the ground, in metres.
-const GROUND: f32 = 700.0;
+/// Buildings with more outside zones than this take long enough to watch them grow.
+const MANY_ZONES: usize = 20;
 
 /// A zone on the GPU.
 struct Loaded {
@@ -55,8 +56,10 @@ pub(super) struct Stage {
     /// Zones on display.
     shown: BTreeMap<Zone, Loaded>,
     /// The outside of the next building, while it is being built. The last one stays up until
-    /// it is complete.
+    /// it is complete, unless it is `rising`.
     coming: BTreeMap<Zone, Loaded>,
+    /// The next building is large, or the first: show what there is of it, as it grows.
+    rising: bool,
     /// Outside zones still to build.
     queue: VecDeque<Zone>,
     /// The rooms around the walker.
@@ -71,8 +74,10 @@ pub(super) struct Stage {
     detailed: Option<Materials>,
     /// Only casts the shadows of closed windows.
     blind: MaterialId,
-    /// The land.
+    /// The land, laid out around the building on display.
     ground: MeshId,
+    /// See [`site`].
+    site: [f32; 4],
     /// A cube to draw the sky on.
     sky: MeshId,
 }
@@ -86,13 +91,15 @@ impl Stage {
             shown_look: look,
             shown: BTreeMap::new(),
             coming: BTreeMap::new(),
+            rising: true,
             queue: VecDeque::new(),
             open: None,
             adapted: 0.0,
             pixels: Materials::pixels(gfx),
             detailed: None,
             blind: gfx.create_material(&MaterialDesc::new("blind", blind)),
-            ground: ground_mesh(gfx),
+            ground: ground::mesh(gfx, building),
+            site: site(building),
             sky: sky_mesh(gfx),
         };
         stage.replace(building, look);
@@ -104,6 +111,7 @@ impl Stage {
     pub fn replace(&mut self, building: &Building, look: Look) {
         self.look = look;
         self.queue = Zone::outside(building).into();
+        self.rising = self.shown.is_empty() || self.queue.len() > MANY_ZONES;
         self.open = None;
     }
 
@@ -138,6 +146,9 @@ impl Stage {
             for old in std::mem::take(&mut self.coming).into_values() {
                 free(gfx, &old);
             }
+            if self.rising {
+                self.clear_site(gfx, building);
+            }
         }
         if self.look == Look::Detailed && self.detailed.is_none() {
             self.detailed = Some(Materials::detailed(gfx));
@@ -147,12 +158,24 @@ impl Stage {
             self.coming.insert(zone, upload(gfx, &chunk));
         }
         if self.queue.is_empty() {
-            self.shown_look = self.look;
-            let last = std::mem::replace(&mut self.shown, std::mem::take(&mut self.coming));
-            for old in last.into_values() {
-                free(gfx, &old);
+            if !self.rising {
+                self.clear_site(gfx, building);
             }
+            self.shown = std::mem::take(&mut self.coming);
+            self.rising = false;
         }
+    }
+
+    /// Tear down what is on display, and lay out the land for `building`.
+    fn clear_site(&mut self, gfx: &mut Graphics, building: &Building) {
+        for old in std::mem::take(&mut self.shown).into_values() {
+            free(gfx, &old);
+        }
+
+        self.shown_look = self.look;
+        gfx.remove_mesh(self.ground);
+        self.ground = ground::mesh(gfx, building);
+        self.site = site(building);
     }
 
     /// Let the eye get used to the light where it is, over `dt` seconds.
@@ -169,13 +192,7 @@ impl Stage {
     }
 
     /// Draw everything in view. The land fades completely within `horizon` metres.
-    pub fn draw(
-        &self,
-        painter: &mut Painter<'_>,
-        building: &Building,
-        camera: &Camera3D,
-        horizon: f32,
-    ) {
+    pub fn draw(&self, painter: &mut Painter<'_>, camera: &Camera3D, horizon: f32) {
         let eye = camera.eye;
         let frustum = Frustum::new(Mat4::from_cols_array_2d(&camera.view_proj()));
         let open = self.open.map_or([1.0, 0.0, 0.0, 0.0], |o| {
@@ -185,7 +202,8 @@ impl Stage {
         let materials = detailed.unwrap_or(self.pixels);
         let adapted = detailed.map_or(1.0, |_| self.adapted);
         let place = MeshInstance::new(transform::identity(), [adapted, 1.0, 1.0, 1.0]);
-        for zone in self.shown.values() {
+        let growing = self.coming.values().filter(|_| self.rising);
+        for zone in self.shown.values().chain(growing) {
             // What is out of view may still cast shadows into it.
             if let Some(mesh) = zone.solid {
                 painter.mesh_textured(mesh, place.with_params(open), materials.solid, zone.texture);
@@ -203,11 +221,7 @@ impl Stage {
             transform::translation([0.0, -0.02, 0.0]),
             [adapted, 1.0, 1.0, horizon],
         );
-        painter.mesh_ex(
-            self.ground,
-            land.with_params(site(building)),
-            materials.ground,
-        );
+        painter.mesh_ex(self.ground, land.with_params(self.site), materials.ground);
         let sky = MeshInstance::new(transform::translation(eye), [1.0; 4])
             .with_params([adapted, 0.0, 0.0, 0.0]);
         painter.mesh_ex(self.sky, sky, materials.sky);
@@ -307,15 +321,6 @@ fn free(gfx: &mut Graphics, zone: &Loaded) {
     }
 
     gfx.remove_texture(zone.texture);
-}
-
-/// A large square at street level.
-fn ground_mesh(gfx: &mut Graphics) -> MeshId {
-    let corners = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
-    let vertices = corners
-        .map(|[x, z]: [f32; 2]| MeshVertex::new([x * GROUND, 0.0, z * GROUND], [0.0, 1.0, 0.0]));
-
-    gfx.create_mesh(&vertices, &[0_u16, 1, 2, 0, 2, 3])
 }
 
 /// A cube around the camera, beyond everything else.

@@ -11,7 +11,7 @@ use crate::paint::finish::Finish;
 use crate::paint::{Rgb, Texel};
 use crate::solids::{Material, Opacity};
 use crate::spec::Look;
-use crate::units::{Dir, IBox, Rect, cell, float, id, index, metres};
+use crate::units::{Dir, Rect, cell, float, id, index, metres};
 
 mod banister;
 
@@ -46,7 +46,7 @@ pub(super) fn chunk(building: &Building, zone: Zone) -> Chunk {
         texels: vec![255; index(width * (records + height)) * 4],
     };
 
-    let space = Space::new(building, surroundings(&faces));
+    let space = Space::around(building, &faces, REACH);
     for (i, (face, finish)) in faces.iter().zip(&finishes).enumerate() {
         let number = id(i).cast_signed();
         let at = index(number * RECORD) * 4;
@@ -68,22 +68,6 @@ pub(super) fn chunk(building: &Building, zone: Zone) -> Chunk {
     }
 
     chunk
-}
-
-/// The box around `faces`, and as far as shadows on them come from.
-fn surroundings(faces: &[Face]) -> IBox {
-    let boxes = faces.iter().map(|f| {
-        let mut bounds = IBox::new([f.plane; 2], [f.plane; 2], [f.plane; 2]);
-        for (i, axis) in f.dir.tangents().into_iter().enumerate() {
-            bounds.min[axis] = f.rect.min[i];
-            bounds.max[axis] = f.rect.max[i];
-        }
-
-        bounds
-    });
-    let all = boxes.reduce(|a, b| a.union(&b));
-
-    all.map_or(IBox::new([0; 2], [0; 2], [0; 2]), |b| b.grown(REACH))
 }
 
 /// The geometries `face` goes to.
@@ -110,7 +94,7 @@ fn is_back_of_bars(building: &Building, face: &Face) -> bool {
     solid.material == Material::Bars && !front && face.dir != Dir::Up
 }
 
-/// Cut outer walls at the joints between panels.
+/// Cut outer walls at the joints between panels, or where one coat ends and the next begins.
 fn split_at_panels(building: &Building, faces: Vec<Face>) -> Vec<Face> {
     let mut out = Vec::with_capacity(faces.len());
     let mut left = faces;

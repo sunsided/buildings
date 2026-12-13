@@ -56,11 +56,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let px = 0.5 * (length(dpdx(in.world.xz)) + length(dpdy(in.world.xz)));
     let p = in.world.xz;
     let rough = layers(p * 1.1, px * 1.1, 4).x;
-    let off = vec2<f32>(abs(p.x) - in.params.x, abs(p.y) - in.params.y);
+    // The same place as the building sees it, which may be bent.
+    let q = in.data.xy;
+    let off = vec2<f32>(abs(q.x) - in.params.x, abs(q.y) - in.params.y);
     let beyond = max(off.x, off.y);
-    let door = abs(fract((p.x + in.params.x - in.params.w) / in.params.z + 0.5) - 0.5) * in.params.z;
-    let yard = -p.y - in.params.y;
-    let street = p.y - in.params.y;
+    let door = abs(fract((q.x + in.params.x - in.params.w) / in.params.z + 0.5) - 0.5) * in.params.z;
+    let yard = -q.y - in.params.y;
+    let street = q.y - in.params.y;
     let along = off.x < 12.0;
     // Grass grows over the edges.
     let fringe = rough * 0.06;
@@ -77,19 +79,19 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         color = asphalt_fine(p, px);
     } else {
         if paved < 1.0 { color = lawn(p, px); }
-        if paved > 0.0 { color = mix(color, slabs(p, 0.5, px), paved); }
+        if paved > 0.0 { color = mix(color, slabs(q, 0.5, px), paved); }
     }
     // Kerb stones, a metre long each.
     let kerb = max(
         select(0.0, max(band(yard, 6.85, 7.0, px), band(yard, 11.8, 11.95, px)), along),
         band(street, 12.6, 12.75, px));
-    let stone = 1.0 - 0.5 * below(abs(fract(p.x) - 0.5) * -1.0 + 0.5, 0.006, px);
+    let stone = 1.0 - 0.5 * below(abs(fract(q.x) - 0.5) * -1.0 + 0.5, 0.006, px);
     color = mix(color, vec3<f32>(0.42, 0.415, 0.39) * stone * (1.0 + rough * 0.4), kerb);
-    let dash = band(street, 17.44, 17.56, px) * step(fract(p.x / 6.0), 0.5);
+    let dash = band(street, 17.44, 17.56, px) * step(fract(q.x / 6.0), 0.5);
     let worn = smoothstep(-0.5, 0.1, layers(p * 6.0, px * 6.0, 3).x + 0.12);
     color = mix(color, vec3<f32>(0.60, 0.60, 0.56), dash * worn * 0.85);
 
-    // Near the walls less sky is left. The building is straight.
+    // Near the walls less sky is left. 
     let near = 1.0 - 0.45 * exp(-max(beyond, 0.0) * 0.9);
     let n = vec3<f32>(0.0, 1.0, 0.0);
     let sun = scene.dir_color.rgb * max(scene.dir_direction.y, 0.0) * scene_dir_lit(in.world, n);

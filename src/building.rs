@@ -1,15 +1,17 @@
 //! A generated building: rooms, boxes and openings, with the spatial index over the boxes.
 
-use glam::IVec3;
+use std::collections::BTreeMap;
+
+use glam::{IVec3, Vec3};
 
 use crate::bend::Bend;
-use crate::catalog::Design;
+use crate::catalog::{Design, Shape};
 use crate::index::Index;
 use crate::noise;
 use crate::plan::{self, INNER, Layout, OUTER, RoomKind};
 use crate::solids::{Material, Solid, facade, inside, roof, stairs};
 use crate::spec::Spec;
-use crate::units::{IBox, id};
+use crate::units::{IBox, Rect, float, id};
 
 /// A room somewhere in the building.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,6 +20,8 @@ pub struct Room {
     pub kind: RoomKind,
     /// The flat it belongs to, unique in the building; `None` for a stairwell.
     pub flat: Option<u32>,
+    /// Who furnished it, for choices of taste: the flat, or in a shared one the household.
+    pub household: u32,
     /// The section, counted along the building.
     pub section: i32,
     /// The storey, counted from 0; `None` for a stairwell, which spans all of them.
@@ -37,6 +41,8 @@ pub enum OpeningKind {
     StairWindow,
     /// The street door of a section.
     StreetDoor,
+    /// A door to the gallery, of a flat or the stairs.
+    GalleryDoor,
 }
 
 /// An opening in the outer wall.
@@ -57,8 +63,8 @@ pub struct Opening {
 /// A door inside the building.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Door {
-    /// Indices into [`Building::rooms`] of the rooms it connects.
-    pub rooms: [u32; 2],
+    /// Indices into [`Building::rooms`] of the rooms it connects; `None` is the gallery.
+    pub rooms: [Option<u32>; 2],
     /// The opening in the wall.
     pub bounds: IBox,
 }
@@ -70,14 +76,14 @@ pub struct Building {
     pub spec: Spec,
     /// The rules of its type.
     pub design: Design,
-    /// The layout every section and storey repeats.
-    pub layout: Layout,
     /// All rooms, stairwells included.
     pub rooms: Vec<Room>,
     /// All doors between rooms.
     pub doors: Vec<Door>,
     /// All openings in the outer walls.
     pub openings: Vec<Opening>,
+    /// Open spaces within the outline: passages through the house.
+    pub passages: Vec<IBox>,
     /// All boxes. Where two overlap, the later one is visible.
     pub solids: Vec<Solid>,
     /// Finds solids by place.
@@ -90,7 +96,8 @@ impl Building {
     /// Generate the building of `spec`.
     #[must_use]
     pub fn generate(spec: Spec) -> Self {
-        let design = Design::of(spec.kind);
+        let spec = spec.valid();
+        let design = Design::of(spec);
         let mut parts = Parts::new(spec, design);
         parts.add_rooms();
         facade::build(&mut parts);
@@ -98,15 +105,15 @@ impl Building {
         stairs::build(&mut parts);
         roof::build(&mut parts);
 
-        let bend = Bend::straight(parts.length(), parts.depth());
+        let bend = parts.design.bend(spec.sections);
         Self {
             spec,
             index: Index::new(&parts.solids),
             design: parts.design,
-            layout: parts.layout,
             rooms: parts.rooms,
             doors: parts.doors,
             openings: parts.openings,
+            passages: parts.passages,
             solids: parts.solids,
             bend,
         }
@@ -133,10 +140,46 @@ impl Building {
     /// Whether `bounds` lies in a stairwell, as its windows and the street door do.
     #[must_use]
     pub fn in_stairwell(&self, bounds: &IBox) -> bool {
-        let mut stairwells = self.rooms.iter().filter(|r| r.kind == RoomKind::Stair);
-        let reach = bounds.grown(1);
+        let design = &self.design;
+        let [x, z] = plan::stairwell(&design.section);
+        let length = design.section.length();
+        let start = (bounds.min.x + bounds.size().x / 2).div_euclid(length) * length;
+        // On the ground floor, stairs within the house are reached through a lobby.
+        let lobby = bounds.min.y < design.plinth + design.storey_height;
+        let front = if lobby { 0 } else { z[0] };
+        let well = IBox::new(
+            x.map(|x| start + x),
+            [0, self.top()],
+            [front.max(OUTER - 1), z[1]],
+        );
 
-        stairwells.any(|r| r.volumes.iter().any(|v| v.intersect(&reach).is_some()))
+        well.intersect(&bounds.grown(1)).is_some()
+    }
+
+    /// Whether the ends of the building meet.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.design.shape == Shape::Ring
+    }
+
+    /// `x`, counted around a ring past its ends, as the same place between them. Straight
+    /// buildings have nothing beyond their ends, so there it stays what it is.
+    #[must_use]
+    pub fn wrapped(&self, x: f32) -> f32 {
+        if self.is_closed() {
+            x.rem_euclid(float(self.length()))
+        } else {
+            x
+        }
+    }
+
+    /// The lift whose cabin the place `p` (building space) is in.
+    #[must_use]
+    pub fn lift_at(&self, p: Vec3) -> Option<&Room> {
+        let cell = p.floor().as_ivec3();
+        let mut lifts = self.rooms.iter().filter(|r| r.kind == RoomKind::Lift);
+
+        lifts.find(|r| r.volumes.iter().any(|v| v.contains(cell)))
     }
 
     /// Whether the cell `p` is filled by something that hides what is behind it. The ground
@@ -159,14 +202,18 @@ pub struct Parts {
     pub spec: Spec,
     /// The rules of its type.
     pub design: Design,
-    /// The layout every section and storey repeats.
-    pub layout: Layout,
+    /// The layout of every storey, then that of the ground floor where it has its own.
+    pub layouts: Vec<Layout>,
     /// See [`Building::rooms`].
     pub rooms: Vec<Room>,
+    /// The rooms by letter, section and storey (0 for a stairwell).
+    places: BTreeMap<(char, i32, i32), u32>,
     /// See [`Building::doors`].
     pub doors: Vec<Door>,
     /// See [`Building::openings`].
     pub openings: Vec<Opening>,
+    /// See [`Building::passages`].
+    pub passages: Vec<IBox>,
     /// See [`Building::solids`].
     pub solids: Vec<Solid>,
 }
@@ -174,15 +221,20 @@ pub struct Parts {
 impl Parts {
     /// An empty site for `spec`.
     fn new(spec: Spec, design: Design) -> Self {
-        let layout = Layout::new(&design.section, stairs::landing(&design));
+        let landing = stairs::landing(&design);
+        let plans = std::iter::once(&design.section).chain(&design.ground);
+        let layouts = plans.map(|p| Layout::new(p, landing, design.gallery.is_some()));
+        let layouts = layouts.collect();
 
         Self {
             spec,
             design,
-            layout,
+            layouts,
             rooms: Vec::new(),
+            places: BTreeMap::new(),
             doors: Vec::new(),
             openings: Vec::new(),
+            passages: Vec::new(),
             solids: Vec::new(),
         }
     }
@@ -203,6 +255,18 @@ impl Parts {
     #[must_use]
     pub fn section_start(&self, section: i32) -> i32 {
         self.design.section.length() * section
+    }
+
+    /// The layout of a storey.
+    #[must_use]
+    pub fn layout(&self, section: i32, storey: i32) -> &Layout {
+        &self.layouts[usize::from(storey == 0 && self.design.has_own_ground(section))]
+    }
+
+    /// Whether the ends of the building meet.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.design.shape == Shape::Ring
     }
 
     /// Floor level of `storey`; the roof's for the number of storeys.
@@ -245,16 +309,15 @@ impl Parts {
     }
 
     /// The index of the room drawn as `key`.
+    ///
+    /// # Panics
+    ///
+    /// If the storey has no such room.
     #[must_use]
     pub fn room(&self, key: char, section: i32, storey: i32) -> u32 {
-        let (flat, kind) = self.design.section.room(key);
-        let flat = self.flat(flat, section, storey);
-        let storey = (kind != RoomKind::Stair).then_some(storey);
-        let found = self.rooms.iter().position(|r| {
-            r.flat == flat && r.kind == kind && r.section == section && r.storey == storey
-        });
+        let stairs = self.design.section.room(key).1 == RoomKind::Stair;
 
-        id(found.unwrap_or_default())
+        self.places[&(key, section, if stairs { 0 } else { storey })]
     }
 
     /// The building-wide number of the flat at position `flat` on a landing; `None` for 0.
@@ -266,59 +329,127 @@ impl Parts {
         (flat > 0).then(|| before + u32::from(flat))
     }
 
-    /// Create every room with its volumes, stairwells first.
+    /// Create every room with its volumes, and the passages.
     fn add_rooms(&mut self) {
         for section in 0..self.spec.sections {
-            for &(key, flat, kind) in self.design.section.legend {
-                if kind == RoomKind::Stair {
-                    self.add_room(key, flat, kind, section, None);
-                    continue;
-                }
-
-                for storey in 0..self.design.storeys {
-                    self.add_room(key, flat, kind, section, Some(storey));
+            for (key, flat, kind) in self.design.section.legend.clone() {
+                let storeys = if kind == RoomKind::Stair {
+                    1
+                } else {
+                    self.design.storeys
+                };
+                for storey in 0..storeys {
+                    self.add_room(key, flat, kind, section, storey);
                 }
             }
         }
     }
 
-    /// Create one room. Its volume includes doorways in the walls at its lower sides and ends
-    /// behind the window panes.
-    fn add_room(&mut self, key: char, flat: u8, kind: RoomKind, section: i32, storey: Option<i32>) {
-        let y = match storey {
-            Some(storey) => [self.floor(storey), self.floor(storey + 1) - INNER],
-            None => [0, self.floor(self.design.storeys) - INNER],
+    /// Create one room, if the storey has it. Its volume includes doorways in the walls at its
+    /// lower sides and ends behind the window panes.
+    fn add_room(&mut self, key: char, flat: u8, kind: RoomKind, section: i32, storey: i32) {
+        let is_stair = kind == RoomKind::Stair;
+        let volumes = if is_stair {
+            self.stair_volumes(key, section)
+        } else {
+            let y = [self.floor(storey), self.floor(storey + 1) - INNER];
+            self.volumes(key, section, storey, y)
         };
-        let inside = [OUTER - 1, self.depth() - OUTER + 1];
-        let start = self.section_start(section);
-        let areas = self.layout.areas.iter().filter(|(k, ..)| *k == key);
-        let volumes = areas.map(|(_, x, z)| {
-            let z = [z[0].max(inside[0]), z[1].min(inside[1])];
-            IBox::new([start + x[0], start + x[1]], y, z)
-        });
+        if volumes.is_empty() {
+            return;
+        }
+        if kind == RoomKind::Passage {
+            self.add_passage(&volumes);
+            return;
+        }
 
+        let flat = self.flat(flat, section, storey);
+        let private = matches!(kind, RoomKind::Living | RoomKind::Bedroom);
+        let household = match flat {
+            Some(flat) if private && self.design.shared_flats => noise::mix(flat, u32::from(key)),
+            _ => flat.unwrap_or(0),
+        };
+        let place = (key, section, storey);
+        self.places.insert(place, id(self.rooms.len()));
         self.rooms.push(Room {
             kind,
-            flat: self.flat(flat, section, storey.unwrap_or(0)),
+            flat,
+            household,
             section,
-            storey,
-            volumes: volumes.collect(),
+            storey: (!is_stair).then_some(storey),
+            volumes,
         });
     }
 
-    /// Where the stairwell lies within a section, from grid line to grid line.
-    ///
-    /// # Panics
-    ///
-    /// If the plan has no stairwell.
-    #[must_use]
-    pub fn stairwell(&self) -> [i32; 2] {
-        let mut legend = self.design.section.legend.iter();
-        let stair = legend.find(|l| l.2 == RoomKind::Stair);
+    /// The space over the cells drawn as `key` on a storey, between the heights `y`.
+    fn volumes(&self, key: char, section: i32, storey: i32, y: [i32; 2]) -> Vec<IBox> {
+        let inside = [OUTER - 1, self.depth() - OUTER + 1];
+        let start = self.section_start(section);
+        let areas = &self.layout(section, storey).areas;
+        let own = areas.iter().filter(|(k, ..)| *k == key);
 
-        plan::extent(
-            &self.design.section,
-            stair.expect("a section has a stairwell").0,
-        )
+        own.map(|(_, x, z)| {
+            let z = [z[0].max(inside[0]), z[1].min(inside[1])];
+            IBox::new([start + x[0], start + x[1]], y, z)
+        })
+        .collect()
+    }
+
+    /// The space of a stairwell: the well itself, and where it lies within the house the way in
+    /// from the street.
+    fn stair_volumes(&self, key: char, section: i32) -> Vec<IBox> {
+        let well = [0, self.floor(self.design.storeys) - INNER];
+        let mut volumes = self.volumes(key, section, 1, well);
+        let [_, depth] = self.stairwell();
+        if depth[0] > 0 {
+            let low = [0, self.floor(1) - INNER];
+            let way = self.volumes(key, section, 0, low).into_iter();
+            volumes.extend(way.filter_map(|v| {
+                let mut way = v;
+                way.max.z = depth[0];
+                (!way.is_empty()).then_some(way)
+            }));
+        }
+
+        volumes
+    }
+
+    /// What the ground floor of a section leaves open down to the street, `[x, z]`: the way to
+    /// stairs within the house, and passages.
+    #[must_use]
+    pub fn ways_in(&self, section: i32) -> Vec<Rect> {
+        let start = self.section_start(section);
+        let [[from, to], depth] = self.stairwell();
+        let way = (depth[0] > 0).then_some(Rect {
+            min: [start + from + INNER, OUTER],
+            max: [start + to, stairs::front(depth)],
+        });
+        let end = self.section_start(section + 1);
+        let passages = self.passages.iter();
+        let own = passages.filter(|p| (start..end).contains(&p.min.x));
+
+        way.into_iter()
+            .chain(own.map(|p| Rect {
+                min: [p.min.x, 0],
+                max: [p.max.x, p.max.z],
+            }))
+            .collect()
+    }
+
+    /// Note an open passage from facade to facade.
+    fn add_passage(&mut self, volumes: &[IBox]) {
+        let depth = self.depth();
+        let is_closed = self.is_closed();
+        self.passages.extend(volumes.iter().map(|v| {
+            let first = v.min.x == 0 && !is_closed;
+            let from = v.min.x + if first { OUTER } else { INNER };
+            IBox::new([from, v.max.x], [0, v.max.y], [0, depth])
+        }));
+    }
+
+    /// Where the stairwell lies within a section, `[x, z]` from grid line to grid line.
+    #[must_use]
+    pub fn stairwell(&self) -> [[i32; 2]; 2] {
+        plan::stairwell(&self.design.section)
     }
 }

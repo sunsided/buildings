@@ -107,6 +107,13 @@ impl<'a> Grid<'a> {
         index((p.y * size.z + p.z) * size.x + p.x)
     }
 
+    /// Whether the cell `p` is closed in, see [`hollow`].
+    fn is_hollow(&self, p: IVec3) -> bool {
+        let mut passages = self.building.passages.iter();
+
+        self.hollow.contains(p) && !passages.any(|passage| passage.contains(p))
+    }
+
     /// How light passes a solid.
     fn opacity(&self, solid: u32) -> Opacity {
         self.building.solids[solid as usize].material.opacity()
@@ -129,7 +136,7 @@ impl<'a> Grid<'a> {
 
         let room = self.rooms[self.slot(next)];
         let wanted = if self.outside {
-            room == NONE && !self.hollow.contains(next * VOXEL)
+            room == NONE && !self.is_hollow(next * VOXEL)
         } else {
             room != NONE
         };
