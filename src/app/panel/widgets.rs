@@ -1,10 +1,12 @@
 //! The panel's own controls, drawn to match [`theme`].
 //!
-//! Each reports itself to egui like the standard ones, so keyboard focus works. Screen readers will
-//! as well once `game-toolkit` passes egui's reports on to them; it does not yet.
+//! Each reports itself to egui like the standard ones, so keyboard focus and screen readers work.
+//! They only know what is reported: painted text means nothing to them. So a control's name says
+//! what it belongs to and what is set, e.g. "Picture: Fine" or "Stairwells: 4, more".
 
 use std::ops::RangeInclusive;
 
+use egui::accesskit::{Action, ActionData, Live};
 use egui::{
     Align2, Color32, CornerRadius, CursorIcon, FontId, Id, Pos2, Rect, Response, Role, Sense,
     Shape, Stroke, StrokeKind, WidgetInfo, pos2, vec2,
@@ -44,6 +46,23 @@ pub(super) fn backdrop(ui: &egui::Ui, rect: Rect, wall: f32, line: f32) -> [Rect
     [upper, lower]
 }
 
+/// Tell screen readers about something painted within `rect` that is not a control. `id` has to be
+/// unique within `ui`.
+pub(super) fn announce(ui: &egui::Ui, rect: Rect, id: &str, kind: Role, text: &str) -> Response {
+    let response = ui.interact(rect, ui.scope_id().with(id), Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(kind, true, text));
+
+    response
+}
+
+/// Like [`announce`], for a text that is read out whenever it changes. Screen readers don't say so
+/// when a button gets another name.
+pub(super) fn announce_changes(ui: &egui::Ui, rect: Rect, id: &str, text: &str) {
+    let response = announce(ui, rect, id, Role::Label, text);
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_live(Live::Polite));
+}
+
 /// Text with its upper left corner at `at`.
 pub(super) fn text(ui: &egui::Ui, at: Pos2, text: &str, font: FontId, color: Color32) {
     ui.painter().text(at, Align2::LEFT_TOP, text, font, color);
@@ -63,15 +82,17 @@ pub(super) fn label(ui: &egui::Ui, row: Rect, name: &str) -> Rect {
     Rect::from_min_max(pos2(row.left() + LABELS, row.top()), row.max)
 }
 
-/// Make `rect` clickable, announced as a `kind` with `name`.
-fn interact(ui: &egui::Ui, rect: Rect, kind: Role, name: &str) -> Response {
-    let response = clickable(ui, rect, name);
-    response.widget_info(|| WidgetInfo::labeled(kind, true, name));
+/// Make `rect` a button, announced with `name`. `id` has to be unique within `ui`, and stay when
+/// the name changes: the keyboard focus goes with it.
+fn interact(ui: &egui::Ui, rect: Rect, id: &str, name: &str) -> Response {
+    let response = clickable(ui, rect, id);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
 
     response
 }
 
 /// Make `rect` clickable as one of several options, announced with whether it is the `chosen` one.
+/// `name` has to be unique within `ui`.
 fn interact_option(ui: &egui::Ui, rect: Rect, name: &str, chosen: bool) -> Response {
     let response = clickable(ui, rect, name);
     response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, chosen, name));
@@ -79,9 +100,9 @@ fn interact_option(ui: &egui::Ui, rect: Rect, name: &str, chosen: bool) -> Respo
     response
 }
 
-/// Make `rect` clickable without announcing it. `name` has to be unique within `ui`.
-fn clickable(ui: &egui::Ui, rect: Rect, name: &str) -> Response {
-    let id: Id = ui.scope_id().with(name);
+/// Make `rect` clickable without announcing it. `id` has to be unique within `ui`.
+fn clickable(ui: &egui::Ui, rect: Rect, id: &str) -> Response {
+    let id: Id = ui.scope_id().with(id);
 
     ui.interact(rect, id, Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand)
@@ -102,7 +123,8 @@ fn focus_ring(ui: &egui::Ui, response: &Response, rect: Rect) {
 
 /// The building's number on an enamel plate. `action` announces what a click on it does.
 pub(super) fn house_number(ui: &egui::Ui, rect: Rect, number: u32, action: &str) -> Response {
-    let response = interact(ui, rect, Role::Button, action);
+    let name = format!("House number {number}: {action}");
+    let response = interact(ui, rect, action, &name);
     let pressed = response.is_pointer_button_down_on();
     let plate = rect.translate(vec2(0.0, if pressed { 2.0 } else { 0.0 }));
     let painter = ui.painter();
@@ -182,7 +204,7 @@ pub(super) fn switch<const N: usize>(
     for (i, option) in options.into_iter().enumerate() {
         let left = rect.left() + share.x * units(i);
         let part = Rect::from_min_size(pos2(left, rect.top()), share);
-        let response = interact_option(ui, part, option, i == chosen);
+        let response = interact_option(ui, part, &format!("{name}: {option}"), i == chosen);
         if response.clicked() {
             result = i;
         }
@@ -228,14 +250,19 @@ pub(super) fn stepper(
         font,
         theme::CHALK,
     );
+    announce_changes(ui, rect, name, &format!("{name}: {value}"));
 
     let mut result = value;
     for (delta, verb, side) in [(-1, "fewer", rect.left()), (1, "more", rect.right())] {
         let left = if delta < 0 { side } else { side - 40.0 };
         let part = Rect::from_min_size(pos2(left, rect.top()), vec2(40.0, rect.height()));
-        let response = interact(ui, part, Role::Button, &format!("{name}: {verb}"));
+        let response = clickable(ui, part, &format!("{name}: {verb}"));
         let next = value + delta;
         let possible = range.contains(&next);
+        response.widget_info(|| {
+            let name = format!("{name}: {value}, {verb}");
+            WidgetInfo::labeled(Role::Button, possible, name)
+        });
         if response.clicked() && possible {
             result = next;
         }
@@ -284,7 +311,8 @@ pub(super) fn chooser(
     painter.rect_filled(rect, CornerRadius::same(ROUND), theme::OIL_PAINT_DEEP);
     let mut turn = None;
     let middle = rect.shrink2(vec2(ARROW, 0.0));
-    let list = interact(ui, middle, Role::Button, &format!("{name}: all"));
+    let verb = if open { "close the list" } else { "show all" };
+    let list = interact(ui, middle, name, &format!("{name}: {value}, {verb}"));
     if list.clicked() {
         turn = Some(Turn::List);
     }
@@ -314,7 +342,8 @@ pub(super) fn chooser(
         (Turn::On, "next", rect.right() - ARROW),
     ] {
         let part = Rect::from_min_size(pos2(left, rect.top()), vec2(ARROW, rect.height()));
-        let response = interact(ui, part, Role::Button, &format!("{name}: {verb}"));
+        let name = format!("{name}: {verb}");
+        let response = interact(ui, part, &name, &name);
         if response.clicked() {
             turn = Some(way);
         }
@@ -373,15 +402,18 @@ pub(super) fn register(
     let scrolled = ui.scope_builder(inside, |ui| {
         paint_scroll_bar(ui.style_mut());
         let list = egui::ScrollArea::vertical().auto_shrink(false);
-        list.show(ui, |ui| {
+        let shown = list.show(ui, |ui| {
             let height = register_height(entries.len(), parts.len()) - 2.0 * FRAME;
             let size = vec2(ui.available_width(), height);
             let (list, _) = ui.allocate_exact_size(size, egui::Sense::hover());
             register_entries(ui, list, parts, entries, (chosen, is_sought))
-        })
+        });
+        name_scroll_bar(ui, &shown, "All types");
+
+        shown.inner
     });
 
-    scrolled.inner.inner
+    scrolled.inner
 }
 
 /// A scroll bar in the colours of the panel, and is in plain sight whenever there is more to see.
@@ -395,6 +427,28 @@ pub(super) fn paint_scroll_bar(style: &mut egui::Style) {
     widgets.inactive.bg_fill = theme::OIL_PAINT;
     widgets.hovered.bg_fill = theme::OIL_PAINT_LIGHT;
     widgets.active.bg_fill = theme::OIL_PAINT_DEEP;
+}
+
+/// Tell screen readers what the scroll bar of `area` is for and how far down it is, from 0 to 1.
+/// egui only says that it is one.
+pub(super) fn name_scroll_bar<R>(
+    ui: &egui::Ui,
+    area: &egui::scroll_area::ScrollAreaOutput<R>,
+    name: &str,
+) {
+    // egui numbers the directions: 1 is down.
+    let bar = area.id.with(1_usize);
+    if !ui.ctx().has_accesskit_node(bar) {
+        return;
+    }
+
+    let hidden = (area.content_size.y - area.inner_rect.height()).max(1.0);
+    ui.ctx().accesskit_node_builder(bar, |node| {
+        node.set_label(name);
+        node.set_numeric_value(f64::from(area.state.clamped_offset().y / hidden));
+        node.set_min_numeric_value(0.0);
+        node.set_max_numeric_value(1.0);
+    });
 }
 
 /// The headings and entries of a register within `rect`. Returns the one clicked.
@@ -412,7 +466,8 @@ fn register_entries(
         if let Some((_, heading)) = parts.iter().find(|(first, _)| *first == i) {
             let at = pos2(rect.left() + 8.0, top + HEADING - 6.0);
             let font = theme::bold(15.0);
-            painter.text(at, Align2::LEFT_BOTTOM, heading, font, theme::OXIDE);
+            let written = painter.text(at, Align2::LEFT_BOTTOM, heading, font, theme::OXIDE);
+            announce(ui, written, heading, Role::Heading, heading);
             top += HEADING;
         }
 
@@ -433,7 +488,7 @@ fn register_entries(
 
 /// One line of a register: the name at the left, a remark at the right.
 fn register_entry(ui: &egui::Ui, row: Rect, [name, remark]: [&str; 2], chosen: bool) -> Response {
-    let response = interact_option(ui, row, name, chosen);
+    let response = interact_option(ui, row, &format!("{name}, {remark}"), chosen);
     let painter = ui.painter();
     let (fill, ink, soft) = if chosen {
         (theme::ENAMEL, theme::CHALK, theme::CHALK)
@@ -472,6 +527,8 @@ fn add_sign(ui: &egui::Ui, at: Pos2, plus: bool, color: Color32) {
 
 /// A slider moving the sun, or the moon, around the sky; `turn` is 0 to 1.
 pub(super) fn sun(ui: &egui::Ui, rect: Rect, is_moon: bool, turn: &mut f32) {
+    /// How far an arrow key goes.
+    const STEP: f32 = 0.04;
     let response = ui.interact(rect, ui.scope_id().with("sun"), Sense::click_and_drag());
     let response = response.on_hover_cursor(CursorIcon::Grab);
     let track = rect.shrink2(vec2(10.0, 0.0));
@@ -483,7 +540,10 @@ pub(super) fn sun(ui: &egui::Ui, rect: Rect, is_moon: bool, turn: &mut f32) {
             let pressed = |key| f32::from(i.key_pressed(key));
             pressed(egui::Key::ArrowRight) - pressed(egui::Key::ArrowLeft)
         });
-        *turn = (*turn + step * 0.04).clamp(0.0, 1.0);
+        *turn = (*turn + step * STEP).clamp(0.0, 1.0);
+    }
+    if let Some(wish) = wish_of_screen_reader(ui, response.id, *turn, STEP) {
+        *turn = wish.clamp(0.0, 1.0);
     }
 
     let (name, color) = if is_moon {
@@ -491,7 +551,17 @@ pub(super) fn sun(ui: &egui::Ui, rect: Rect, is_moon: bool, turn: &mut f32) {
     } else {
         ("Sun", theme::SUN)
     };
-    response.widget_info(|| WidgetInfo::slider(true, f64::from(*turn), name));
+    // Rounded, as some read out all the digits.
+    let rounded = (f64::from(*turn) * 100.0).round() / 100.0;
+    response.widget_info(|| WidgetInfo::slider(true, rounded, name));
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_min_numeric_value(0.0);
+        node.set_max_numeric_value(1.0);
+        node.set_numeric_value_step(f64::from(STEP));
+        node.add_action(Action::SetValue);
+        node.add_action(Action::Increment);
+        node.add_action(Action::Decrement);
+    });
     let painter = ui.painter();
     let trough = Rect::from_center_size(rect.center(), vec2(rect.width(), 6.0));
     painter.rect_filled(trough, CornerRadius::same(3), theme::OIL_PAINT_DEEP);
@@ -511,9 +581,28 @@ pub(super) fn sun(ui: &egui::Ui, rect: Rect, is_moon: bool, turn: &mut f32) {
     focus_ring(ui, &response, rect);
 }
 
+/// Where a screen reader wants the slider `id`, which is at `value` and moves in steps of `step`.
+fn wish_of_screen_reader(ui: &egui::Ui, id: Id, value: f32, step: f32) -> Option<f32> {
+    ui.input(|i| {
+        let wishes = [Action::SetValue, Action::Increment, Action::Decrement]
+            .into_iter()
+            .flat_map(|action| i.accesskit_action_requests(id, action));
+
+        wishes
+            .last()
+            .and_then(|wish| match (wish.action, &wish.data) {
+                (Action::Increment, _) => Some(value + step),
+                (Action::Decrement, _) => Some(value - step),
+                #[expect(clippy::cast_possible_truncation, reason = "it is 0 to 1")]
+                (_, Some(ActionData::NumericValue(wish))) => Some(*wish as f32),
+                _ => None,
+            })
+    })
+}
+
 /// The panel's main button.
 pub(super) fn button(ui: &egui::Ui, rect: Rect, name: &str) -> Response {
-    let response = interact(ui, rect, Role::Button, name);
+    let response = interact(ui, rect, name, name);
     let pressed = response.is_pointer_button_down_on();
     let face = rect.translate(vec2(0.0, if pressed { 2.0 } else { 0.0 }));
     let painter = ui.painter();
@@ -544,6 +633,8 @@ pub(super) fn button(ui: &egui::Ui, rect: Rect, name: &str) -> Response {
 pub(super) fn key_hints(ui: &egui::Ui, rect: Rect, hints: &[(&str, &str)]) {
     let painter = ui.painter();
     painter.rect_filled(rect, CornerRadius::same(ROUND), theme::OIL_PAINT);
+    let spoken: Vec<_> = hints.iter().map(|(k, a)| format!("{k}: {a}")).collect();
+    announce_changes(ui, rect, "hints", &spoken.join(", "));
     let mut pieces = Vec::new();
     for &(key, action) in hints {
         let key = painter.layout_no_wrap(key.to_owned(), theme::bold(15.0), theme::INK);

@@ -26,6 +26,8 @@ use panel::Panel;
 use stage::Stage;
 use steady::Steady;
 
+/// What the window is called.
+const TITLE: &str = "Microdistrict";
 /// Window height in canvas rows when the picture is coarse.
 const COARSE_ROWS: u32 = 300;
 
@@ -46,7 +48,7 @@ const MANY_PIXELS: u32 = 4_200_000;
 /// If no window or GPU is available.
 pub fn start() -> Result<()> {
     run::<App>(AppConfig {
-        title: "Microdistrict".into(),
+        title: TITLE.into(),
         width: 1280,
         height: 800,
         depth_format: Some(wgpu::TextureFormat::Depth32Float),
