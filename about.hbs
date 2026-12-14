@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Microdistrict - Licenses</title>
+  <style>
+    body { background: #e9ebe6; color: #1f2b33; font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 52rem; padding: 2rem 1rem; }
+    a { color: #1d3d8c; }
+    pre { background: #f6f7f2; padding: 1rem; overflow-x: auto; white-space: pre-wrap; font-size: 13px; }
+    ul.crates { columns: 2; }
+    li.license { list-style: none; margin-bottom: 2rem; }
+  </style>
+</head>
+<body>
+  <h1>Licenses</h1>
+  <p>
+    <strong>Microdistrict</strong> is copyright &copy; 2026 Markus Mayer and licensed under the
+    <a href="https://interoperable-europe.ec.europa.eu/collection/eupl/eupl-text-eupl-12">EUPL-1.2</a>.
+    Its source is at <a href="https://github.com/sunsided/buildings">github.com/sunsided/buildings</a>.
+  </p>
+  <p>
+    The PT Sans fonts are copyright &copy; 2010 ParaType Ltd. and licensed under the
+    <a href="licenses/OFL.txt">SIL Open Font License 1.1</a>.
+    The <a href="https://github.com/rust-lang/rust">Rust standard library</a> is licensed under MIT or
+    Apache-2.0. Everything else in the browser build is listed below.
+  </p>
+  <h2>Overview</h2>
+  <ul>
+    {{#each overview}}
+    <li><a href="#{{id}}">{{name}}</a> ({{count}})</li>
+    {{/each}}
+  </ul>
+  <h2>License texts</h2>
+  <ul>
+    {{#each licenses}}
+    <li class="license">
+      <h3 id="{{id}}">{{name}}</h3>
+      <p>Used by:</p>
+      <ul class="crates">
+        {{#each used_by}}
+        <li><a href="{{#if crate.repository}}{{crate.repository}}{{else}}https://crates.io/crates/{{crate.name}}{{/if}}">{{crate.name}} {{crate.version}}</a></li>
+        {{/each}}
+      </ul>
+      <pre>{{text}}</pre>
+    </li>
+    {{/each}}
+  </ul>
+</body>
+</html>

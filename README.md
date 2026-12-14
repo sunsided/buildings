@@ -101,4 +101,4 @@ It's built on my [game-toolkit](https://github.com/sunsided/game-toolkit).
 
 © 2026 Markus Mayer. Licensed under the [EUPL-1.2](LICENSE).
 
-The PT Sans fonts in [`assets/fonts`](assets/fonts) are by ParaType and stay under the [SIL Open Font License 1.1](assets/fonts/OFL.txt).
+The PT Sans fonts in [`assets/fonts`](assets/fonts) are by ParaType and stay under the [SIL Open Font License 1.1](assets/fonts/OFL.txt). The notices of all libraries in the browser build are in [`THIRD_PARTY_LICENSES.html`](THIRD_PARTY_LICENSES.html); `task licenses` writes it anew.

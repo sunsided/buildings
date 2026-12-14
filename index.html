@@ -6,12 +6,17 @@
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%231d3d8c'/%3E%3Cpath d='M4 3h8v10H4z' fill='%23f6f7f2'/%3E%3Cpath d='M5 4h2v2H5zM9 4h2v2H9zM5 7h2v2H5zM9 7h2v2H9zM7 10h2v3H7z' fill='%231d3d8c'/%3E%3C/svg%3E" />
     <title>Microdistrict</title>
     <link data-trunk rel="rust" data-wasm-opt="0" />
+    <link data-trunk rel="copy-file" href="THIRD_PARTY_LICENSES.html" />
+    <link data-trunk rel="copy-file" href="assets/fonts/OFL.txt" data-target-path="licenses" />
     <style>
       html, body { margin: 0; height: 100%; background: #b9c4c9; overflow: hidden; }
       canvas { display: block; width: 100vw; height: 100vh; outline: none; touch-action: none; }
+      a { position: fixed; right: 8px; bottom: 6px; padding: 2px 6px; border-radius: 3px; background: #1e4540; color: #f6f7f2; font: 12px/1.5 system-ui, sans-serif; text-decoration: none; }
+      a:hover, a:focus-visible { text-decoration: underline; }
     </style>
   </head>
   <body>
     <canvas id="game" tabindex="0"></canvas>
+    <a href="THIRD_PARTY_LICENSES.html" target="_blank" rel="noopener">Licenses</a>
   </body>
 </html>

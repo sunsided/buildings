@@ -54,6 +54,16 @@ tasks:
     cmds:
       - cargo clippy --target wasm32-unknown-unknown --all-targets -- -D warnings
 
+  licenses:
+    desc: Regenerate THIRD_PARTY_LICENSES.html, the notices for everything in the browser build
+    preconditions:
+      - sh: command -v cargo-about
+        msg: "cargo-about not found — run: cargo install cargo-about --locked --features cli"
+    sources: [Cargo.lock, about.toml, about.hbs]
+    generates: [THIRD_PARTY_LICENSES.html]
+    cmds:
+      - cargo about generate about.hbs -o THIRD_PARTY_LICENSES.html
+
   web:
     desc: Run in the browser with live rebuild at http://localhost:8080 (needs trunk)
     preconditions: &web-preconditions
