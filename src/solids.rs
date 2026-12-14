@@ -95,6 +95,13 @@ impl Material {
         }
     }
 
+    /// Whether it casts soft shadows on what is near. Laundry does not: no two pieces have the same
+    /// neighbours, so houses could share none of them, see [`crate::kit`].
+    #[must_use]
+    pub fn darkens(self) -> bool {
+        self.opacity() == Opacity::Opaque && self != Self::Laundry
+    }
+
     /// Whether one can walk through it: doors stand open.
     #[must_use]
     pub const fn passable(self) -> bool {

@@ -55,8 +55,8 @@ const APART: f32 = BLOCK / 8.0;
 const RELUCTANCE: f32 = 2.0;
 /// How close one gets to a lone window before it goes dark, in metres.
 const SHY: f32 = 45.0;
-/// Threads that make far houses.
-const THREADS: usize = 3;
+/// Threads that make far houses. Browsers have none, there each would make a house in every frame.
+const THREADS: usize = if cfg!(target_arch = "wasm32") { 1 } else { 3 };
 
 /// A part on the GPU.
 struct Loaded {

@@ -4,10 +4,9 @@ use glam::IVec3;
 
 use super::Face;
 use crate::building::Building;
-use crate::solids::Opacity;
 use crate::units::{IBox, index};
 
-/// The cells within a box, each filled by something opaque or not.
+/// The cells within a box, each filled by something that casts soft shadows or not.
 #[derive(Debug)]
 pub(super) struct Space {
     /// The cells covered; outside of it nothing is filled but the ground.
@@ -49,7 +48,7 @@ impl Space {
         for solid in building.index.touching(&bounds) {
             let solid = &building.solids[solid as usize];
             let part = solid.bounds.intersect(&bounds);
-            if let Some(part) = part.filter(|_| solid.material.opacity() == Opacity::Opaque) {
+            if let Some(part) = part.filter(|_| solid.material.darkens()) {
                 space.fill(&part);
             }
         }
