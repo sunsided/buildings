@@ -1,9 +1,10 @@
 //! The control panel and the hints for walking.
 
-use egui::{Align2, Pos2, Rect, Sense, Vec2, pos2, vec2};
+use egui::{Align2, Pos2, Rect, Role, Sense, Vec2, pos2, vec2};
 use game_toolkit::prelude::egui;
 use game_toolkit::prelude::{Frame, Graphics, Result, Ui, winit};
 
+use super::TITLE;
 use super::options::Options;
 use super::theme;
 use super::weather::{Time, Weather};
@@ -75,17 +76,7 @@ impl Panel {
         let picture = self.picture_of(building);
         let register = &mut self.register;
         self.ui.run(gfx, frame, |ctx| {
-            if options.walking {
-                show_hints(ctx, lift);
-            } else if options.panel {
-                let was_open = *register;
-                show_panel(ctx, options, &picture, register);
-                if *register {
-                    show_register(ctx, options, register, !was_open);
-                }
-            } else {
-                show_tab(ctx, options);
-            }
+            show_all(ctx, options, &picture, register, lift);
         });
     }
 
@@ -108,6 +99,28 @@ impl Panel {
         self.picture = Some((building.spec, picture.clone()));
 
         picture
+    }
+}
+
+/// Whatever is over the picture at the moment: the hints for walking, the panel, or its tab.
+fn show_all(
+    ctx: &egui::Context,
+    options: &mut Options,
+    picture: &egui::TextureHandle,
+    register: &mut bool,
+    lift: Option<i32>,
+) {
+    ctx.accesskit_node_builder(egui::accesskit_root_id(), |node| node.set_label(TITLE));
+    if options.walking {
+        show_hints(ctx, lift);
+    } else if options.panel {
+        let was_open = *register;
+        show_panel(ctx, options, picture, register);
+        if *register {
+            show_register(ctx, options, register, !was_open);
+        }
+    } else {
+        show_tab(ctx, options);
     }
 }
 
@@ -141,13 +154,15 @@ fn show_panel(
         widgets::paint_scroll_bar(ui.style_mut());
         // Areas are 400 points high unless told otherwise.
         ui.set_max_height(room_below(ui.ctx()));
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        let shown = egui::ScrollArea::vertical().show(ui, |ui| {
             let size = vec2(WIDTH, WALL + LINE + DADO);
-            let (rect, _) = ui.allocate_exact_size(size, Sense::click_and_drag());
+            // Keeps the mouse from the scene, but is nothing to stop at with the keyboard.
+            let (rect, _) = ui.allocate_exact_size(size, Sense::CLICK | Sense::DRAG);
             let [wall, dado] = widgets::backdrop(ui, rect, WALL, LINE);
             show_building(ui, wall.shrink(PADDING), options, picture, wall.bottom());
             show_controls(ui, dado.shrink(PADDING), options, register);
         });
+        widgets::name_scroll_bar(ui, &shown, "Panel");
     });
 }
 
@@ -174,6 +189,14 @@ fn show_building(
     let caption = format!("{series}\n{}", city.replacen(", ", "\n", 1));
     let below = text + vec2(0.0, 28.0);
     widgets::text(ui, below, &caption, theme::plain(13.0), theme::INK_SOFT);
+    let written = Rect::from_min_max(text, pos2(rect.right(), plate.bottom()));
+    let spoken = format!(
+        "House number {}, {}, {}",
+        options.spec.seed,
+        kind.name(),
+        kind.origin()
+    );
+    widgets::announce_changes(ui, written, "building", &spoken);
 
     let size = picture.resolution_vec2();
     let corner = pos2((rect.center().x - size.x * 0.5).round(), ground - size.y);
@@ -181,6 +204,8 @@ fn show_building(
     let target = Rect::from_min_size(corner, size);
     ui.painter()
         .image(picture.id(), target, whole, egui::Color32::WHITE);
+    let spoken = format!("{} as seen from the street", kind.name());
+    widgets::announce(ui, target, "picture", Role::Image, &spoken);
 }
 
 /// The house number after `number`: down the street from 1 to 199, then from 1 again, so that
@@ -213,7 +238,7 @@ fn show_register(ctx: &egui::Context, options: &mut Options, open: &mut bool, ju
         });
         let whole = widgets::register_height(entries.len(), PARTS.len());
         let height = whole.min(room_below(ui.ctx()));
-        let (rect, _) = ui.allocate_exact_size(vec2(BOARD, height), Sense::click());
+        let (rect, _) = ui.allocate_exact_size(vec2(BOARD, height), Sense::CLICK);
         let chosen = Kind::ALL.iter().position(|k| *k == options.spec.kind);
         let chosen = (chosen.unwrap_or(0), just_opened);
         let choice = widgets::register(ui, rect, &PARTS, &entries, chosen);
@@ -345,7 +370,153 @@ fn show_hints(ctx: &egui::Context, lift: Option<i32>) {
 mod tests {
     use std::collections::BTreeSet;
 
+    use egui::accesskit::{Action, Live, Node, Toggled};
+
     use super::*;
+
+    /// What a screen reader gets to know of everything that is shown, with events of its own.
+    fn tree(
+        options: &mut Options,
+        (mut register, lift): (bool, Option<i32>),
+        events: Vec<egui::Event>,
+    ) -> Vec<(egui::accesskit::NodeId, Node)> {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        ctx.enable_accesskit();
+        let image = egui::ColorImage::filled([8, 8], egui::Color32::WHITE);
+        let picture = ctx.load_texture("test", image, egui::TextureOptions::NEAREST);
+        let mut nodes = Vec::new();
+        // Areas only appear in the second pass, once their size is known.
+        for events in [Vec::new(), Vec::new(), events, Vec::new()] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 600.0))),
+                events,
+                ..egui::RawInput::default()
+            };
+            let mut output = ctx.run_pass(input, |ctx| {
+                show_all(ctx, options, &picture, &mut register, lift);
+            });
+            output.textures_delta.clear();
+            let update = output.platform_output.accesskit_update;
+            nodes = update.expect("it is switched on").nodes;
+        }
+
+        nodes
+    }
+
+    /// What a node is called.
+    fn name(node: &Node) -> &str {
+        node.label().or(node.value()).unwrap_or_default()
+    }
+
+    /// The node called `wanted`.
+    fn find<'a, I>(nodes: &'a [(I, Node)], wanted: &str) -> &'a (I, Node) {
+        let found = nodes.iter().find(|(_, node)| name(node) == wanted);
+        let names: Vec<_> = nodes.iter().map(|(_, node)| name(node)).collect();
+
+        found.unwrap_or_else(|| panic!("no {wanted} in {names:?}"))
+    }
+
+    #[test]
+    fn every_control_has_a_name() {
+        let panel = Options::default();
+        let closed = Options {
+            panel: false,
+            ..panel
+        };
+        let walking = Options {
+            walking: true,
+            ..panel
+        };
+        let cases = [
+            (panel, (false, None), 22 + 1),
+            // Both are higher than the window, so each has a scroll bar.
+            (panel, (true, None), 22 + Kind::ALL.len() + 2),
+            (closed, (false, None), 1),
+            (walking, (false, None), 0),
+            (walking, (false, Some(2)), 0),
+        ];
+        for (mut options, state, controls) in cases {
+            let nodes = tree(&mut options, state, Vec::new());
+            let of_use = |node: &Node| {
+                node.supports_action(Action::Focus) || node.supports_action(Action::Click)
+            };
+            let found: Vec<_> = nodes.iter().filter(|(_, node)| of_use(node)).collect();
+            let names: BTreeSet<_> = found.iter().map(|(_, node)| name(node)).collect();
+
+            assert_eq!(found.len(), controls, "{state:?}: {names:?}");
+            assert_eq!(names.len(), controls, "{state:?}: {names:?}");
+            assert!(!names.contains(""), "{state:?}: {names:?}");
+            assert!(found.iter().all(|(_, node)| node.role() != Role::Unknown));
+        }
+    }
+
+    #[test]
+    fn values_are_announced() {
+        let mut options = Options {
+            spec: Spec {
+                sections: 1,
+                ..Spec::usual(Kind::P44, 17)
+            },
+            ..Options::default()
+        };
+        let nodes = tree(&mut options, (true, None), Vec::new());
+        let node = |name| &find(&nodes, name).1;
+
+        node("House number 17: Another building");
+        for text in [
+            "House number 17, P-44, 17 storeys, Moscow, from 1978",
+            "Stairwells: 1",
+        ] {
+            assert_eq!(node(text).live(), Some(Live::Polite), "{text}");
+        }
+        node("P-44 as seen from the street");
+        node("Type: P-44, close the list");
+        assert!(node("Stairwells: 1, fewer").is_disabled());
+        assert!(!node("Stairwells: 1, more").is_disabled());
+        assert_eq!(node("Picture: Coarse").toggled(), Some(Toggled::True));
+        assert_eq!(node("Picture: Fine").toggled(), Some(Toggled::False));
+        assert_eq!(node("P-44, from 1978").toggled(), Some(Toggled::True));
+        assert_eq!(node("East Germany").role(), Role::Heading);
+        let sun = node("Sun");
+        assert_eq!(sun.numeric_value(), Some(0.62));
+        assert_eq!(sun.min_numeric_value(), Some(0.0));
+        assert_eq!(sun.max_numeric_value(), Some(1.0));
+
+        options.walking = true;
+        find(
+            &tree(&mut options, (false, Some(2)), Vec::new()),
+            "E: up, Q: down, Lift: storey 3",
+        );
+    }
+
+    #[test]
+    fn screen_readers_move_the_sun() {
+        use egui::accesskit::{ActionData, ActionRequest, TreeId};
+
+        let mut options = Options {
+            sun: 0.5,
+            ..Options::default()
+        };
+        let sun = find(&tree(&mut options, (false, None), Vec::new()), "Sun").0;
+        for (action, data, place) in [
+            (Action::SetValue, Some(ActionData::NumericValue(0.25)), 0.25),
+            (Action::SetValue, Some(ActionData::NumericValue(7.0)), 1.0),
+            (Action::Decrement, None, 0.96),
+            (Action::Increment, None, 1.0),
+        ] {
+            let request = ActionRequest {
+                action,
+                target_tree: TreeId::ROOT,
+                target_node: sun,
+                data,
+            };
+            let event = egui::Event::AccessKitActionRequest(request);
+            tree(&mut options, (false, None), vec![event]);
+
+            assert!((options.sun - place).abs() < 1e-6, "{action:?}");
+        }
+    }
 
     #[test]
     fn clicking_on_reaches_every_house_number() {

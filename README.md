@@ -40,7 +40,7 @@ The city itself is made up.
 | Flashlight | | <kbd>F</kbd> |
 | Go in or out | <kbd>Enter</kbd> | <kbd>Esc</kbd> |
 
-<kbd>H</kbd> hides the panel and <kbd>V</kbd> switches the finish.
+<kbd>H</kbd> hides the panel and <kbd>V</kbd> switches the finish. <kbd>Tab</kbd> goes through the controls of the panel. Screen readers can read and operate them if you run the program locally, but not in the browser.
 
 ## Running it locally
 
@@ -86,6 +86,7 @@ cargo run --release -- type=wbs70 seed=114 time=night look=detailed
 ## Known flaws
 
 - The browser build uses WebGPU where it can and falls back to WebGL2. The detailed finish takes a while to compile with the latter.
+- Screen readers cannot read the panel in the browser, as it is painted into a canvas. The options [above](#start-options) work there, too.
 - At night only the six nearest street lanterns light up walls; on the ground all of them do.
 - Lit windows and stairwells give no real light: a lamp lights its own room evenly, but nothing beyond the open door or in front of the house.
 - Televisions flicker softly, and a few house numbers have a failing tube. They hold steady if the system asks for reduced motion, but only in the browser.
