@@ -145,12 +145,12 @@ fn add_door(parts: &mut Parts, wall: &Partition, door: [i32; 2], section: i32, s
     parts.doors.push(Door { rooms, bounds });
 
     let kinds = [before, after].map(|key| parts.design.section.room(key).1);
-    let shared = [before, after].map(|key| parts.design.section.room(key).0 == 0);
-    if shared == [true, true] {
+    let ways = kinds.map(RoomKind::is_way);
+    if ways == [true, true] {
         return;
     }
 
-    let opens_back = !shared[0] && (shared[1] || kinds[0] != RoomKind::Hall);
+    let opens_back = !ways[0] && (ways[1] || kinds[0] != RoomKind::Hall);
     let leaf = DOOR_WIDTH - 2;
     let off = if opens_back {
         [-leaf, 0]
@@ -166,7 +166,9 @@ fn add_door(parts: &mut Parts, wall: &Partition, door: [i32; 2], section: i32, s
         [floor, floor + DOOR_HEIGHT - 1],
         off,
     );
-    let outer_door = shared.contains(&true);
+    // Doors of shared rooms look like those within a flat.
+    let flats = [before, after].map(|key| parts.design.section.room(key).0);
+    let outer_door = flats[0] != flats[1];
     parts.add(Material::Leaf, bounds, u32::from(outer_door));
 
     if outer_door && parts.design.shared_flats {

@@ -46,13 +46,22 @@ fn plan() -> SectionPlan {
 
 /// A house with that plan.
 pub fn house(sections: i32) -> Building {
+    house_of(plan(), None, sections)
+}
+
+/// A house with the plan `section`, and a gallery of that width if it has one.
+pub fn house_of(section: SectionPlan, gallery: Option<i32>, sections: i32) -> Building {
     let spec = Spec {
         sections,
         ..Spec::usual(Kind::Khrushchyovka, 17)
     };
+    let base = Design::of(spec);
     let design = Design {
-        section: plan(),
-        ..Design::of(spec)
+        section,
+        gallery,
+        // No steps lead up to a gallery.
+        plinth: if gallery.is_some() { 4 } else { base.plinth },
+        ..base
     };
 
     Building::with_design(spec, design)

@@ -10,6 +10,7 @@ use glam::IVec3;
 
 use crate::building::{Building, Room};
 use crate::noise;
+use crate::plan::RoomKind;
 use crate::solids::{Material, Solid};
 use crate::spec::Wear;
 use crate::units::Dir;
@@ -78,6 +79,19 @@ pub struct Texel<'a> {
 }
 
 impl Texel<'_> {
+    /// Whether the room in front of it decides how it looks, as for walls and floors. Furniture is the
+    /// same everywhere.
+    fn is_side_of_room(&self) -> bool {
+        let is_furniture = match self.solid.material {
+            Material::Enamel => true,
+            // What is in the tower is painted over.
+            Material::Metal => self.room.is_some_and(|room| room.kind != RoomKind::Tower),
+            _ => false,
+        };
+
+        self.room.is_some() && !is_furniture
+    }
+
     /// Position on the surface in units: along and up for walls, along and across for floors.
     fn at(&self) -> [i32; 2] {
         let cell = self.place();
@@ -189,7 +203,7 @@ fn surface(t: &Texel) -> Rgba {
         Material::Leaf => inside::leaf(t).into(),
         Material::Stair => inside::stair(t).into(),
         Material::Wood => facade::slats(t).into(),
-        _ if t.room.is_some() => inside::room(t).into(),
+        _ if t.is_side_of_room() => inside::room(t).into(),
         Material::Facade | Material::Inner => facade::wall(t).into(),
         Material::Plinth => facade::plinth(t).into(),
         Material::Moulding => cladding::moulding(t).into(),
@@ -199,6 +213,7 @@ fn surface(t: &Texel) -> Rgba {
         Material::Gold => t.rough(&palette::ENAMELS[2], 3.0, 23).into(),
         Material::Sand => t.rough(&palette::SAND, 2.6, 22).into(),
         Material::Metal => t.rough(&palette::METAL, 2.0, 21).into(),
+        Material::Enamel => t.rough(&palette::CHALK, 3.2, 24).into(),
         Material::Roof => facade::roof(t).into(),
         Material::Tin | Material::Copper => cladding::seamed(t).into(),
         Material::Brick => facade::brick(t, &palette::BRICK).into(),

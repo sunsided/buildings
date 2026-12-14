@@ -124,7 +124,7 @@ fn add_stair_opening(parts: &mut Parts, kind: OpeningKind, section: i32, storey:
     });
 }
 
-/// The door of a flat to the gallery, in the middle of the part `run` of the facade.
+/// The door of a flat or shared room to the gallery, in the middle of the part `run` of the facade.
 fn add_gallery_door(
     parts: &mut Parts,
     (front, run): (&Front, [i32; 2]),
@@ -155,11 +155,12 @@ fn add_gallery_door(
         [y[0], y[1] - 1],
         [OUTER, OUTER + DOOR_WIDTH - 2],
     );
-    parts.add(Material::Leaf, leaf, 1);
+    let is_flat = parts.design.section.room(front.key).0 > 0;
+    parts.add(Material::Leaf, leaf, u32::from(is_flat));
 }
 
-/// Splits the facade `run` of a living room or kitchen into the space for its door to the gallery and the rest.
-/// The door comes last, in mirrored flats first.
+/// Splits the facade `run` of a room other than a hall into the space for its door to the gallery and
+/// the rest. The door comes last, in mirrored flats first.
 const fn beside_window([from, to]: [i32; 2], is_mirrored: bool) -> ([i32; 2], [i32; 2]) {
     /// Width of a door with the wall on both sides of it, in units.
     const SPACE: i32 = DOOR_WIDTH + 4;

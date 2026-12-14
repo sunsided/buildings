@@ -29,6 +29,8 @@ pub(super) fn room(t: &Texel) -> Rgb {
                     | RoomKind::Landing
                     | RoomKind::Corridor
                     | RoomKind::Bath
+                    | RoomKind::Washroom
+                    | RoomKind::Toilets
                     | RoomKind::Lift
                     | RoomKind::Tower
             ) =>
@@ -39,7 +41,9 @@ pub(super) fn room(t: &Texel) -> Rgb {
             RoomKind::Stair | RoomKind::Landing | RoomKind::Corridor => {
                 oil_paint(t, t.at()[1] - stair_level(t))
             }
-            RoomKind::Bath => tiles(t, 2.8, taste(room, 81)),
+            RoomKind::Bath | RoomKind::Washroom | RoomKind::Toilets => {
+                tiles(t, 2.8, taste(room, 81))
+            }
             RoomKind::Lift => cabin(t, up),
             RoomKind::Tower => CHALK.at(3.2 + t.grain(80, 20) * 0.6),
             RoomKind::Kitchen | RoomKind::InnerKitchen if up < i32::from(TILES) => {
@@ -199,7 +203,7 @@ fn ground(t: &Texel, room: &Room) -> Rgb {
     match room.kind {
         RoomKind::Landing | RoomKind::Corridor => stair(t),
         RoomKind::Living | RoomKind::Bedroom | RoomKind::Tower => parquet(t, [x, z]),
-        RoomKind::Bath | RoomKind::InnerKitchen => {
+        RoomKind::Bath | RoomKind::InnerKitchen | RoomKind::Washroom | RoomKind::Toilets => {
             let dark = (x.div_euclid(4) + z.div_euclid(4)).rem_euclid(2) == 0;
             if dark {
                 ENAMELS[3].at(1.8)
