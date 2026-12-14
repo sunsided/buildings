@@ -35,8 +35,8 @@
 //! the two rooms of a flat, and the stairs are closed at the back and have a door to the gallery, while
 //! both sides are open in the drawing. Flats fill the ground floor, too, where there are shops today.
 //! The ramp for motorbikes beside the steps and the water tanks on the roof are missing, and so is all
-//! that tenants have built on, except for cages: those have a place around windows only, not around
-//! balconies. Windows are wider than the 1.00 m of the drawing.
+//! that tenants have built on, except for cages. Those are flush with the parapets of the balconies, while
+//! some on the photos stand out further, with a floor of their own. Windows are wider than the 1.00 m of the drawing.
 //!
 //! Estimated: the height of the storeys, windows in both end walls instead of one, the exact colours,
 //! how many flats have cages and air conditioners, plinth, roof edge, and everything else.
