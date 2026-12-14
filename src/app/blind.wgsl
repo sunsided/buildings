@@ -13,6 +13,10 @@ fn vs_main(in: MeshVertexIn) -> VsOut {
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    discard;
+    // True for every pixel. Compilers must not find out: they would drop the colour, and WebGL reports
+    // an error for each draw without one.
+    if in.clip.x >= 0.0 {
+        discard;
+    }
     return vec4<f32>(0.0);
 }
