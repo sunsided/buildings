@@ -39,6 +39,8 @@ pub enum RoomKind {
     Passage,
     /// The round rooms of a tower above each other, up to its dome.
     Tower,
+    /// The space between the pillars of a house that stands on them, open on all sides.
+    Undercroft,
 }
 
 impl RoomKind {
@@ -58,6 +60,7 @@ impl RoomKind {
                 | Self::Lift
                 | Self::Passage
                 | Self::Tower
+                | Self::Undercroft
         )
     }
 }
@@ -120,6 +123,14 @@ impl SectionPlan {
     fn key(&self, col: i32, row: i32) -> Option<char> {
         let row = self.map.get(usize::try_from(row).ok()?)?;
         row.chars().nth(usize::try_from(col).ok()?)
+    }
+
+    /// Whether it has a part without outer walls.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        let mut keys = self.map.iter().flat_map(|row| row.chars());
+
+        keys.any(|key| self.room(key).1 == RoomKind::Undercroft)
     }
 
     /// The grid lines before, between and after `widths`.
@@ -219,7 +230,8 @@ fn partitions(plan: &SectionPlan, across: bool) -> Vec<Partition> {
         let at = crate::units::id(i).cast_signed();
         for (step, span) in (0..).zip(steps.windows(2)) {
             let sides = [key(at - 1, step), key(at, step)];
-            if sides[0] == sides[1] {
+            let is_open = |key| plan.room(key).1 == RoomKind::Undercroft;
+            if sides[0] == sides[1] || sides[0].is_none() && sides[1].is_some_and(is_open) {
                 continue;
             }
 

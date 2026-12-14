@@ -10,6 +10,16 @@ mod walking;
 use buildings::building::Building;
 use buildings::spec::{Kind, Spec};
 
+/// A house on pillars, and one of the same type with a ground floor that is lived in.
+fn with_and_without_pillars() -> [Building; 2] {
+    [true, false].map(|is_on_pillars| {
+        let mut seeds = (0..).map(|seed| Building::generate(Spec::usual(Kind::HdbSlab, seed)));
+        let found = seeds.find(|b| b.design.is_on_pillars() == is_on_pillars);
+
+        found.expect("seeds without end")
+    })
+}
+
 /// Every type with a few seeds and sizes; those that come in one size have that.
 fn samples() -> impl Iterator<Item = Building> {
     Kind::ALL.into_iter().flat_map(|kind| {

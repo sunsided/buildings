@@ -25,7 +25,8 @@ pub(super) fn around(building: &Building) -> Bounds {
     enclose(corners.chain(sheets.map(|p| building.bend.to_world(p))))
 }
 
-/// A box within `building` that one cannot look past; `None` if there is no simple one.
+/// A box within `building` that one cannot look past; `None` if there is no simple one, as one can look
+/// through passages and between pillars.
 pub(super) fn body(building: &Building) -> Option<Bounds> {
     /// How far balconies, galleries and joints may reach into the house, in units, by axis.
     const HOLLOW: Vec3 = Vec3::new(8.0, 8.0, 32.0);
@@ -128,8 +129,10 @@ mod tests {
     /// One could see through the house otherwise.
     #[test]
     fn bodies_are_solid() {
-        for kind in Kind::ALL {
-            let building = Building::generate(Spec::usual(kind, 17));
+        // With that seed the slab stands on pillars.
+        let seeds = Kind::ALL.map(|kind| (kind, 17)).into_iter();
+        for (kind, seed) in seeds.chain([(Kind::HdbSlab, 3)]) {
+            let building = Building::generate(Spec::usual(kind, seed));
             let Some([low, high]) = body(&building) else {
                 continue;
             };

@@ -10,7 +10,7 @@ use crate::index::Index;
 use crate::noise;
 use crate::plan::{INNER, Layout, OUTER, RoomKind};
 use crate::solids::sheet::Sheet;
-use crate::solids::{Material, Solid, facade, inside, playground, roof, stairs};
+use crate::solids::{Material, Solid, facade, inside, pillars, playground, roof, stairs};
 use crate::spec::Spec;
 use crate::units::{IBox, Rect, float, id};
 
@@ -87,7 +87,7 @@ pub struct Building {
     pub doors: Vec<Door>,
     /// All openings in the outer walls.
     pub openings: Vec<Opening>,
-    /// Open spaces within the outline: passages through the house.
+    /// Open spaces within the outline: passages through the house, and what lies between its pillars.
     pub passages: Vec<IBox>,
     /// All boxes. Where two overlap, the later one is visible.
     pub solids: Vec<Solid>,
@@ -108,6 +108,7 @@ impl Building {
         let mut parts = Parts::new(spec, design);
         parts.add_rooms();
         facade::build(&mut parts);
+        pillars::build(&mut parts);
         inside::build(&mut parts);
         stairs::build(&mut parts);
         roof::build(&mut parts);
@@ -452,6 +453,10 @@ impl Parts {
             self.add_passage(&volumes);
             return;
         }
+        if kind == RoomKind::Undercroft {
+            self.add_undercroft(key, section);
+            return;
+        }
 
         let flat = self.flat(flat, section, storey);
         let private = matches!(kind, RoomKind::Living | RoomKind::Bedroom);
@@ -534,7 +539,7 @@ impl Parts {
 
         way.into_iter()
             .chain(own.map(|p| Rect {
-                min: [p.min.x, 0],
+                min: [p.min.x, p.min.z],
                 max: [p.max.x, p.max.z],
             }))
             .collect()
@@ -549,6 +554,24 @@ impl Parts {
             let from = v.min.x + if first { OUTER } else { INNER };
             IBox::new([from, v.max.x], [0, v.max.y], [0, depth])
         }));
+    }
+
+    /// Note the open space drawn as `key` on the ground floor, beside the walls that stand there.
+    fn add_undercroft(&mut self, key: char, section: i32) {
+        let y = [0, self.floor(1) - INNER];
+        let start = self.section_start(section);
+        let layout = self.layout(section, 0);
+        let own = layout.areas.iter().filter(|(k, ..)| *k == key);
+        let spaces = own.map(|&(_, x, z)| {
+            let mut walls = layout.partitions.iter().filter(|w| w.across);
+            let has_wall = walls.any(|w| w.line == x[0] && w.span[0] < z[1] && w.span[1] > z[0]);
+            let from = x[0] + if has_wall { INNER } else { 0 };
+
+            IBox::new([start + from, start + x[1]], y, z)
+        });
+
+        let spaces: Vec<_> = spaces.collect();
+        self.passages.extend(spaces);
     }
 
     /// Where the stairwell lies within a section, `[x, z]` from grid line to grid line.

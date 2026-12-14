@@ -49,6 +49,14 @@
 //! corridors were mostly of concrete
 //! (<https://www.docomomo.sg/happenings/hdb-public-housing-1960-1980-the-first-two-decades>).
 //!
+//! Sourced for about half of the seeds, which stand on pillars: flats started on the second level only in
+//! the 1970s, above an open space with columns, its floor grey and its walls white
+//! (<https://en.wikipedia.org/wiki/Void_deck>). Such "void decks" are first mentioned in 1967
+//! (<https://www.docomomo.sg/happenings/hdb-public-housing-1960-1980-the-first-two-decades>), and flats
+//! of the type above were built until the late 1970s, in blocks of mostly 10 to 16 storeys
+//! (<https://www.housingmap.sg/hdb-1970/>). The other seeds have the ground floor that was lived in, as
+//! usual before.
+//!
 //! Sourced, but for later houses: 2.80 m from floor to floor, page 6 of a guide to precast parts
 //! (<https://bca.gov.sg/publications/BuildabilitySeries/others/HDB_Precast_pictorial_guide_BCA.PDF>).
 //!
@@ -57,10 +65,13 @@
 //! Refuse chutes are missing.
 //!
 //! Estimated: where stairs and lifts are and how large, that every second flat is mirrored, colours,
-//! windows, roof edge, and everything else.
+//! windows, roof edge, and everything else. On pillars: that those houses have as many storeys, the
+//! open one among them, and it is as high as the others; the size of the pillars, their places below
+//! the walls between flats, and that both ends are open, too.
 
 use super::layouts::{legend, mirrored};
 use super::{Balcony, Cladding, Design, Roof, cm};
+use crate::noise;
 use crate::paint::palette;
 use crate::plan::RoomKind::{Bath, Bedroom, Hall, Kitchen, Lift, Living, Stair};
 use crate::plan::SectionPlan;
@@ -224,9 +235,10 @@ fn add_core(plan: &mut SectionPlan, keys: &str) {
     }
 }
 
-/// The slab of the 1960s, with ten storeys and twelve flats on each if it has two sections.
-pub(super) fn hdb_slab() -> Design {
-    Design {
+/// The slab of the 1960s, with ten storeys and twelve flats on each if it has two sections. About half of
+/// the seeds give one of the 1970s, on pillars.
+pub(super) fn hdb_slab(seed: u32) -> Design {
+    let design = Design {
         storey_height: 44,
         gallery: Some(32),
         plinth: 4,
@@ -234,5 +246,11 @@ pub(super) fn hdb_slab() -> Design {
         walls: &palette::WHITEWASH,
         roof: Roof::Parapet(8),
         ..Design::block(three_room_flats(), 10)
+    };
+
+    if noise::chance(noise::mix(seed, 72), 0.5) {
+        design.on_pillars()
+    } else {
+        design
     }
 }

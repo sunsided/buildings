@@ -8,6 +8,7 @@ mod balcony;
 mod bay;
 pub mod facade;
 pub mod inside;
+pub mod pillars;
 pub mod playground;
 mod porch;
 pub mod roof;
