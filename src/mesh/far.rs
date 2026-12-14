@@ -9,6 +9,7 @@ use glam::{IVec3, Vec3};
 use super::bake::{Chunk, Geometry, Vertex};
 use crate::building::Building;
 use crate::catalog::Roof;
+use crate::lamps;
 use crate::paint::{self, Rgba, Texel};
 use crate::solids::sheet::Sheet;
 use crate::solids::{Material, Opacity, Solid};
@@ -17,6 +18,10 @@ use crate::units::{Dir, IBox, VOXEL, float, id, index};
 
 /// Edge length of a texel, in units.
 const TEXEL: i32 = 8;
+
+/// Alpha of texels that are no window; that of the others is the number of the lamp behind it, see
+/// [`crate::lamps`].
+const DARK: u8 = 255;
 
 /// The pictures, one above the other in one texture.
 struct Atlas {
@@ -27,9 +32,9 @@ struct Atlas {
 }
 
 impl Atlas {
-    /// Add a picture of `size` (in units) whose colour at the middle of each texel comes from
+    /// Add a picture of `size` (in units) whose colour and lamp at the middle of each texel come from
     /// `colour`. Returns its first row.
-    fn add(&mut self, size: [i32; 2], colour: impl Fn([i32; 2]) -> [u8; 3]) -> i32 {
+    fn add(&mut self, size: [i32; 2], colour: impl Fn([i32; 2]) -> [u8; 4]) -> i32 {
         let first = self.height();
         let [width, height] = size.map(texels);
         for row in 0..height {
@@ -37,16 +42,16 @@ impl Atlas {
                 let colour = if col < width {
                     colour([col, row].map(|i| i * TEXEL + TEXEL / 2))
                 } else {
-                    [0; 3]
+                    [0, 0, 0, DARK]
                 };
-                self.texels.extend([colour[0], colour[1], colour[2], 255]);
+                self.texels.extend(colour);
             }
         }
 
         first
     }
 
-    /// Add single texels, row by row. Returns the first row.
+    /// Add single texels without lamps, row by row. Returns the first row.
     fn add_colours(&mut self, colours: impl Iterator<Item = [u8; 3]>) -> i32 {
         let colours: Vec<_> = colours.collect();
         let width = self.width;
@@ -55,7 +60,9 @@ impl Atlas {
         self.add([width * TEXEL, rows * TEXEL], |at| {
             let [col, row] = at.map(|i| i / TEXEL);
             let colour = colours.get(index(row * width + col));
-            colour.copied().unwrap_or_default()
+            let [r, g, b] = colour.copied().unwrap_or_default();
+
+            [r, g, b, DARK]
         })
     }
 
@@ -129,7 +136,7 @@ fn add_side(
     let [u, v] = dir.tangents();
     let foot = bounds.min[v];
     let first = atlas.add([bounds.max[u], bounds.max[v] - foot], |[along, up]| {
-        average(building, dir, [along, foot + up])
+        around(building, dir, [along, foot + up])
     });
     let mut lines = vec![0];
     if u == 0 {
@@ -186,7 +193,7 @@ fn add_boxes(far: &mut Geometry, atlas: &mut Atlas, building: &Building, space: 
         let normal = building
             .bend
             .normal_to_world(float(bounds.min.x), dir.step().as_vec3());
-        add(far, corners, normal, around(middle));
+        add(far, corners, normal, texel_around(middle));
     }
 }
 
@@ -232,7 +239,7 @@ fn add_sheets(far: &mut Geometry, atlas: &mut Atlas, building: &Building) {
         let normal = building
             .bend
             .normal_to_world(sheet.middle().x, sheet.normal);
-        add(far, vertices, normal, around(middle));
+        add(far, vertices, normal, texel_around(middle));
     }
 }
 
@@ -246,12 +253,13 @@ fn add(far: &mut Geometry, corners: [(Vec3, [f32; 2]); 4], normal: Vec3, area: [
         area,
         place: [0.0; 3],
         record: 0.0,
+        lamp: lamps::NONE,
     }));
     far.indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
 }
 
 /// The texel whose middle is at `middle`, from corner to corner.
-fn around([u, v]: [f32; 2]) -> [f32; 4] {
+fn texel_around([u, v]: [f32; 2]) -> [f32; 4] {
     [u - 0.5, v - 0.5, u + 0.5, v + 0.5]
 }
 
@@ -271,19 +279,42 @@ fn colour_of(building: &Building, (solid, dir): (&Solid, Dir), cell: IVec3) -> [
     [r, g, b]
 }
 
-/// The colour around a place on one side of the building: four looks, or details would come and go
-/// at random.
-fn average(building: &Building, dir: Dir, [u, v]: [i32; 2]) -> [u8; 3] {
-    /// What is open: a passage, or beside a narrower part.
-    const NOTHING: [u8; 3] = [40, 42, 46];
+/// What one sees at a place on one side of the building, if anything.
+type Seen<'a> = Option<([u8; 3], &'a Solid)>;
+
+/// The colour around a place on one side of the building, and its lamp: four looks, or details would
+/// come and go at random.
+fn around(building: &Building, dir: Dir, [u, v]: [i32; 2]) -> [u8; 4] {
     let off = TEXEL / 4;
     let looks = [[-off, -off], [off, -off], [-off, off], [off, off]]
-        .map(|[a, b]| thumbnail::look(building, dir, [u + a, v + b]).unwrap_or(NOTHING));
+        .map(|[a, b]| thumbnail::look(building, dir, [u + a, v + b]));
+    let [red, green, blue] = average(looks);
+
+    [red, green, blue, lamp(building, looks)]
+}
+
+/// The average colour of some `looks`.
+fn average(looks: [Seen<'_>; 4]) -> [u8; 3] {
+    /// What is open: a passage, or beside a narrower part.
+    const NOTHING: [u8; 3] = [40, 42, 46];
+    let colours = looks.map(|look| look.map_or(NOTHING, |(colour, _)| colour));
 
     [0, 1, 2].map(|i| {
-        let sum: u16 = looks.iter().map(|colour| u16::from(colour[i])).sum();
+        let sum: u16 = colours.iter().map(|colour| u16::from(colour[i])).sum();
         u8::try_from(sum / 4).unwrap_or(u8::MAX)
     })
+}
+
+/// The lamp behind what `looks` see, if at least half of it is a window, else [`DARK`].
+fn lamp(building: &Building, looks: [Seen<'_>; 4]) -> u8 {
+    let seen = looks.iter().flatten().map(|(_, solid)| *solid);
+    let windows = seen.filter(|s| matches!(s.material, Material::Window | Material::BalconyDoor));
+    let windows: Vec<&Solid> = windows.collect();
+
+    match windows[..] {
+        [first, _, ..] => lamps::behind(building, first),
+        _ => DARK,
+    }
 }
 
 #[cfg(test)]

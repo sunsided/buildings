@@ -2,8 +2,8 @@
 // `detail_open.wgsl` share, each of which draws a part of the patterns. The texture starts with a record
 // per face: what it is, its colours and numbers (see `paint::finish`). The rest of it holds how
 // open to the sky each place is. `uv` is the place in that map, `data` the place in the pattern
-// and the pattern's size in metres, `color` is (faces a room, section, storey, record), `params`
-// the open rooms. The vertex shaders add to the first of `color` half of how used to the light
+// and the pattern's size in metres, `color` what `carried` makes of it, with the number of the record
+// at the end. The vertex shaders add to the first of `color` half of how used to the light
 // indoors the eye is.
 
 // What to draw, and from where it is seen.
@@ -29,6 +29,8 @@ struct Spot {
     // Faces a room; the rooms behind it are on display.
     inside: bool,
     open: bool,
+    // The light of the lamp in the room it faces or that is behind it.
+    lamp: vec3<f32>,
 };
 
 struct Surface {
@@ -183,7 +185,8 @@ fn draw(in: VsOut) -> vec4<f32> {
     s.inside = in.color.x > 0.75;
     let adapted = 2.0 * (in.color.x - select(0.0, 1.0, s.inside));
     let bright = daylight(adapted);
-    s.open = is_open(in.color.xyz, in.params);
+    s.open = is_shown(in);
+    s.lamp = lamp_light(in.color.z);
     s = tinted(s, number, in.params);
     let look = surface(s, kind, flat_normal.y);
 
@@ -197,7 +200,8 @@ fn draw(in: VsOut) -> vec4<f32> {
     // Rooms get a small part of the daylight, which is plenty for an eye used to it.
     let share = select(bright, mix(0.11, 1.0, adapted), s.inside);
     let sun = scene.dir_color.rgb * lit * bright;
-    let sky = around(n, s.inside) * share * free * free;
+    var sky = around(n, s.inside) * share * free * free;
+    if s.inside { sky += s.lamp * lamp_reach(n) * free; }
     var color = look.color * (sky + sun * max(dot(n, toward), 0.0) * mix(1.0, free, 0.3));
     let shine = pow(max(dot(n, normalize(toward + eye)), 0.0), look.sharp);
     color += sun * look.gloss * shine * 0.6;
@@ -213,9 +217,13 @@ fn draw(in: VsOut) -> vec4<f32> {
         var seen = scene.ambient.rgb * vec3<f32>(0.24, 0.27, 0.18);
         if r.y > 0.0 { seen = sky_fine(normalize(r), 4, 0.0); }
         let day = scene.ambient.rgb * 0.75 * bright * free + sun * max(dot(flat_normal, toward), 0.0) * 0.6;
-        let back = look.behind * mix(vec3<f32>(0.34) * indoors(), day, look.cloth);
+        let back = look.behind * mix(vec3<f32>(0.34) * indoors(), day, look.cloth)
+            + look.behind * s.lamp * 1.3;
         let glass = mix(back, seen * bright * (0.4 + 0.6 * free), mirror);
         color = mix(color, glass, look.glass);
+    } else if s.open && !s.inside {
+        // Cloth in front of a room on display.
+        color += look.color * s.lamp * 1.3 * look.cloth;
     }
     var lamps = lamp(in.world, n);
     // Without shadows they would shine through the walls into rooms.

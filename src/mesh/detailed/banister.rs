@@ -10,7 +10,7 @@ use glam::{IVec3, Vec3};
 
 use crate::building::Building;
 use crate::mesh::Face;
-use crate::mesh::bake::{Geometry, Vertex, place};
+use crate::mesh::bake::{Geometry, Vertex, lamp, place};
 use crate::solids::{Material, stairs};
 use crate::spec::Look;
 use crate::units::{Dir, Rect, float, id, metres};
@@ -169,6 +169,7 @@ impl Piece<'_> {
             area: [0.0; 4],
             place: place(self.building, self.face),
             record: float(self.record),
+            lamp: lamp(self.building, self.face),
         }
     }
 }

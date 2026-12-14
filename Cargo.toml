@@ -20,7 +20,7 @@ game-toolkit = { git = "https://github.com/sunsided/game-toolkit", branch = "fea
 env_logger = "0.11"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-web-sys = { version = "0.3", features = ["Document", "Element", "Location", "Window"] }
+web-sys = { version = "0.3", features = ["Document", "Element", "Location", "MediaQueryList", "Window"] }
 
 [lints.rust]
 missing_docs = "warn"

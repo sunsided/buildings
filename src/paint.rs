@@ -25,6 +25,7 @@ mod window;
 use palette::Ramp;
 pub use palette::Rgb;
 use part::{Part, Slot};
+pub use window::Pane;
 
 /// Alpha of texels that disappear once the rooms behind them are loaded.
 pub const GLASS: u8 = 128;

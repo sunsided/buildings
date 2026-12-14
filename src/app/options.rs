@@ -167,6 +167,26 @@ fn start_text() -> String {
     query.unwrap_or_default().trim_start_matches('?').to_owned()
 }
 
+/// Whether the one in front of the screen asked the system for less motion. Nothing should flicker then.
+#[cfg(target_arch = "wasm32")]
+pub(super) fn is_calm() -> bool {
+    /// Asked once, as that takes time.
+    static CALM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+    *CALM.get_or_init(|| {
+        let query = "(prefers-reduced-motion: reduce)";
+        let answer = web_sys::window().and_then(|w| w.match_media(query).ok().flatten());
+
+        answer.is_some_and(|answer| answer.matches())
+    })
+}
+
+/// The same; only browsers can tell.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) const fn is_calm() -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

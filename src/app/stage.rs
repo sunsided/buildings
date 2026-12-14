@@ -9,6 +9,7 @@ use game_toolkit::prelude::{
 };
 use glam::{Mat4, Vec3, Vec4};
 
+use super::options::is_calm;
 use super::workshop::{Job, Workshop};
 use crate::building::Building;
 use crate::city::Lot;
@@ -465,7 +466,9 @@ impl Stage {
         let detailed = self.detailed.filter(|_| look == Look::Detailed);
         let materials = detailed.unwrap_or(self.pixels);
         let adapted = detailed.map_or(1.0, |_| self.adapted);
-        let place = MeshInstance::new(transform::identity(), [adapted, 1.0, 1.0, 1.0]);
+        let house = self.town.as_ref().map_or(1, Town::home_number);
+        let house = number_for_lamps(house);
+        let place = MeshInstance::new(transform::identity(), [adapted, 1.0, house, 1.0]);
         if let Some(town) = &self.town {
             let view = (eye.into(), &frustum);
             town.draw(painter, view, focus, (has_rooms, adapted));
@@ -487,6 +490,7 @@ impl Stage {
         }
 
         self.lanterns.draw(painter);
+        self.specks.draw_halos(painter, self.lanterns.all_lamps());
         self.specks.draw_dust(painter);
         self.specks
             .draw_insects(painter, &self.lanterns.lamps(eye.into()));
@@ -503,6 +507,11 @@ impl Stage {
             .with_params([adapted, 0.0, 0.0, 0.0]);
         painter.mesh_ex(self.sky, sky, materials.sky);
     }
+}
+
+/// The number of a house as `lamps.wgsl` wants it: negative if nothing should flicker.
+fn number_for_lamps(house: i32) -> f32 {
+    float(if is_calm() { -house } else { house })
 }
 
 /// What the ground shader needs to lay paths: half the building's length and depth, the length
@@ -592,7 +601,8 @@ fn upload_mesh(gfx: &mut Graphics, geometry: &Geometry) -> Option<MeshId> {
         MeshVertex::new(v.position.to_array(), v.normal.to_array())
             .with_uv(v.texel)
             .with_data(v.area)
-            .with_color([room, section, storey, v.record])
+            // See `carried` in `rooms.wgsl`.
+            .with_color([room + 2.0 * f32::from(v.lamp), section, storey, v.record])
     };
     let vertices: Vec<MeshVertex> = geometry.vertices.iter().map(vertex).collect();
 

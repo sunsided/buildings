@@ -5,9 +5,10 @@ use glam::{IVec3, Mat4, Vec3};
 use super::space::Space;
 use super::{Face, Zone, detailed};
 use crate::building::Building;
+use crate::lamps;
 use crate::paint::finish::Finish;
 use crate::paint::part::{self, Part};
-use crate::paint::{self, Rgba, Texel};
+use crate::paint::{self, Pane, Rgba, Texel};
 use crate::plan::RoomKind;
 use crate::solids::Opacity;
 use crate::solids::sheet::Sheet;
@@ -32,9 +33,11 @@ pub struct Vertex {
     /// `[room, section, storey]`: whether it faces a room, and which flat it belongs to. The
     /// storey is -1 for stairwell windows, which go with every storey.
     pub place: [f32; 3],
-    /// The number of its record at the start of the texture; only in the detailed look, see
-    /// [`Chunk::texels`].
+    /// The number of its record at the start of the texture, see [`Chunk::texels`]. In the looks made
+    /// of texels the number of a [`Pane`] instead, 0 for what is no window.
     pub record: f32,
+    /// The lamp of the room it faces, or of the one behind its glass, see [`crate::lamps`].
+    pub lamp: u8,
 }
 
 /// Triangles.
@@ -415,6 +418,7 @@ pub(super) fn add_sheet(
             area,
             place: [inside, float(section), -1.0],
             record,
+            lamp: lamps::NONE,
         });
     }
 
@@ -552,6 +556,7 @@ pub(super) fn add_quad(
     ]
     .map(float);
     let place = place(building, face);
+    let (pane, lamp) = (pane(building, face, texel), lamp(building, face));
     let base = id(out.vertices.len());
     for [a, b] in [[0, 0], [1, 0], [1, 1], [0, 1]] {
         let pick = |t: i32, axis: usize| {
@@ -573,7 +578,8 @@ pub(super) fn add_quad(
             texel: [area[0] + offset[0], area[1] + offset[1]],
             area,
             place,
-            record: 0.0,
+            record: pane,
+            lamp,
         });
     }
 
@@ -592,6 +598,27 @@ pub(super) fn place(building: &Building, face: &Face) -> [f32; 3] {
     let room = i32::from(face.room.is_some());
 
     [room, section, if stairs { -1 } else { storey.max(0) }].map(float)
+}
+
+/// See [`Vertex::lamp`].
+pub(super) fn lamp(building: &Building, face: &Face) -> u8 {
+    match face.room {
+        Some(room) => lamps::in_room(building, room),
+        None => lamps::behind(building, &building.solids[face.solid as usize]),
+    }
+}
+
+/// What [`Vertex::record`] says about a face in the looks made of texels: the number of its [`Pane`].
+fn pane(building: &Building, face: &Face, texel: i32) -> f32 {
+    let solid = &building.solids[face.solid as usize];
+    let is_whole = face.rect == super::project(&solid.bounds, face.dir);
+    let pane = Pane::of(building, solid, face.dir).map(|pane| match pane {
+        // The shader measures it in texels of one unit.
+        _ if texel > 1 || !is_whole => Pane::Whole,
+        pane => pane,
+    });
+
+    pane.map_or(0.0, |pane| float(pane as i32))
 }
 
 /// Paint all texels of `face`.
