@@ -12,8 +12,8 @@ use crate::units::IBox;
 const PARAPET: i32 = 16;
 /// Height of the panes tenants put on top of them, in units.
 const PANES: i32 = 20;
-/// Thickness of the walls beside a loggia, in units.
-const SIDE: i32 = 2;
+/// Thickness of the walls beside a loggia and of the parapet of a gallery, in units.
+pub(crate) const SIDE: i32 = 2;
 
 /// The balcony of the room behind `x` at `storey`.
 pub(super) fn add(parts: &mut Parts, far: bool, x: [i32; 2], storey: i32, seed: u32) {

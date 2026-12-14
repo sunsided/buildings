@@ -104,12 +104,16 @@ fn add_stair_opening(parts: &mut Parts, kind: OpeningKind, section: i32, storey:
         OpeningKind::StairWindow => (24, 2),
         _ => (STREET_DOOR, 1),
     };
+    let x = [middle - width / 2, middle + width / 2];
+    if parts.free((false, false), x, storey).is_none() {
+        return;
+    }
 
     parts.openings.push(Opening {
         kind,
         end: false,
         far: false,
-        x: [middle - width / 2, middle + width / 2],
+        x,
         y,
         out: parts.design.stair_bay,
         seed: parts.seed(key, section, storey),
@@ -178,12 +182,25 @@ fn above_ground(parts: &Parts, front: &Front, section: i32) -> [i32; 2] {
     }
 }
 
+/// The part of `front` that no other block of the house stands before at `storey`, if there is one.
+fn free_part(parts: &Parts, front: &Front, section: i32, storey: i32) -> Option<Front> {
+    let start = parts.section_start(section);
+    let whole = front.run.map(|x| start + x);
+    let free = parts.free((false, front.far), whole, storey)?;
+
+    Some(Front {
+        run: free.map(|x| x - start),
+        ..*front
+    })
+}
+
 /// The openings of one room on one facade, with its balcony if it has one.
 fn add_room_openings(parts: &mut Parts, front: &Front, section: i32, storey: i32) {
     let (_, kind) = parts.design.section.room(front.key);
-    if !kind.is_lit() {
+    let free = free_part(parts, front, section, storey);
+    let Some(front) = &free.filter(|_| kind.is_lit()) else {
         return;
-    }
+    };
     let start = parts.section_start(section);
     let has_balcony =
         parts.design.section.balconies.contains(front.key) && storey >= parts.design.balconies_from;
@@ -258,13 +275,16 @@ fn add_end_openings(parts: &mut Parts) {
             if !has_window && kind != RoomKind::Corridor {
                 continue;
             }
+            let Some(run) = parts.free((true, front.far), front.run, storey) else {
+                continue;
+            };
 
             let floor = parts.floor(storey);
             parts.openings.push(Opening {
                 kind: OpeningKind::Window,
                 end: true,
                 far: front.far,
-                x: centred(front.run, SIDE_WINDOW),
+                x: centred(run, SIDE_WINDOW),
                 y: [floor + parts.design.sill, floor + parts.design.head],
                 out: 0,
                 seed: noise::mix(parts.seed(u32::from(front.key), section, storey), 9),

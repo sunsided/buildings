@@ -8,6 +8,7 @@ mod layout;
 mod pinned;
 mod surface;
 mod walking;
+mod wings;
 
 use buildings::building::Building;
 use buildings::solids::add_ons::AddOns;

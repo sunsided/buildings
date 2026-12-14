@@ -130,7 +130,9 @@ pub(super) fn places(design: &Design, sections: i32, bend: &Bend) -> Vec<Mat4> {
     let length = design.section.length();
     // The ends of a ring are the same place.
     let last = sections - i32::from(design.shape == Shape::Ring);
-    let foot = |section| Vec3::new(float(section * length), 0.0, -OFF / metres(1));
+    // In front of all wings.
+    let off = float(design.outline(sections).min.z) - OFF / metres(1);
+    let foot = |section| Vec3::new(float(section * length), 0.0, off);
 
     (0..=last)
         .map(|section| bend.frame(foot(section)))

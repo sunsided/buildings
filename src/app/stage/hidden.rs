@@ -15,19 +15,27 @@ pub(super) type Bounds = [Vec3; 2];
 
 /// The box around everything that belongs to `building`.
 pub(super) fn around(building: &Building) -> Bounds {
-    let corners = building
-        .solids
-        .iter()
-        .flat_map(|solid| corners(solid.bounds.corners()))
-        .map(|p| building.bend.to_world(p));
-    let sheets = building.sheets.iter().flat_map(|sheet| sheet.corners);
+    let points = building.blocks().flat_map(|(_, block)| {
+        let solids = block.solids.iter();
+        let corners = solids.flat_map(|solid| corners(solid.bounds.corners()));
+        let sheets = block.sheets.iter().flat_map(|sheet| sheet.corners);
 
-    enclose(corners.chain(sheets.map(|p| building.bend.to_world(p))))
+        corners.chain(sheets).map(|p| block.bend.to_world(p))
+    });
+
+    enclose(points)
 }
 
-/// A box within `building` that one cannot look past; `None` if there is no simple one, as one can look
-/// through passages and between pillars.
-pub(super) fn body(building: &Building) -> Option<Bounds> {
+/// The boxes within `building` that one cannot look past, one for each block that has one.
+pub(super) fn bodies(building: &Building) -> Vec<Bounds> {
+    let blocks = building.blocks();
+
+    blocks.filter_map(|(_, block)| body(block)).collect()
+}
+
+/// A box within the first block of `building` that one cannot look past; `None` if there is no simple
+/// one, as one can look through passages and between pillars.
+fn body(building: &Building) -> Option<Bounds> {
     /// How far balconies, galleries and joints may reach into the house, in units, by axis.
     const HOLLOW: Vec3 = Vec3::new(8.0, 8.0, 32.0);
     /// How far below the street it goes on, in units: the ground hides things too.

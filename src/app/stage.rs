@@ -10,7 +10,7 @@ use game_toolkit::prelude::{
 use glam::{Mat4, Vec3, Vec4};
 
 use super::options::is_calm;
-use super::workshop::{Job, Workshop};
+use super::workshop::{Job, Spot, Workshop};
 use crate::building::Building;
 use crate::city::Lot;
 use crate::mesh::Zone;
@@ -99,23 +99,23 @@ pub(super) struct Stage {
     /// How zones are built.
     look: Look,
     /// Zones on display.
-    shown: BTreeMap<Zone, Loaded>,
+    shown: BTreeMap<Spot, Loaded>,
     /// The outside of the next building, while it is being built. The last one stays up until
     /// it is complete, unless it is `rising`.
-    coming: BTreeMap<Zone, Loaded>,
+    coming: BTreeMap<Spot, Loaded>,
     /// The next building is large, or nothing else is on display: show what there is of it, as it
     /// grows.
     rising: bool,
     /// Outside zones still to begin, roughly. They get refined once all are there.
-    queue: VecDeque<Zone>,
+    queue: VecDeque<Spot>,
     /// How many outside zones of the next building are not there yet. 0 if there is no next one.
     awaited: usize,
     /// Where zones are built.
     workshop: Workshop,
     /// The type on display.
     kind: Option<Kind>,
-    /// The rooms around the walker.
-    open: Option<Open>,
+    /// The rooms around the walker, with the numbers of their blocks.
+    open: Vec<(usize, Open)>,
     /// The look of what is on display; `look` is that of what is being built.
     shown_look: Look,
     /// How used to the light indoors the eye is, 0 to 1. Only the detailed look shows it.
@@ -159,7 +159,7 @@ impl Stage {
             awaited: 0,
             workshop: Workshop::new(),
             kind: None,
-            open: None,
+            open: Vec::new(),
             adapted: 0.0,
             pixels: Materials::pixels(gfx),
             detailed: None,
@@ -183,13 +183,13 @@ impl Stage {
     pub fn replace(&mut self, building: &Building, look: Look) {
         self.look = look;
         self.workshop.cancel();
-        self.queue = Zone::outside(building).into();
+        self.queue = outside_zones(building).into();
         self.awaited = self.queue.len();
         let is_other = self.kind.replace(building.spec.kind) != Some(building.spec.kind);
         // With nothing on display there is nothing to keep up until the new one is complete.
         let is_empty = self.shown.is_empty();
         self.rising = is_other || is_empty || self.queue.len() > MANY_ZONES;
-        self.open = None;
+        self.open.clear();
     }
 
     /// Show the city of `seed` around a building of `kind`. Returns the lot of that building; `None`
@@ -279,7 +279,7 @@ impl Stage {
             has_worked = town.load(gfx, eye);
             let is_near = walker.is_some_and(|w| distance(building, w) < PREPARED);
             if !is_near {
-                self.open = None;
+                self.open.clear();
                 return has_worked;
             }
         }
@@ -293,13 +293,16 @@ impl Stage {
             if !self.workshop.has_room(Grade::Rough) {
                 return has_worked;
             }
-            let Some((zone, grade)) = self.next_job(gfx, building, walker, eye) else {
+            let Some((spot, grade)) = self.next_job(gfx, building, walker, eye) else {
                 return has_worked;
             };
 
             self.workshop.begin(Job {
-                building: building.clone(),
-                zone,
+                building: match spot.0 {
+                    0 => building.clone(),
+                    number => building.wings[number - 1].1.clone(),
+                },
+                spot,
                 look: self.look,
                 grade,
             });
@@ -314,18 +317,22 @@ impl Stage {
         building: &Building,
         walker: Option<&Walker>,
         eye: Vec3,
-    ) -> Option<(Zone, Grade)> {
+    ) -> Option<(Spot, Grade)> {
         if !self.queue.is_empty() {
             self.start_over(gfx, building);
-            return self.queue.pop_front().map(|zone| (zone, Grade::Rough));
+            return self.queue.pop_front().map(|spot| (spot, Grade::Rough));
         }
         if self.awaited > 0 {
             return None;
         }
 
-        let wanted = walker.and_then(|w| rooms_around(building, w));
-        let mut zones = wanted.map(|open| inside_zones(&open)).unwrap_or_default();
-        zones.retain(|zone| zone.has_rooms(building));
+        let wanted = walker.map(|w| rooms_around(building, w));
+        let wanted = wanted.unwrap_or_default();
+        let mut zones = inside_zones(&wanted);
+        zones.retain(|(number, zone)| {
+            let block = building.blocks().nth(*number);
+            block.is_some_and(|(_, block)| zone.has_rooms(block))
+        });
         let mut missing = zones.iter().filter(|z| !self.shown.contains_key(z));
         if let Some(zone) = missing.clone().find(|z| !self.workshop.is_making(**z)) {
             // Doors stay shut until the rooms behind them are there, so be quick.
@@ -337,11 +344,11 @@ impl Stage {
 
         // Everything in sight is there: show it. What lies one storey or section further off is
         // kept, for those who walk up and down a stairwell.
+        let grown = wanted.iter().map(|(number, open)| (*number, open.grown()));
+        let kept = inside_zones(&grown.collect::<Vec<_>>());
         self.open = wanted;
-        let kept = wanted.map(|open| inside_zones(&open.grown()));
-        let kept = kept.unwrap_or_default();
         let gone =
-            |z: &Zone, _: &mut Loaded| !matches!(z, Zone::Outside { .. }) && !kept.contains(z);
+            |z: &Spot, _: &mut Loaded| !matches!(z.1, Zone::Outside { .. }) && !kept.contains(z);
         for (_, old) in self.shown.extract_if(.., gone) {
             free(gfx, &old);
         }
@@ -350,19 +357,19 @@ impl Stage {
             return None;
         }
 
-        let is_rough = |(zone, loaded): &(&Zone, &Loaded)| {
-            loaded.grade == Grade::Rough && !self.workshop.is_making(**zone)
+        let is_rough = |(spot, loaded): &(&Spot, &Loaded)| {
+            loaded.grade == Grade::Rough && !self.workshop.is_making(**spot)
         };
         let rough = self.shown.iter().filter(is_rough);
-        let near = rough.map(|(zone, loaded)| (*zone, loaded.distance(eye)));
-        let (zone, distance) = near.min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let near = rough.map(|(spot, loaded)| (*spot, loaded.distance(eye)));
+        let (spot, distance) = near.min_by(|a, b| a.1.total_cmp(&b.1))?;
 
-        (distance < FAR).then_some((zone, Grade::Fine))
+        (distance < FAR).then_some((spot, Grade::Fine))
     }
 
     /// Before the first of a building's zones: drop what was finished of one nobody will see.
     fn start_over(&mut self, gfx: &mut Graphics, building: &Building) {
-        if self.queue.len() != Zone::outside(building).len() {
+        if self.queue.len() != outside_zones(building).len() {
             return;
         }
 
@@ -382,17 +389,17 @@ impl Stage {
         &mut self,
         gfx: &mut Graphics,
         building: &Building,
-        (zone, grade, chunk): (Zone, Grade, Chunk),
+        (spot, grade, chunk): (Spot, Grade, Chunk),
     ) {
         let loaded = upload(gfx, &chunk, grade);
-        if grade == Grade::Fine || !matches!(zone, Zone::Outside { .. }) {
-            if let Some(old) = self.shown.insert(zone, loaded) {
+        if grade == Grade::Fine || !matches!(spot.1, Zone::Outside { .. }) {
+            if let Some(old) = self.shown.insert(spot, loaded) {
                 free(gfx, &old);
             }
             return;
         }
 
-        self.coming.insert(zone, loaded);
+        self.coming.insert(spot, loaded);
         self.awaited -= 1;
         if self.awaited == 0 {
             if !self.rising {
@@ -440,7 +447,7 @@ impl Stage {
 
     /// Stir up the dust around a `walker` whose eye is at `eye`. There is none where no rooms are.
     pub fn stir(&mut self, building: &Building, walker: Option<&Walker>, eye: Vec3) {
-        if walker.is_some() && self.open.is_some() {
+        if walker.is_some() && !self.open.is_empty() {
             self.specks.fill(building, eye);
         } else {
             self.specks.clear();
@@ -467,12 +474,9 @@ impl Stage {
     ) {
         let eye = camera.eye;
         let frustum = Frustum::new(Mat4::from_cols_array_2d(&camera.view_proj()));
-        let open = self.open.map_or([1.0, 0.0, 0.0, 0.0], |o| {
-            [o.sections[0], o.sections[1], o.storeys[0], o.storeys[1]].map(float)
-        });
-        let growing = self.coming.values().filter(|_| self.rising);
+        let growing = self.coming.iter().filter(|_| self.rising);
         // Whoever is close to the rooms gets to see them.
-        let has_rooms = self.town.is_none() || self.open.is_some();
+        let has_rooms = self.town.is_none() || !self.open.is_empty();
         // A city changes its look at once, and its home may have no meshes of its own.
         let look = if has_rooms {
             self.shown_look
@@ -491,8 +495,12 @@ impl Stage {
             let horizon = horizon.min(VIEW);
             town.draw_land(painter, view, (materials.ground, horizon), adapted);
         }
-        let own = self.shown.values().chain(growing).filter(|_| has_rooms);
-        for zone in own {
+        let own = self.shown.iter().chain(growing).filter(|_| has_rooms);
+        for ((number, _), zone) in own {
+            let open = self.open.iter().find(|(block, _)| block == number);
+            let open = open.map_or([1.0, 0.0, 0.0, 0.0], |(_, o)| {
+                [o.sections[0], o.sections[1], o.storeys[0], o.storeys[1]].map(float)
+            });
             // What is out of view may still cast shadows into it.
             if let Some(mesh) = zone.solid {
                 painter.mesh_textured(mesh, place.with_params(open), materials.solid, zone.texture);
@@ -533,7 +541,14 @@ fn number_for_lamps(house: i32) -> f32 {
 
 /// What the ground shader needs to lay paths: half the building's length and depth, the length
 /// of a section, and where in it the door is. In metres.
+///
+/// A house of several blocks is one to it, as large as all of them and without any doors.
 fn site(building: &Building) -> [f32; 4] {
+    if !building.wings.is_empty() {
+        let size = building.outline().size();
+        return [metres(size.x) * 0.5, metres(size.z) * 0.5, 2000.0, 0.0];
+    }
+
     let door = building
         .openings
         .iter()
@@ -550,6 +565,15 @@ fn site(building: &Building) -> [f32; 4] {
 
 /// How far someone is from the facades of `building`, in units: negative inside.
 fn distance(building: &Building, walker: &Walker) -> f32 {
+    let blocks = building.blocks();
+
+    blocks
+        .map(|(_, block)| distance_to_block(block, walker))
+        .fold(f32::MAX, f32::min)
+}
+
+/// The same for the first block of `building` alone.
+fn distance_to_block(building: &Building, walker: &Walker) -> f32 {
     let p = building.bend.to_local(walker.feet);
     let off_x = (-p.x).max(p.x - float(building.length()));
     let off_z = (-p.z).max(p.z - float(building.depth()));
@@ -557,9 +581,18 @@ fn distance(building: &Building, walker: &Walker) -> f32 {
     off_x.max(off_z)
 }
 
-/// The rooms someone at `walker` can look into; `None` away from the building.
-fn rooms_around(building: &Building, walker: &Walker) -> Option<Open> {
-    if distance(building, walker) > NEARBY {
+/// The rooms someone at `walker` can look into, in each block that is close, with its number.
+fn rooms_around(building: &Building, walker: &Walker) -> Vec<(usize, Open)> {
+    let blocks = building.blocks().enumerate();
+
+    blocks
+        .filter_map(|(number, (_, block))| Some((number, rooms_of_block(block, walker)?)))
+        .collect()
+}
+
+/// Those in the first block of `building`; `None` away from it.
+fn rooms_of_block(building: &Building, walker: &Walker) -> Option<Open> {
+    if distance_to_block(building, walker) > NEARBY {
         return None;
     }
 
@@ -583,13 +616,27 @@ fn rooms_around(building: &Building, walker: &Walker) -> Option<Open> {
     })
 }
 
-/// The zones of open rooms.
-fn inside_zones(open: &Open) -> Vec<Zone> {
+/// The outside zones of all blocks.
+fn outside_zones(building: &Building) -> Vec<Spot> {
+    let blocks = building.blocks().enumerate();
+
+    blocks
+        .flat_map(|(number, (_, block))| {
+            let zones = Zone::outside(block).into_iter();
+            zones.map(move |zone| (number, zone))
+        })
+        .collect()
+}
+
+/// The zones of open rooms, by block.
+fn inside_zones(open: &[(usize, Open)]) -> Vec<Spot> {
     let mut zones = Vec::new();
-    for section in open.sections[0]..=open.sections[1] {
-        zones.push(Zone::Stairwell { section });
-        let storeys = open.storeys[0]..=open.storeys[1];
-        zones.extend(storeys.map(|storey| Zone::Flats { section, storey }));
+    for (number, open) in open {
+        for section in open.sections[0]..=open.sections[1] {
+            zones.push((*number, Zone::Stairwell { section }));
+            let storeys = open.storeys[0]..=open.storeys[1];
+            zones.extend(storeys.map(|storey| (*number, Zone::Flats { section, storey })));
+        }
     }
 
     zones

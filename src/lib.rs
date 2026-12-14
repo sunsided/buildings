@@ -33,3 +33,4 @@ pub mod spec;
 pub mod thumbnail;
 pub mod units;
 pub mod walk;
+pub mod wing;

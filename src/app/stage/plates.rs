@@ -78,8 +78,19 @@ impl Plates {
     }
 }
 
-/// The plates of a single `building`: one beside each street door.
+/// The plates of a single `building`: one beside each street door. All of its blocks have its number.
 pub(super) fn of(building: &Building) -> Vec<Plate> {
+    let blocks = building.blocks();
+    let number = building.spec.seed % 10_000;
+
+    blocks
+        .flat_map(|(_, block)| of_block(block).into_iter())
+        .map(|plate| Plate { number, ..plate })
+        .collect()
+}
+
+/// Those of the first block of `building`.
+fn of_block(building: &Building) -> Vec<Plate> {
     let doors = building.openings.iter();
     let doors = doors.filter(|o| o.kind == OpeningKind::StreetDoor);
     let seed = building.spec.seed;

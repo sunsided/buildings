@@ -6,6 +6,8 @@
 //! `lamps.wgsl`. So a window stays lit or dark however its house is drawn: from meshes of its own,
 //! from shared parts or as a plain box.
 
+use std::collections::HashSet;
+
 use glam::Vec3;
 
 use crate::building::{Building, Room};
@@ -104,12 +106,20 @@ pub struct LoneWindow {
 
 /// One of the windows on the entrance side of `building` that can be lit alone. `None` if there is none,
 /// as in very large ones.
+///
+/// Of a house with wings it is one of the first block, but no window of the others shares its lamp.
 #[must_use]
 pub fn lone_window(building: &Building, seed: u32) -> Option<LoneWindow> {
     let solids = building.solids.iter();
     let lamps = solids.map(|solid| (solid, behind(building, solid)));
     let lamps: Vec<_> = lamps.filter(|(_, lamp)| *lamp != NONE).collect();
-    let is_alone = |lamp: u8| lamps.iter().filter(|(_, other)| *other == lamp).count() == 1;
+    let wings = building.wings.iter();
+    let others = wings.flat_map(|(_, wing)| wing.solids.iter().map(|solid| behind(wing, solid)));
+    let others: HashSet<u8> = others.collect();
+    let is_alone = |lamp: u8| {
+        let own = lamps.iter().filter(|(_, other)| *other == lamp);
+        own.count() == 1 && !others.contains(&lamp)
+    };
     let is_fit = |(solid, lamp): &&(&Solid, u8)| {
         solid.material == Material::Window
             && solid.bounds.max.z <= OUTER

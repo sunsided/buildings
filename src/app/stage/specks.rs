@@ -80,13 +80,17 @@ impl Specks {
 
     /// Fill the rooms of `building` around `eye` with dust, and no others.
     pub fn fill(&mut self, building: &Building, eye: Vec3) {
-        let here = building.bend.to_local(eye);
-        let volumes = building.rooms.iter().flat_map(|room| &room.volumes);
-        let close = volumes
-            .flat_map(slices)
-            .filter(|slice| is_close(slice, here));
+        let close = building.blocks().flat_map(|(_, block)| {
+            let here = block.bend.to_local(eye);
+            let volumes = block.rooms.iter().flat_map(|room| &room.volumes);
+            let close = volumes.flat_map(slices);
 
-        self.rooms = close.map(|slice| Air::new(building, &slice)).collect();
+            close
+                .filter(move |slice| is_close(slice, here))
+                .map(move |slice| Air::new(block, &slice))
+        });
+
+        self.rooms = close.collect();
     }
 
     /// Take the dust out of all rooms.

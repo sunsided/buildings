@@ -74,12 +74,12 @@ struct Loaded {
 struct Model {
     /// The house, not turned.
     building: Arc<Building>,
-    /// All of it as a box.
-    far: Loaded,
+    /// All of it as boxes, one for each block.
+    far: Vec<Loaded>,
     /// The box around all of it, not turned.
     bounds: Bounds,
-    /// A box within it that hides what is behind it, if it has one.
-    body: Option<Bounds>,
+    /// Boxes within it that hide what is behind them, one for each block that has one.
+    bodies: Vec<Bounds>,
     /// Its land, and what the ground shader needs to know about it.
     land: (MeshId, [f32; 4]),
     /// Its house numbers, not turned.
@@ -89,7 +89,7 @@ struct Model {
 }
 
 /// What comes from the threads for the far houses.
-type MadeFar = (Arc<Building>, Chunk);
+type MadeFar = (Arc<Building>, Vec<Chunk>);
 /// What comes from the thread for the near ones: the copies and the parts that are new.
 type MadeNear = (Spec, Vec<Copy>, Vec<Chunk>);
 
@@ -239,8 +239,9 @@ impl Town {
         let far = |number| {
             Worker::new(&format!("far houses {number}"), |spec| {
                 let building = Building::generate(spec);
-                let chunk = far::chunk(&building);
-                (Arc::new(building), chunk)
+                let chunks = building.blocks().map(|(_, block)| far::chunk(block));
+                let chunks = chunks.collect();
+                (Arc::new(building), chunks)
             })
         };
 
@@ -432,12 +433,14 @@ impl Town {
     }
 
     /// Put up a new model as a box.
-    fn put_up(&mut self, gfx: &mut Graphics, (building, chunk): MadeFar) {
-        self.count(&chunk);
+    fn put_up(&mut self, gfx: &mut Graphics, (building, chunks): MadeFar) {
+        for chunk in &chunks {
+            self.count(chunk);
+        }
         let model = Model {
-            far: upload(gfx, &chunk),
+            far: chunks.iter().map(|chunk| upload(gfx, chunk)).collect(),
             bounds: hidden::around(&building),
-            body: hidden::body(&building),
+            bodies: hidden::bodies(&building),
             land: (ground::lot(gfx, &building), site(&building)),
             plates: plates::of(&building),
             copies: None,
@@ -483,7 +486,7 @@ impl Town {
         // Until it has been made, the old one will do.
         let model = self.models.get(&nearest.lot.spec)?;
         let mut building = Building::clone(&model.building);
-        building.bend.turn(nearest.lot.turn);
+        building.turn(nearest.lot.turn);
         let (middle, home) = (nearest.lot.middle, nearest.address());
         let moved = self.corner(home.block) + middle;
         self.home = home;
@@ -585,10 +588,12 @@ impl Town {
                 self.draw_parts(painter, parts, house.place, [adapted, share, number]);
                 share
             });
-            if let Some(mesh) = house.model.far.solid.filter(|_| share < 1.0) {
+            for far in house.model.far.iter().filter(|_| share < 1.0) {
                 let tint = [adapted, share, number, VIEW];
                 let box_ = MeshInstance::new(house.place.to_cols_array_2d(), tint);
-                painter.mesh_textured(mesh, box_, self.plain, house.model.far.texture);
+                if let Some(mesh) = far.solid {
+                    painter.mesh_textured(mesh, box_, self.plain, far.texture);
+                }
             }
         }
 
@@ -689,7 +694,7 @@ impl Town {
     pub fn clear(self, gfx: &mut Graphics) {
         let (boxes, lands): (Vec<_>, Vec<_>) =
             self.models.into_values().map(|m| (m.far, m.land.0)).unzip();
-        for part in self.parts.into_iter().chain(boxes) {
+        for part in self.parts.into_iter().chain(boxes.into_iter().flatten()) {
             for mesh in [part.solid, part.open, part.glazing].into_iter().flatten() {
                 gfx.remove_mesh(mesh);
             }
@@ -746,7 +751,10 @@ fn bodies(houses: &[Standing<'_>]) -> Vec<Bounds> {
     let (most, reach) = HIDING;
     let close = houses.iter().filter(|h| h.distance < reach && !h.is_open);
     let mut close: Vec<_> = close
-        .filter_map(|h| Some((h.distance, hidden::placed(h.model.body?, &h.place))))
+        .flat_map(|h| {
+            let bodies = h.model.bodies.iter();
+            bodies.map(|body| (h.distance, hidden::placed(*body, &h.place)))
+        })
         .collect();
     close.sort_by(|a, b| a.0.total_cmp(&b.0));
 
@@ -773,7 +781,7 @@ fn pattern(block: [i32; 2]) -> Vec2 {
 /// The pieces of service road on both sides of a lot, from a metre of road to the space of its house.
 fn lanes(house: &House<'_>, building: &Building) -> impl Iterator<Item = Mat4> {
     let (lot, plot) = (house.lot, house.plot);
-    let facade = metres(building.depth()) * -0.5;
+    let facade = metres(building.outline().size().z) * -0.5;
     let is_straight = building.bend.kinks().next().is_none();
     let ends = [
         (plot.low.x - lot.lanes[0], lot.lanes[0]),

@@ -24,7 +24,7 @@ use crate::catalog::{Design, Shape};
 use crate::noise;
 use crate::solids::playground;
 use crate::spec::{Kind, Spec, Wear};
-use crate::units::{float, id, metres};
+use crate::units::{IBox, float, id, metres};
 
 /// From the middle of a road to that of the next, in metres.
 pub const BLOCK: f32 = 250.0;
@@ -118,7 +118,7 @@ impl Plot {
     pub fn of(spec: Spec) -> Self {
         let spec = spec.valid();
         let design = Design::of(spec);
-        let length = design.section.length() * spec.sections;
+        let IBox { min, max } = design.outline(spec.sections);
         let bend = design.bend(spec.sections);
         let front = if design.playgrounds {
             FRONT_PLAYGROUND
@@ -126,10 +126,10 @@ impl Plot {
             FRONT
         };
         let reach = [
-            -front * metres(1).recip(),
-            float(design.section.depth()) + BACK * metres(1).recip(),
+            float(min.z) - front * metres(1).recip(),
+            float(max.z) + BACK * metres(1).recip(),
         ];
-        let lines = [0, length].into_iter().chain(bend.kinks());
+        let lines = [min.x, max.x].into_iter().chain(bend.kinks());
         let corners = lines.flat_map(|x| reach.map(|z| bend.to_world(Vec3::new(float(x), 0.0, z))));
         let (low, high) = corners.fold((Vec2::MAX, Vec2::MIN), |(low, high), p| {
             let p = Vec2::new(p.x, p.z);
@@ -195,7 +195,7 @@ impl Lot {
     #[must_use]
     pub fn building(&self) -> Building {
         let mut building = Building::generate(self.spec);
-        building.bend.turn(self.turn);
+        building.turn(self.turn);
 
         building
     }

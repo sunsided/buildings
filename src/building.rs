@@ -1,6 +1,7 @@
 //! A generated building: rooms, boxes and openings, with the spatial index over the boxes.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use glam::{IVec3, Vec3};
 
@@ -13,6 +14,7 @@ use crate::solids::sheet::Sheet;
 use crate::solids::{Material, Solid, facade, inside, pillars, playground, roof, stairs};
 use crate::spec::Spec;
 use crate::units::{IBox, Rect, float, id};
+use crate::wing::{self, Neighbour, Place};
 
 /// A room somewhere in the building.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,6 +99,9 @@ pub struct Building {
     pub index: Index,
     /// Places the building in the world.
     pub bend: Bend,
+    /// Its other blocks, each a building of its own, with their places as seen from this one. All else here
+    /// is about the first block alone.
+    pub wings: Vec<(Place, Arc<Self>)>,
 }
 
 impl Building {
@@ -111,18 +116,23 @@ impl Building {
     /// The building of a valid `spec` by the rules of `design` instead of those of its type.
     #[must_use]
     pub fn with_design(spec: Spec, design: Design) -> Self {
-        let mut parts = Parts::new(spec, design);
-        parts.add_rooms();
-        facade::build(&mut parts);
-        pillars::build(&mut parts);
-        inside::build(&mut parts);
-        stairs::build(&mut parts);
-        roof::build(&mut parts);
-        playground::build(&mut parts);
+        let bend = design.bend(spec.sections);
+        let mut blocks = wing::build(spec, design);
+        let wings = blocks.split_off(1);
+        let (_, first) = blocks.remove(0);
+        let wings = wings.into_iter().map(|(place, parts)| {
+            let bend = bend.beside(place, parts.length(), parts.depth());
+            (place, Arc::new(Self::finished(parts, bend, Vec::new())))
+        });
+        let wings = wings.collect();
 
-        let bend = parts.design.bend(spec.sections);
+        Self::finished(first, bend, wings)
+    }
+
+    /// What was made in `parts`, with its other blocks.
+    fn finished(parts: Parts, bend: Bend, wings: Vec<(Place, Arc<Self>)>) -> Self {
         Self {
-            spec,
+            spec: parts.spec,
             index: Index::new(&parts.solids),
             design: parts.design,
             rooms: parts.rooms,
@@ -132,7 +142,23 @@ impl Building {
             solids: parts.solids,
             sheets: parts.sheets,
             bend,
+            wings,
         }
+    }
+
+    /// Turn it around its middle by `quarters` of a circle, from `x` to `z`.
+    pub fn turn(&mut self, quarters: u8) {
+        self.bend.turn(quarters);
+        for (_, wing) in &mut self.wings {
+            Arc::make_mut(wing).bend.turn(quarters);
+        }
+    }
+
+    /// The building itself and its wings, each with its place as seen from here.
+    pub fn blocks(&self) -> impl Iterator<Item = (Place, &Self)> {
+        let wings = self.wings.iter().map(|(place, wing)| (*place, &**wing));
+
+        std::iter::once((Place::default(), self)).chain(wings)
     }
 
     /// Length along the building, in units.
@@ -145,6 +171,12 @@ impl Building {
     #[must_use]
     pub fn depth(&self) -> i32 {
         self.design.section.depth()
+    }
+
+    /// The box around the ground that all blocks stand on, a unit high.
+    #[must_use]
+    pub fn outline(&self) -> IBox {
+        self.design.outline(self.spec.sections)
     }
 
     /// Height of the roof above the street, in units.
@@ -218,11 +250,14 @@ impl Building {
     pub fn is_indoors(&self, p: Vec3) -> bool {
         /// Less than the walls are thick.
         const WALL: f32 = 3.0;
-        let mut volumes = self.rooms.iter().flat_map(|room| &room.volumes);
+        self.blocks().any(|(place, block)| {
+            let p = place.point_inwards(p);
+            let mut volumes = block.rooms.iter().flat_map(|room| &room.volumes);
 
-        volumes.any(|volume| {
-            let [min, max] = volume.corners();
-            p.cmpgt(min - WALL).all() && p.cmplt(max + WALL).all()
+            volumes.any(|volume| {
+                let [min, max] = volume.corners();
+                p.cmpgt(min - WALL).all() && p.cmplt(max + WALL).all()
+            })
         })
     }
 
@@ -251,11 +286,14 @@ impl Building {
 
     /// The lift whose cabin the place `p` (building space) is in.
     #[must_use]
-    pub fn lift_at(&self, p: Vec3) -> Option<&Room> {
-        let cell = p.floor().as_ivec3();
-        let mut lifts = self.rooms.iter().filter(|r| r.kind == RoomKind::Lift);
+    pub fn lift_at(&self, p: Vec3) -> Option<(&Self, &Room)> {
+        self.blocks().find_map(|(place, block)| {
+            let cell = place.point_inwards(p).floor().as_ivec3();
+            let mut lifts = block.rooms.iter().filter(|r| r.kind == RoomKind::Lift);
 
-        lifts.find(|r| r.volumes.iter().any(|v| v.contains(cell)))
+            let lift = lifts.find(|r| r.volumes.iter().any(|v| v.contains(cell)))?;
+            Some((block, lift))
+        })
     }
 
     /// Whether the cell `p` is filled by something that hides what is behind it. The ground
@@ -294,11 +332,13 @@ pub struct Parts {
     pub solids: Vec<Solid>,
     /// See [`Building::sheets`].
     pub sheets: Vec<Sheet>,
+    /// The other blocks of the same house.
+    pub neighbours: Vec<Neighbour>,
 }
 
 impl Parts {
     /// An empty site for `spec`.
-    fn new(spec: Spec, design: Design) -> Self {
+    pub(crate) fn new(spec: Spec, design: Design) -> Self {
         let landing = stairs::landing(&design);
         let plans = std::iter::once(&design.section).chain(&design.ground);
         let layouts = plans.map(|p| Layout::new(p, landing, design.gallery.is_some()));
@@ -315,7 +355,19 @@ impl Parts {
             passages: Vec::new(),
             solids: Vec::new(),
             sheets: Vec::new(),
+            neighbours: Vec::new(),
         }
+    }
+
+    /// Make everything.
+    pub(crate) fn build(&mut self) {
+        self.add_rooms();
+        facade::build(self);
+        pillars::build(self);
+        inside::build(self);
+        stairs::build(self);
+        roof::build(self);
+        playground::build(self);
     }
 
     /// Length along the building.
@@ -414,6 +466,17 @@ impl Parts {
         } else {
             self.outside(far, along, y, out)
         }
+    }
+
+    /// The part of `run`, a stretch of a wall as in [`Self::against`], that no other block stands before
+    /// at `storey`.
+    #[must_use]
+    pub fn free(&self, wall: (bool, bool), run: [i32; 2], storey: i32) -> Option<[i32; 2]> {
+        // The edge of a lower roof is in nobody's way.
+        let y = [self.floor(storey) + 4, self.floor(storey + 1)];
+        let layer = self.against(wall, run, y, [0, 1]);
+
+        Neighbour::leaves(&self.neighbours, layer, if wall.0 { 2 } else { 0 })
     }
 
     /// The index of the room drawn as `key`.

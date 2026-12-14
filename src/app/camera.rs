@@ -7,7 +7,7 @@ use super::options::Options;
 use super::stage::VIEW;
 use super::weather::Conditions;
 use crate::building::Building;
-use crate::units::{float, metres};
+use crate::units::{IBox, float, metres};
 use crate::walk::{EYE, Walker};
 
 /// Steepest look up or down, in radians: just short of vertical, where "up" would flip.
@@ -137,9 +137,9 @@ impl View {
     pub fn lift_storey(&self, building: &Building) -> Option<i32> {
         let walker = self.walker()?;
 
-        building
-            .lift_at(building.bend.to_local(walker.feet))?
-            .storey
+        let (_, lift) = building.lift_at(building.bend.to_local(walker.feet))?;
+
+        lift.storey
     }
 
     /// Where the flashlight is and a point it shines at, if it is on: one carries it at the eye.
@@ -346,34 +346,44 @@ fn window_drag(ctx: &Context) -> Vec2 {
     Vec2::new(x / scale.0, y / scale.1)
 }
 
+/// The height of the highest block of `building`, see [`Building::crown`].
+fn highest(building: &Building) -> i32 {
+    let blocks = building.blocks();
+
+    blocks.map(|(_, block)| block.crown()).max().unwrap_or(0)
+}
+
 /// The point to circle around: a bit below the middle of the building.
 fn centre(building: &Building) -> Vec3 {
-    Vec3::new(0.0, metres(building.crown()) * 0.45, 0.0)
+    Vec3::new(0.0, metres(highest(building)) * 0.45, 0.0)
 }
 
 /// The distance from which all of `building` is in view.
 fn overview(building: &Building) -> f32 {
-    let [x, z] = [building.length(), building.depth()];
-    let ends = (0..=32).flat_map(|i| [0, z].map(|z| (x * i / 32, z)));
+    let IBox { min, max } = building.outline();
+    let ends = (0..=32).flat_map(|i| [min.z, max.z].map(|z| (min.x + (max.x - min.x) * i / 32, z)));
     let reach = ends
         .map(|(x, z)| building.bend.to_world(Vec3::new(float(x), 0.0, float(z))))
         .map(|p| p.x.abs().max(p.z.abs()))
         .fold(0.0, f32::max);
 
-    (reach * 2.07).max(metres(building.crown()) * 1.7 + 12.0)
+    (reach * 2.07).max(metres(highest(building)) * 1.7 + 12.0)
 }
 
 /// How far `building` reaches from the middle in plan, and its height, in metres.
 fn extent(building: &Building) -> Vec2 {
-    let corners = building.solids.iter().flat_map(|solid| {
-        let [low, high] = solid.bounds.corners();
+    let solids = building.blocks().flat_map(|(_, block)| {
+        let solids = block.solids.iter();
+        solids.map(move |solid| (block, solid.bounds.corners()))
+    });
+    let corners = solids.flat_map(|(block, [low, high])| {
         let ends = [
             (low.x, low.z),
             (low.x, high.z),
             (high.x, low.z),
             (high.x, high.z),
         ];
-        ends.map(|(x, z)| building.bend.to_world(Vec3::new(x, high.y, z)))
+        ends.map(|(x, z)| block.bend.to_world(Vec3::new(x, high.y, z)))
     });
     let (reach, height) = corners.fold((0.0_f32, 0.0_f32), |(reach, height), p| {
         (reach.max(Vec2::new(p.x, p.z).length()), height.max(p.y))
@@ -410,7 +420,9 @@ fn visitor(building: &Building) -> Walker {
         .get(doors.len() / 2)
         .map_or(0.0, |d| float(d.x[0] + d.x[1]) * 0.5);
 
-    Walker::new(building.bend.to_world(Vec3::new(x, 0.0, -160.0)))
+    let z = building.outline().min.z - 160;
+
+    Walker::new(building.bend.to_world(Vec3::new(x, 0.0, float(z))))
 }
 
 #[cfg(test)]
