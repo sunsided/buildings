@@ -108,7 +108,7 @@ fn assert_on_storey(building: &Building, level: f32, storey: i32) {
 
 #[test]
 fn a_visitor_gets_from_the_street_into_every_top_floor_flat() {
-    for building in samples() {
+    for building in samples().filter(|b| b.design.has_stairs()) {
         let stairs = Stairs::of(&building);
         let [left, right] = stairs.flights;
         let (mut walker, mut level) = stairs.visitor(&building);
@@ -247,7 +247,7 @@ fn visit_along_gallery(building: &Building, stairs: &Stairs, mut walker: Walker,
 
 #[test]
 fn every_lift_goes_to_the_top_and_back() {
-    for building in samples() {
+    for building in samples().filter(|b| b.design.has_stairs()) {
         let stairs = Stairs::of(&building);
         let (walker, ground) = stairs.visitor(&building);
         let top = building.design.storeys - 1;
@@ -466,7 +466,7 @@ fn stairs_lead_up_the_tower_and_out_on_its_balcony() {
 
 #[test]
 fn the_first_half_landing_is_closed_towards_the_entrance() {
-    for building in samples() {
+    for building in samples().filter(|b| b.design.has_stairs()) {
         let stairs = Stairs::of(&building);
         let (mut walker, _) = stairs.visitor(&building);
         let [left, right] = stairs.flights;

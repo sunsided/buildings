@@ -18,6 +18,7 @@ mod hong_kong;
 mod khrushchyovka;
 mod kyiv;
 mod layouts;
+mod mark_one;
 mod regional;
 mod soviet;
 mod ulaanbaatar;
@@ -138,6 +139,11 @@ pub struct Design {
     /// How far the galleries go on before the first section and after the last one, to reach those of
     /// another block.
     pub gallery_beyond: [i32; 2],
+    /// Whether what goes on there leads around the first and the second end, as far as the back of the
+    /// block. Such galleries have no posts.
+    pub gallery_ends: [bool; 2],
+    /// Steps are less deep, and so are the half landings, for a block that is not deep enough for others.
+    pub steep_stairs: bool,
     /// How far the stairwells stand out of the facade. Even, and more than the wall is thick, or 0.
     pub stair_bay: i32,
     /// What covers the outer walls.
@@ -183,6 +189,7 @@ impl Design {
             Kind::Ugsarmal => ulaanbaatar::ugsarmal(),
             Kind::KhuTapThe => hanoi::khu_tap_the(),
             Kind::TwinTower => hong_kong::twin_tower(),
+            Kind::MarkOne => mark_one::design(spec.seed),
         }
     }
 
@@ -207,6 +214,8 @@ impl Design {
             add_ons: AddOns::NONE,
             gallery: None,
             gallery_beyond: [0; 2],
+            gallery_ends: [false; 2],
+            steep_stairs: false,
             stair_bay: 0,
             cladding: Cladding::Panels,
             walls: &WALLS,
@@ -233,6 +242,14 @@ impl Design {
             ground_every: 1,
             ..self
         }
+    }
+
+    /// The depths at which a gallery ends beyond the first and the second end of the block: the facade, or
+    /// the back if it goes around.
+    #[must_use]
+    pub fn gallery_backs(&self) -> [i32; 2] {
+        self.gallery_ends
+            .map(|goes_around| if goes_around { self.section.depth() } else { 0 })
     }
 
     /// Whether the house stands on pillars, with a ground floor one can walk through.

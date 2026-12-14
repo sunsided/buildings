@@ -409,7 +409,7 @@ fn shadows(extent: Vec2, sun: f32) -> (Vec3, f32) {
     (Vec3::Y * height * -0.5, reach.max(along).max(across))
 }
 
-/// Someone in front of a street door near the middle.
+/// Someone in front of a street door near the middle, or of the middle if there is none on this side.
 fn visitor(building: &Building) -> Walker {
     let doors: Vec<_> = building
         .openings
@@ -418,7 +418,9 @@ fn visitor(building: &Building) -> Walker {
         .collect();
     let x = doors
         .get(doors.len() / 2)
-        .map_or(0.0, |d| float(d.x[0] + d.x[1]) * 0.5);
+        .map_or(float(building.length()) * 0.5, |d| {
+            float(d.x[0] + d.x[1]) * 0.5
+        });
 
     let z = building.outline().min.z - 160;
 

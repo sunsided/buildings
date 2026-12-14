@@ -203,12 +203,13 @@ fn walks(parts: &Parts) -> Vec<IBox> {
         return Vec::new();
     };
     let [before, after] = parts.design.gallery_beyond;
+    let [first, last] = parts.design.gallery_backs();
     let length = parts.length();
     // Beyond the house there are parapets at the end and at the back, too.
     let stretches = [
         ([0, length], 0),
-        ([SIDE - before, 0], -SIDE),
-        ([length, length + after - SIDE], -SIDE),
+        ([SIDE - before, 0], first - SIDE),
+        ([length, length + after - SIDE], last - SIDE),
     ];
 
     (0..parts.design.storeys)

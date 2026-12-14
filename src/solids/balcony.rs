@@ -154,20 +154,21 @@ fn add_loggia(
 }
 
 /// The open galleries of all storeys along the entrance side, `depth` deep. The lowest is a step
-/// above the street, the last has a cover.
+/// above the street, the last has a cover. They can go on around the ends.
 pub(super) fn add_galleries(parts: &mut Parts, depth: i32) {
     let [before, after] = parts.design.gallery_beyond;
     let x = [-before, parts.length() + after];
     let storeys = parts.design.storeys;
-    let ground = IBox::new(x, [0, parts.floor(0)], [-depth, 0]);
-    parts.add(Material::Concrete, ground, 0);
+    add_floor(parts, x, [0, parts.floor(0)], depth);
     for storey in 1..=storeys {
         let floor = parts.floor(storey);
-        let slab = IBox::new(x, [floor - 2, floor], [-depth, 0]);
-        parts.add(Material::Concrete, slab, 0);
+        add_floor(parts, x, [floor - 2, floor], depth);
         if storey < storeys {
             add_parapet(parts, x, floor, depth);
         }
+    }
+    if parts.design.gallery_ends != [false; 2] {
+        return;
     }
 
     for section in 0..=parts.spec.sections {
@@ -185,17 +186,30 @@ pub(super) fn add_galleries(parts: &mut Parts, depth: i32) {
     }
 }
 
+/// The floor of a gallery from `x[0]` to `x[1]` over the heights `y`, and of what leads around the ends.
+fn add_floor(parts: &mut Parts, x: [i32; 2], y: [i32; 2], depth: i32) {
+    let [first, last] = parts.design.gallery_backs();
+    for (x, z) in [
+        (x, [-depth, 0]),
+        ([x[0], 0], [0, first]),
+        ([parts.length(), x[1]], [0, last]),
+    ] {
+        parts.add(Material::Concrete, IBox::new(x, y, z), 0);
+    }
+}
+
 /// The closed sides of a gallery from `x[0]` to `x[1]` at `floor`: its front, its ends, and its back where it
 /// goes on beyond the house. None goes where the wall of another block closes it.
 fn add_parapet(parts: &mut Parts, x: [i32; 2], floor: i32, depth: i32) {
     let y = [floor, floor + PARAPET + 2];
     let length = parts.length();
+    let [first, last] = parts.design.gallery_backs();
     let sides = [
         (x, [-depth, SIDE - depth], IVec3::NEG_Z),
-        ([x[0], x[0] + SIDE], [SIDE - depth, 0], IVec3::NEG_X),
-        ([x[1] - SIDE, x[1]], [SIDE - depth, 0], IVec3::X),
-        ([x[0] + SIDE, 0], [-SIDE, 0], IVec3::Z),
-        ([length, x[1] - SIDE], [-SIDE, 0], IVec3::Z),
+        ([x[0], x[0] + SIDE], [SIDE - depth, first], IVec3::NEG_X),
+        ([x[1] - SIDE, x[1]], [SIDE - depth, last], IVec3::X),
+        ([x[0] + SIDE, 0], [first - SIDE, first], IVec3::Z),
+        ([length, x[1] - SIDE], [last - SIDE, last], IVec3::Z),
     ];
     for (x, z, out) in sides {
         if x[0] >= x[1] {

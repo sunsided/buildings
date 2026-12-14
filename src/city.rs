@@ -48,7 +48,7 @@ const REGIONS: [&[Kind]; 12] = [
     &[Kind::HdbSlab],
     &[Kind::Ugsarmal],
     &[Kind::KhuTapThe],
-    &[Kind::TwinTower],
+    &[Kind::MarkOne, Kind::TwinTower],
 ];
 
 /// Different buildings of one type and length. Few enough that all of them fit into memory: a walk

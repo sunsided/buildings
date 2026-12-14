@@ -21,10 +21,6 @@ use crate::units::IBox;
 
 /// Height of a step, in units: one voxel.
 pub(crate) const RISE: i32 = 2;
-/// Depth of a step, in units.
-const TREAD: i32 = 4;
-/// Depth of the half landing, in units.
-const HALF_LANDING: i32 = 20;
 /// Width of the gap between the flights, in units.
 const GAP: i32 = 2;
 /// Height of the banister above a step, in units.
@@ -41,11 +37,26 @@ pub const fn half(design: &Design) -> i32 {
     design.storey_height / 2
 }
 
+/// Depth of a step, in units.
+const fn tread(design: &Design) -> i32 {
+    if design.steep_stairs { 3 } else { 4 }
+}
+
+/// Depth of the half landing, in units.
+const fn half_landing(design: &Design) -> i32 {
+    if design.steep_stairs { 14 } else { 20 }
+}
+
+/// Depth of a flight, in units.
+const fn flight(design: &Design) -> i32 {
+    half(design) / RISE * tread(design)
+}
+
 /// The depths between which the storey landings lie.
 #[must_use]
 pub fn landing(design: &Design) -> [i32; 2] {
     let [_, depth] = design.stairwell();
-    let reach = HALF_LANDING + half(design) / RISE * TREAD;
+    let reach = half_landing(design) + flight(design);
     let (front, back) = (front(depth), back(depth, design.section.depth()));
     if design.gallery.is_some() {
         [front, back - reach]
@@ -101,14 +112,14 @@ impl Well {
         ];
         let lane = (x[1] - x[0] - GAP) / 2;
         let front = front(depth);
-        let first = front + HALF_LANDING;
+        let first = front + half_landing(&parts.design);
 
         Self {
             x,
             a: [x[0], x[0] + lane],
             b: [x[1] - lane, x[1]],
             front,
-            run: [first, first + half(&parts.design) / RISE * TREAD],
+            run: [first, first + flight(&parts.design)],
             back: back(depth, parts.depth()),
             turned: parts.design.gallery.is_some(),
         }
@@ -164,7 +175,8 @@ fn add_entry(parts: &mut Parts, well: &Well) {
     let porch = parts.design.porch;
     let steps = (plinth - porch) / RISE;
     let [run_start, run_end] = well.run;
-    let level = run_start + steps * TREAD;
+    let tread = tread(&parts.design);
+    let level = run_start + steps * tread;
     let [_, depth] = parts.stairwell();
     let mut base = |x, y, z| parts.add(Material::Stair, IBox::new(x, y, z), 0);
 
@@ -174,8 +186,8 @@ fn add_entry(parts: &mut Parts, well: &Well) {
     base([well.x[0], well.b[0]], [0, plinth], [run_start, run_end]);
     base(well.b, [0, plinth], [level, run_end]);
     for step in 0..steps {
-        let z = run_start + step * TREAD;
-        base(well.b, [0, porch + (step + 1) * RISE], [z, z + TREAD]);
+        let z = run_start + step * tread;
+        base(well.b, [0, porch + (step + 1) * RISE], [z, z + tread]);
     }
 
     base(well.x, [0, plinth], [run_end, well.back]);
@@ -192,7 +204,7 @@ fn add_entry(parts: &mut Parts, well: &Well) {
 /// The landing of a storey and, below the `last` one, both flights to the next.
 fn add_storey(parts: &mut Parts, well: &Well, storey: i32, last: bool) {
     let floor = parts.floor(storey);
-    let half = half(&parts.design);
+    let (half, tread) = (half(&parts.design), tread(&parts.design));
     let landing = well.place(well.x, [floor - INNER, floor], [well.run[1], well.back]);
     parts.add(Material::Stair, landing, 0);
     if last {
@@ -210,13 +222,13 @@ fn add_storey(parts: &mut Parts, well: &Well, storey: i32, last: bool) {
     let [inwards, outwards] = well.climbs();
     for step in 0..half / RISE {
         let up = (step + 1) * RISE;
-        let z = well.run[1] - (step + 1) * TREAD;
+        let z = well.run[1] - (step + 1) * tread;
         let rail = (well.a[1], outwards);
-        let spot = well.place(well.a, [0, floor + up], [z, z + TREAD]);
+        let spot = well.place(well.a, [0, floor + up], [z, z + tread]);
         add_step(parts, spot, rail);
-        let z = well.run[0] + step * TREAD;
+        let z = well.run[0] + step * tread;
         let rail = (well.b[0] - 1, inwards);
-        let spot = well.place(well.b, [0, middle + up], [z, z + TREAD]);
+        let spot = well.place(well.b, [0, middle + up], [z, z + tread]);
         add_step(parts, spot, rail);
     }
 }

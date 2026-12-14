@@ -130,7 +130,9 @@ fn zones(building: &Building) -> Vec<Zone> {
     let mut zones = Zone::outside(building);
     zones.retain(|z| z.section() == 0);
     zones.extend(flats.filter(|zone| zone.has_rooms(building)));
-    zones.push(Zone::Stairwell { section: 0 });
+    if building.design.has_stairs() {
+        zones.push(Zone::Stairwell { section: 0 });
+    }
     zones
 }
 

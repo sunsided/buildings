@@ -34,11 +34,10 @@ fn every_room_is_reachable_from_its_stairwell() {
             .zip(&building.rooms)
             .filter(|(_, r)| r.kind == RoomKind::Stair);
         let mut reached: BTreeSet<u32> = stairs.map(|(i, _)| i).collect();
-        let mut before = 0;
-        while reached.len() > before {
-            before = reached.len();
+        loop {
+            let before = reached.len();
             for door in &building.doors {
-                // `None` is the gallery, which every stairwell opens to.
+                // `None` is the gallery, which every stairwell opens to, if only that of another block.
                 if door
                     .rooms
                     .iter()
@@ -46,6 +45,9 @@ fn every_room_is_reachable_from_its_stairwell() {
                 {
                     reached.extend(door.rooms.iter().flatten());
                 }
+            }
+            if reached.len() == before {
+                break;
             }
         }
 

@@ -26,7 +26,8 @@ fn with_and_without_pillars() -> [Building; 2] {
 }
 
 /// Every type with a few seeds and sizes; those that come in one size have that. Then a house with cages
-/// before its windows, one with a corridor and two with shared rooms, which no type has.
+/// before its windows, one with a corridor and two with shared rooms:
+/// what no type has, or only one of several blocks.
 fn samples() -> impl Iterator<Item = Building> {
     let caged = AddOns {
         cages: 0.5,

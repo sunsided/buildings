@@ -64,25 +64,28 @@ impl Piece {
     }
 }
 
-/// Pieces next to each other along a wall that runs across the building.
+/// Pieces next to each other along a wall.
 #[derive(Copy, Clone, Debug)]
 struct Row {
     /// What it consists of.
     piece: Piece,
+    /// The wall is a facade, rather than one that runs across the building.
+    at_facade: bool,
     /// The inside of the wall.
     wall: i32,
-    /// It stands on the side of higher `x` of that wall, rather than lower.
+    /// It stands on the side of higher coordinates of that wall, rather than lower.
     after: bool,
     /// Floor level.
     floor: i32,
-    /// Its extent across the building.
+    /// Its extent along the wall.
     run: [i32; 2],
     /// The door is at the lower end of it, rather than at the higher one.
     door_first: bool,
 }
 
 /// The rows in the room `space`, whose door is at `door`: one along the wall away from the door, and
-/// another one opposite if one can walk between them.
+/// another one opposite if one can walk between them. If the room is wider than deep, the only one is
+/// opposite of the door.
 fn rows(parts: &Parts, space: IBox, door: IBox, piece: Piece) -> Vec<Row> {
     // Volumes include the walls at their lower sides.
     let clear = |from: i32, to: i32, whole: i32| {
@@ -93,6 +96,19 @@ fn rows(parts: &Parts, space: IBox, door: IBox, piece: Piece) -> Vec<Row> {
     let mut run = clear(space.min.z, space.max.z, parts.depth());
     let [length, depth] = piece.size();
     let is_near = door.min.z < i32::midpoint(run[0], run[1]);
+    let is_left = door.min.x < i32::midpoint(left, right);
+    if right - left > run[1] - run[0] {
+        return vec![Row {
+            piece,
+            at_facade: true,
+            wall: run[usize::from(is_near)],
+            after: !is_near,
+            floor: space.min.y,
+            run: [left, right],
+            door_first: is_left,
+        }];
+    }
+
     let rest = (run[1] - run[0] - ENTRANCE) % length;
     if is_near {
         run[0] += ENTRANCE + rest;
@@ -100,9 +116,9 @@ fn rows(parts: &Parts, space: IBox, door: IBox, piece: Piece) -> Vec<Row> {
         run[1] -= ENTRANCE + rest;
     }
 
-    let is_left = door.min.x < i32::midpoint(left, right);
     let row = |after: bool| Row {
         piece,
+        at_facade: false,
         wall: if after { left } else { right },
         after,
         floor: space.min.y,
@@ -138,20 +154,25 @@ impl Row {
     /// A box in the piece that starts at `start`: so many units `out` from the wall, `up` from the floor
     /// and `along` from the side of the piece towards the door.
     fn place(&self, start: i32, out: [i32; 2], up: [i32; 2], along: [i32; 2]) -> IBox {
-        let x = if self.after {
+        let across = if self.after {
             out.map(|o| self.wall + o)
         } else {
             [self.wall - out[1], self.wall - out[0]]
         };
 
         let [length, _] = self.piece.size();
-        let z = if self.door_first {
+        let along = if self.door_first {
             along.map(|a| start + a)
         } else {
             [start + length - along[1], start + length - along[0]]
         };
 
-        IBox::new(x, up.map(|y| self.floor + y), z)
+        let up = up.map(|y| self.floor + y);
+        if self.at_facade {
+            IBox::new(along, up, across)
+        } else {
+            IBox::new(across, up, along)
+        }
     }
 
     /// A basin on the wall, which touches the next one, and a tap on the pipe along all of them.
