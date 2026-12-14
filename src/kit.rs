@@ -138,21 +138,23 @@ impl Kit {
     /// Put the outside of `building` together. Returns its copies, and the parts that were missing,
     /// which get the next numbers.
     pub fn assemble(&mut self, building: &Building) -> (Vec<Copy>, Vec<Chunk>) {
-        let mut copies = Vec::new();
-        let mut baked = Vec::new();
-        for (_, block) in building.blocks() {
-            self.assemble_block(block, (&mut copies, &mut baked));
-        }
+        let (copies, baked) = self.assemble_blocks(building);
 
-        (copies, baked)
+        (copies.concat(), baked)
     }
 
-    /// The same for the first block of `building` alone.
-    fn assemble_block(
-        &mut self,
-        building: &Building,
-        (copies, baked): (&mut Vec<Copy>, &mut Vec<Chunk>),
-    ) {
+    /// The same with the copies of each block on their own, in the order of [`Building::blocks`].
+    pub fn assemble_blocks(&mut self, building: &Building) -> (Vec<Vec<Copy>>, Vec<Chunk>) {
+        let mut baked = Vec::new();
+        let blocks = building.blocks();
+        let copies = blocks.map(|(_, block)| self.assemble_block(block, &mut baked));
+
+        (copies.collect(), baked)
+    }
+
+    /// The copies of the first block of `building` alone. Parts that were missing go to `baked`.
+    fn assemble_block(&mut self, building: &Building, baked: &mut Vec<Chunk>) -> Vec<Copy> {
+        let mut copies = Vec::new();
         for (group, content) in groups(building) {
             let (anchor, part) = painting(building, group);
             let key = key((building, self.look), group, &content, (anchor, part));
@@ -173,6 +175,8 @@ impl Kit {
                 lamp,
             });
         }
+
+        copies
     }
 }
 

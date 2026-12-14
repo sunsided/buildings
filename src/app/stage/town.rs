@@ -5,9 +5,12 @@
 //! flowchart LR
 //!   eye --> blocks[blocks in reach]
 //!   blocks --> model[model of each house]
-//!   model -- first --> far[far: box and land]
+//!   model -- first --> far[far: boxes and land]
 //!   model -- when near --> parts[copies of shared parts]
 //! ```
+//!
+//! A house may have several blocks, see [`crate::wing`]. Each of them is drawn from its parts or as a
+//! box on its own.
 //!
 //! The house one is at, the home, stands at the origin, so numbers stay small and exact however far
 //! one walks. Another one becomes the home when it is nearer; everything moves over then.
@@ -18,7 +21,7 @@ use std::sync::Arc;
 use game_toolkit::prelude::{Graphics, MaterialId, MeshId, MeshInstance, Painter, TextureId};
 use glam::{Mat4, Vec2, Vec3};
 
-use super::hidden::{self, Bounds};
+use super::hidden::{self, Bounds, Outline};
 use super::materials::Parts;
 use super::plates::{self, Plate};
 use super::{Frustum, Geometry, glow, ground, lanterns, number_for_lamps, site, upload_mesh};
@@ -35,14 +38,15 @@ use crate::units::{float, metres};
 
 /// How far one can see, in metres: nothing is loaded beyond.
 pub(in crate::app) const VIEW: f32 = 700.0;
-/// Up to this distance from the eye, in metres, houses are made of their parts.
+/// Up to this distance from the eye, in metres, the blocks of houses are made of their parts.
 const NEAR: f32 = 90.0;
-/// The same for houses out of view, which only cast shadows into it.
+/// The same for those out of view, which only cast shadows into it.
 const NEAR_UNSEEN: f32 = 30.0;
 /// Over how many metres before [`NEAR`] the parts take the place of the box, pixel by pixel.
 const FADING: f32 = 15.0;
-/// How many houses, the nearest ones, are asked whether they hide others, and up to which distance.
-const HIDING: (usize, f32) = (16, 250.0);
+/// How many blocks of houses, the nearest ones, are asked whether they hide others, and up to which
+/// distance.
+const HIDING: (usize, f32) = (32, 250.0);
 /// Parts are made when a house is this much further away.
 const AHEAD: f32 = 110.0;
 /// Up to this distance lanterns are drawn, and over how many metres before they appear pixel by pixel.
@@ -78,20 +82,21 @@ struct Model {
     far: Vec<Loaded>,
     /// The box around all of it, not turned.
     bounds: Bounds,
-    /// Boxes within it that hide what is behind them, one for each block that has one.
-    bodies: Vec<Bounds>,
+    /// The boxes of its blocks, not turned.
+    outlines: Vec<Outline>,
     /// Its land, and what the ground shader needs to know about it.
     land: (MeshId, [f32; 4]),
     /// Its house numbers, not turned.
     plates: Vec<Plate>,
-    /// What it is made of nearby, once that has been made.
-    copies: Option<Vec<Copy>>,
+    /// What each of its blocks is made of nearby, once that has been made.
+    copies: Option<Vec<Vec<Copy>>>,
 }
 
 /// What comes from the threads for the far houses.
 type MadeFar = (Arc<Building>, Vec<Chunk>);
-/// What comes from the thread for the near ones: the copies and the parts that are new.
-type MadeNear = (Spec, Vec<Copy>, Vec<Chunk>);
+/// What comes from the thread for the near ones: the copies of each block and the parts that are
+/// new.
+type MadeNear = (Spec, Vec<Vec<Copy>>, Vec<Chunk>);
 
 /// A lot, with what would take too long to find out in every frame.
 struct Site {
@@ -233,7 +238,7 @@ impl Town {
     ) -> Self {
         let mut kit = Kit::new(look);
         let near = Worker::new("near houses", move |building: Arc<Building>| {
-            let (copies, parts) = kit.assemble(&building);
+            let (copies, parts) = kit.assemble_blocks(&building);
             (building.spec, copies, parts)
         });
         let far = |number| {
@@ -356,7 +361,7 @@ impl Town {
         }
 
         let houses: Vec<_> = self.standing(eye, false).collect();
-        let bodies = bodies(&houses);
+        let bodies = bodies(&houses, eye);
         let is_noticed = |house: &&Standing<'_>| {
             self.lone_window(house.address).is_some_and(|window| {
                 let [middle, front] =
@@ -366,7 +371,7 @@ impl Town {
                 middle.distance(eye) < SHY
                     && (eye - middle).dot(front - middle) > 0.0
                     && frustum.sees(spot)
-                    && !bodies.iter().any(|b| hidden::is_behind(spot, *b, eye))
+                    && !is_hidden(spot, &bodies, eye)
             })
         };
         let noticed: Vec<_> = houses
@@ -437,10 +442,11 @@ impl Town {
         for chunk in &chunks {
             self.count(chunk);
         }
+        let outlines = Outline::of(&building);
         let model = Model {
             far: chunks.iter().map(|chunk| upload(gfx, chunk)).collect(),
-            bounds: hidden::around(&building),
-            bodies: hidden::bodies(&building),
+            bounds: hidden::around_all(&outlines),
+            outlines,
             land: (ground::lot(gfx, &building), site(&building)),
             plates: plates::of(&building),
             copies: None,
@@ -567,37 +573,46 @@ impl Town {
         (has_rooms, adapted): (bool, f32),
     ) {
         let houses: Vec<_> = self.standing(eye, has_rooms).collect();
-        let bodies = bodies(&houses);
-        let (mut drawn, mut hidden, mut copies) = (0, 0, 0);
+        let bodies = bodies(&houses, eye);
+        let is_seen = |bounds| frustum.sees(bounds) && !is_hidden(bounds, &bodies, eye);
+        let (mut drawn, mut copies) = (0, 0);
         for house in houses.iter().filter(|h| !h.is_open) {
-            let is_ahead = frustum.sees(house.bounds);
-            let is_hidden = is_ahead
-                && bodies
-                    .iter()
-                    .any(|body| hidden::is_behind(house.bounds, *body, eye));
-            hidden += u32::from(is_hidden);
-            let is_seen = is_ahead && !is_hidden;
-            if !is_seen && !is_close(house.bounds, focus) {
+            let is_house_seen = is_seen(house.bounds);
+            let casts_shadow = is_close(house.bounds, focus);
+            if !is_house_seen && !casts_shadow {
                 continue;
             }
 
-            drawn += 1;
             let number = number_for_lamps(self.number(house.address));
-            let share = house.parts(is_seen).map_or(0.0, |(parts, share)| {
-                copies += parts.len();
-                self.draw_parts(painter, parts, house.place, [adapted, share, number]);
-                share
-            });
-            for far in house.model.far.iter().filter(|_| share < 1.0) {
-                let tint = [adapted, share, number, VIEW];
-                let box_ = MeshInstance::new(house.place.to_cols_array_2d(), tint);
-                if let Some(mesh) = far.solid {
+            // shortcut: draws hidden blocks of houses further away, as boxes; ask for each of them once
+            // boxes cost more than the 35 µs per frame that this takes between Twin Towers.
+            let is_mixed = house.model.outlines.len() > 1 && house.distance < NEAR;
+            for (i, (outline, distance)) in house.blocks(eye).enumerate() {
+                let is_seen = is_house_seen && (!is_mixed || is_seen(outline.bounds));
+                if !is_seen && !casts_shadow {
+                    continue;
+                }
+
+                drawn += 1;
+                let share = house.model.copies.as_ref().map_or(0.0, |parts| {
+                    let share = share(distance, is_seen);
+                    if share > 0.0 {
+                        copies += parts[i].len();
+                        self.draw_parts(painter, &parts[i], house.place, [adapted, share, number]);
+                    }
+
+                    share
+                });
+                let far = &house.model.far[i];
+                if let Some(mesh) = far.solid.filter(|_| share < 1.0) {
+                    let tint = [adapted, share, number, VIEW];
+                    let box_ = MeshInstance::new(house.place.to_cols_array_2d(), tint);
                     painter.mesh_textured(mesh, box_, self.plain, far.texture);
                 }
             }
         }
 
-        log::trace!("{drawn} houses drawn, {hidden} hidden; {copies} copies of parts");
+        log::trace!("{drawn} blocks drawn; {copies} copies of parts");
     }
 
     /// All houses in reach of `eye` that are loaded. The home is open if it `has_rooms`.
@@ -620,8 +635,8 @@ impl Town {
         })
     }
 
-    /// Draw a house at `place` from its parts. With them go how used to the light indoors the eye is, the
-    /// share of pixels to draw, and the number of the house.
+    /// Draw a block of a house at `place` from its parts. With them go how used to the light indoors the
+    /// eye is, the share of pixels to draw, and the number of the house.
     fn draw_parts(
         &self,
         painter: &mut Painter<'_>,
@@ -732,44 +747,84 @@ impl Block {
 }
 
 impl Standing<'_> {
-    /// The parts to draw it from, and for which share of its pixels; the box fills the others. `None`
-    /// if the box is enough, as it is for its shadow alone, unless one stands right before it.
-    fn parts(&self, is_seen: bool) -> Option<(&[Copy], f32)> {
-        let copies = self.model.copies.as_deref()?;
-        let share = if is_seen {
-            ((NEAR - self.distance) / FADING).min(1.0)
-        } else {
-            NEAR_UNSEEN - self.distance
-        };
-
-        (share > 0.0).then_some((copies, if is_seen { share } else { 1.0 }))
+    /// The boxes of its blocks in the world, each with the metres from `eye` to it.
+    fn blocks(&self, eye: Vec3) -> impl Iterator<Item = (Outline, f32)> {
+        blocks(
+            &self.model.outlines,
+            (self.place, self.bounds, self.distance),
+            eye,
+        )
     }
 }
 
-/// What hides others: the bodies of the nearest `houses`, unless one can look into them.
-fn bodies(houses: &[Standing<'_>]) -> Vec<Bounds> {
-    let (most, reach) = HIDING;
-    let close = houses.iter().filter(|h| h.distance < reach && !h.is_open);
-    let mut close: Vec<_> = close
-        .flat_map(|h| {
-            let bodies = h.model.bodies.iter();
-            bodies.map(|body| (h.distance, hidden::placed(*body, &h.place)))
-        })
-        .collect();
-    close.sort_by(|a, b| a.0.total_cmp(&b.0));
+/// `outlines` of a house at `place`, each with the metres from `eye` to it. `bounds` is the box around
+/// all of them there, and `distance` how far away the land of the house is, which is also that of its
+/// nearest block.
+fn blocks(
+    outlines: &[Outline],
+    (place, bounds, distance): (Mat4, Bounds, f32),
+    eye: Vec3,
+) -> impl Iterator<Item = (Outline, f32)> {
+    let whole = flat_distance(bounds, eye);
 
-    close.into_iter().take(most).map(|(_, body)| body).collect()
+    outlines.iter().map(move |outline| {
+        let outline = outline.placed(&place);
+        // In this order nothing is rounded for a house of one block.
+        let further = flat_distance(outline.bounds, eye) - whole;
+        (outline, distance + further)
+    })
+}
+
+/// The share of its pixels for which a block is drawn from its parts; the box fills the others. 0 if the
+/// box is enough, as it is for its shadow alone, unless one stands right before it.
+fn share(distance: f32, is_seen: bool) -> f32 {
+    if is_seen {
+        ((NEAR - distance) / FADING).clamp(0.0, 1.0)
+    } else {
+        f32::from(u8::from(distance < NEAR_UNSEEN))
+    }
+}
+
+/// What hides others: the bodies of the nearest blocks of `houses`, unless one can look into them.
+fn bodies(houses: &[Standing<'_>], eye: Vec3) -> Vec<Bounds> {
+    let close = houses
+        .iter()
+        .filter(|h| h.distance < HIDING.1 && !h.is_open);
+
+    nearest_bodies(close.flat_map(|h| h.blocks(eye)))
+}
+
+/// The bodies of the nearest of `blocks`, which come with their distance.
+fn nearest_bodies(blocks: impl Iterator<Item = (Outline, f32)>) -> Vec<Bounds> {
+    let (most, reach) = HIDING;
+    let bodies = blocks.filter(|(_, distance)| *distance < reach);
+    let bodies = bodies.filter_map(|(outline, distance)| Some((distance, outline.body?)));
+    let mut bodies: Vec<_> = bodies.collect();
+    bodies.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    bodies
+        .into_iter()
+        .take(most)
+        .map(|(_, body)| body)
+        .collect()
+}
+
+/// Whether one of `bodies` hides all within `bounds` from `eye`.
+fn is_hidden(bounds: Bounds, bodies: &[Bounds], eye: Vec3) -> bool {
+    bodies.iter().any(|b| hidden::is_behind(bounds, *b, eye))
+}
+
+/// How far `eye` is from a box in metres, seen from above.
+fn flat_distance([low, high]: Bounds, eye: Vec3) -> f32 {
+    let flat = |p: Vec3| Vec2::new(p.x, p.z);
+
+    flat(eye).clamp(flat(low), flat(high)).distance(flat(eye))
 }
 
 /// Whether a house is close enough to `focus`, a point and the radius of what is shown around it, to
 /// cast a shadow there.
-fn is_close([low, high]: Bounds, (middle, radius): (Vec3, f32)) -> bool {
-    let flat = |p: Vec3| Vec2::new(p.x, p.z);
-
-    flat(middle)
-        .clamp(flat(low), flat(high))
-        .distance(flat(middle))
-        < radius
+fn is_close(bounds: Bounds, (middle, radius): (Vec3, f32)) -> bool {
+    flat_distance(bounds, middle) < radius
 }
 
 /// Where the pattern of the ground starts on a block: it goes on from one to the next, and only
@@ -854,5 +909,85 @@ fn upload(gfx: &mut Graphics, chunk: &Chunk) -> Loaded {
         open,
         glazing,
         texture: gfx.create_texture_rgba(width, height, &chunk.texels, Some("part")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How far the land reaches beyond a house here, in metres.
+    const YARD: f32 = 10.0;
+
+    /// The blocks of a house of `kind` that begins `distance` metres before an eye at the origin.
+    fn before(kind: Kind, distance: f32) -> Vec<(Outline, f32)> {
+        let outlines = Outline::of(&Building::generate(Spec::usual(kind, 17)));
+        let bounds = hidden::around_all(&outlines);
+        let place = Mat4::from_translation(Vec3::Z * (YARD + distance - bounds[0].z));
+        let house = (place, hidden::placed(bounds, &place), distance);
+
+        blocks(&outlines, house, EYE).collect()
+    }
+
+    /// Someone on the street.
+    const EYE: Vec3 = Vec3::new(0.0, 1.7, 0.0);
+
+    #[test]
+    fn each_block_turns_into_parts_on_its_own() {
+        let tower = before(Kind::TwinTower, 60.0);
+        let shares: Vec<f32> = tower.iter().map(|(_, d)| share(*d, true)).collect();
+
+        let count = |is_wanted: fn(f32) -> bool| shares.iter().filter(|s| is_wanted(**s)).count();
+        assert!(count(|s| s >= 1.0) > 0, "{shares:?}");
+        assert!(count(|s| s <= 0.0) > 0, "{shares:?}");
+        let nearest = tower.iter().map(|(_, d)| *d).fold(f32::MAX, f32::min);
+        assert!((nearest - 60.0).abs() < 1e-3, "{nearest}");
+    }
+
+    #[test]
+    fn a_house_hides_its_own_blocks() {
+        let tower = before(Kind::TwinTower, 10.0);
+        let bodies = nearest_bodies(tower.iter().copied());
+
+        let is_hidden = |(outline, _): &&(Outline, f32)| is_hidden(outline.bounds, &bodies, EYE);
+        let hidden = tower.iter().filter(is_hidden).count();
+        assert!((1..tower.len()).contains(&hidden), "{hidden}");
+    }
+
+    /// Not a bit of it may change, or it would be drawn differently.
+    #[test]
+    fn a_single_block_is_as_far_away_as_its_land() {
+        for kind in Kind::ALL {
+            for distance in [0.3, 17.7, 80.1, 333.3] {
+                let blocks = before(kind, distance);
+                if let [(_, own)] = blocks[..] {
+                    assert_eq!(own.to_bits(), distance.to_bits(), "{kind:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_out_of_view_turns_into_parts_later() {
+        let shares = |is_seen| [29.0, 31.0, 82.5, 91.0].map(|d| share(d, is_seen));
+
+        assert_eq!(shares(true), [1.0, 1.0, 0.5, 0.0]);
+        assert_eq!(shares(false), [1.0, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn the_nearest_blocks_hide_others() {
+        let [near, far] = [10.0, 60.0].map(|d| before(Kind::TwinTower, d));
+        // Mixed, as the last block of the near one is further away than the first of the far one.
+        let mut blocks = [far, near].concat();
+        let many: Vec<_> = (0..4).flat_map(|_| blocks.clone()).collect();
+        let bodies = nearest_bodies(many.iter().copied());
+        assert_eq!(bodies.len(), HIDING.0);
+
+        blocks.retain(|(outline, _)| outline.body.is_some());
+        blocks.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let nearest = blocks.iter().filter_map(|(outline, _)| outline.body);
+        let nearest: Vec<_> = nearest.take(HIDING.0 / 4).collect();
+        assert!(bodies.iter().all(|body| nearest.contains(body)));
     }
 }
