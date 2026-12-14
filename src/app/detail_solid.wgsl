@@ -503,6 +503,37 @@ fn linoleum(s: Spot) -> Surface {
     return glossy(color, vec2<f32>(0.0), 0.22, 30.0);
 }
 
+// The casing of an outdoor unit; on the side with the fan a grille of wire rings before it.
+fn cooler(s: Spot) -> Surface {
+    let wide = layers(s.p * 4.0 + s.seed * 9.0, s.px * 4.0, 4).x;
+    let edge = edge_of(s.p, vec2<f32>(0.0), s.size);
+    var out = glossy(tone(s, 0.72 + wide * 0.5 * stained(s.wear)), edge.yz * below(edge.x, 0.012, s.px) * -0.8, 0.14, 20.0);
+    let rust = rusty(s.p + s.seed * 30.0, s.px, smoothstep(0.12, 0.0, s.p.y) * 0.15 - 0.06 + spread(s.wear, 0.08));
+    out.color = mix(out.color, vec3<f32>(0.24, 0.095, 0.035), rust * 0.8);
+    if s.details.x < 0.5 { return out; }
+    let reach = s.size.y * 0.5;
+    let off = s.p - vec2<f32>(reach);
+    let away = length(off);
+    let fan = below(away, reach - 0.035, s.px);
+    let wire = max(
+        below(abs(fract(away / 0.032) - 0.5) * 0.032, 0.005, s.px),
+        max(below(away, 0.05, s.px), below(min(abs(off.x), abs(off.y)), 0.006, s.px)),
+    );
+    out.color = mix(out.color, mix(vec3<f32>(0.015), s.first * 0.8, wire), fan);
+    out.gloss *= 1.0 - fan;
+    return out;
+}
+
+// Cloth hanging from a pole, in folds that get deeper towards its lower hem.
+fn laundry(s: Spot) -> Surface {
+    let sway = bumps(vec2<f32>(s.p.x * 4.0, s.p.y * 1.5) + s.seed * 30.0);
+    let turn = s.p.x * 40.0 + sway.x * 3.0;
+    let k = keep(s.px, 0.15) * smoothstep(0.0, 0.3, s.size.y - s.p.y);
+    let hem = band(s.p.y, 0.02, 0.026, s.px);
+    let color = tone(s, 0.62 + 0.16 * sin(turn) * k) * (1.0 - 0.3 * hem);
+    return matt(color, vec2<f32>(cos(turn) * 0.35 * k, 0.0));
+}
+
 // `kind` is the number of a `Pattern`, `up` how far the surface faces upwards.
 fn surface(s: Spot, kind: i32, up: f32) -> Surface {
     switch kind {
@@ -530,6 +561,8 @@ fn surface(s: Spot, kind: i32, up: f32) -> Surface {
         case 27: { return cabin(s); }
         case 28: { return seamed(s); }
         case 30: { return ceramic(s); }
+        case 31: { return cooler(s); }
+        case 32: { return laundry(s); }
         default: { return matt(painted_wood(s, 0.4), vec2<f32>(0.0)); }
     }
 }

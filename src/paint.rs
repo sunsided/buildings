@@ -14,6 +14,7 @@ use crate::solids::{Material, Solid};
 use crate::spec::Wear;
 use crate::units::Dir;
 
+mod add_ons;
 mod cladding;
 mod facade;
 pub mod finish;
@@ -200,6 +201,9 @@ fn surface(t: &Texel) -> Rgba {
         Material::Roof => facade::roof(t).into(),
         Material::Tin | Material::Copper => cladding::seamed(t).into(),
         Material::Brick => facade::brick(t, &palette::BRICK).into(),
+        Material::Cooler => add_ons::cooler(t).into(),
+        Material::Pole => palette::BAMBOO.at(2.5).into(),
+        Material::Laundry => add_ons::laundry(t).into(),
     }
 }
 

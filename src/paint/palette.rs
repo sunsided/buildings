@@ -122,6 +122,8 @@ pub const FELT: Ramp = Ramp::new([0x2f_3138, 0x3b_3d43, 0x47_494c, 0x55_5655, 0x
 pub const BRICK: Ramp = Ramp::new([0x6d_3f3a, 0x8a_4f42, 0xa2_6350, 0xb5_7860, 0xc9_9077]);
 /// Wood, painted or bare.
 pub const WOOD: Ramp = Ramp::new([0x4a_3430, 0x66_4a3c, 0x85_634a, 0xa2_7e5b, 0xbd_9b73]);
+/// Bamboo, dried by the sun.
+pub const BAMBOO: Ramp = Ramp::new([0x73_5c38, 0x91_784a, 0xae_9460, 0xc6_ae7a, 0xd9_c697]);
 /// Whitewash.
 pub const CHALK: Ramp = Ramp::new([0xa3_a9ae, 0xbf_c2c0, 0xd3_d3cb, 0xe2_e0d5, 0xee_ebdf]);
 

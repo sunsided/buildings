@@ -104,7 +104,13 @@ impl Building {
     #[must_use]
     pub fn generate(spec: Spec) -> Self {
         let spec = spec.valid();
-        let design = Design::of(spec);
+
+        Self::with_design(spec, Design::of(spec))
+    }
+
+    /// The building of a valid `spec` by the rules of `design` instead of those of its type.
+    #[must_use]
+    pub fn with_design(spec: Spec, design: Design) -> Self {
         let mut parts = Parts::new(spec, design);
         parts.add_rooms();
         facade::build(&mut parts);
@@ -412,7 +418,8 @@ impl Parts {
     }
 
     /// The building-wide number of the flat at position `flat` on a landing; `None` for 0.
-    fn flat(&self, flat: u8, section: i32, storey: i32) -> Option<u32> {
+    #[must_use]
+    pub fn flat(&self, flat: u8, section: i32, storey: i32) -> Option<u32> {
         let per_landing = self.design.section.legend.iter().map(|l| l.1).max()?;
         let landing = section * self.design.storeys + storey;
         let before = landing.cast_unsigned() * u32::from(per_landing);

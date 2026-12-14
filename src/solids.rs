@@ -4,6 +4,7 @@
 
 use crate::units::IBox;
 
+pub mod add_ons;
 mod balcony;
 mod bay;
 pub mod facade;
@@ -24,7 +25,7 @@ pub enum Opacity {
     Opaque,
     /// Opaque from afar. Once the rooms behind it are loaded, its glass texels disappear.
     Glass,
-    /// Some texels are holes, as in a railing.
+    /// Some texels are holes, as in a railing, or it is too thin to hide anything.
     Cutout,
 }
 
@@ -75,6 +76,12 @@ pub enum Material {
     Inner,
     /// Stairs and landings.
     Stair,
+    /// The outdoor unit of an air conditioner.
+    Cooler,
+    /// A bamboo pole to hang laundry on.
+    Pole,
+    /// A piece of laundry.
+    Laundry,
 }
 
 impl Material {
@@ -83,7 +90,7 @@ impl Material {
     pub const fn opacity(self) -> Opacity {
         match self {
             Self::Window | Self::BalconyDoor | Self::StreetDoor | Self::Sash => Opacity::Glass,
-            Self::Bars => Opacity::Cutout,
+            Self::Bars | Self::Pole => Opacity::Cutout,
             _ => Opacity::Opaque,
         }
     }

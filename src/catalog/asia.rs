@@ -60,14 +60,22 @@
 //! Sourced, but for later houses: 2.80 m from floor to floor, page 6 of a guide to precast parts
 //! (<https://bca.gov.sg/publications/BuildabilitySeries/others/HDB_Precast_pictorial_guide_BCA.PDF>).
 //!
+//! Sourced: laundry hangs on bamboo poles outside the kitchen windows
+//! (<https://biblioasia.nlb.gov.sg/vol-12/issue-3/oct-dec-2016/publichouse-pvtlives/>). Outdoor units of
+//! air conditioners have to hang from steel brackets, or stand on a ledge made for them
+//! (<https://www1.bca.gov.sg/safety-and-standards/periodic-building-inspections/air-conditioning-safety/>).
+//! Only from an excerpt in search results: older blocks have no such ledges, so there they hang on the
+//! outer wall (<https://www.mnd.gov.sg/newsroom/speeches/view/written-answer-by-ministry-of-national-development-on-measures-in-place-to-ensure-owners-of-older-hdb-flats-maintain-and-ensure-their-air-conditioner-brackets-are-securely-affixed>).
+//!
 //! Not as in the source, for the sake of the generator: storeys are 2.75 m high, the kitchen is 3.00 m
 //! wide, and the recess of 1.30 m beside the bath is a part of the bedroom, which has its window there.
 //! Refuse chutes are missing.
 //!
 //! Estimated: where stairs and lifts are and how large, that every second flat is mirrored, colours,
-//! windows, roof edge, and everything else. On pillars: that those houses have as many storeys, the
-//! open one among them, and it is as high as the others; the size of the pillars, their places below
-//! the walls between flats, and that both ends are open, too.
+//! windows, roof edge, the share of flats with laundry out (60 %) and with an outdoor unit (50 %), how
+//! long the poles are, how many, and where the units hang, and everything else. On pillars: that those
+//! houses have as many storeys, the open one among them, and it is as high as the others; the size of
+//! the pillars, their places below the walls between flats, and that both ends are open, too.
 
 use super::layouts::{legend, mirrored};
 use super::{Balcony, Cladding, Design, Roof, cm};
@@ -76,6 +84,7 @@ use crate::paint::palette;
 use crate::plan::RoomKind::{Bath, Bedroom, Hall, Kitchen, Lift, Living, Stair};
 use crate::plan::SectionPlan;
 use crate::solids::Material;
+use crate::solids::add_ons::AddOns;
 
 /// Two flats of type 2DK. `M` is the room on the side of the stairs, with the closet, `W` the toilet
 /// and washroom, `B` the bath, `D` the kitchen.
@@ -245,6 +254,11 @@ pub(super) fn hdb_slab(seed: u32) -> Design {
         cladding: Cladding::Cast,
         walls: &palette::WHITEWASH,
         roof: Roof::Parapet(8),
+        add_ons: AddOns {
+            poles: 0.6,
+            coolers: 0.5,
+            ..AddOns::NONE
+        },
         ..Design::block(three_room_flats(), 10)
     };
 
