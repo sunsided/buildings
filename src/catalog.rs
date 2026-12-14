@@ -12,6 +12,7 @@ use crate::units::{PER_METRE, float, id};
 
 mod asia;
 mod gdr;
+mod hanoi;
 mod khrushchyovka;
 mod kyiv;
 mod layouts;
@@ -171,6 +172,7 @@ impl Design {
             Kind::BeijingType2 => asia::beijing_type2(),
             Kind::HdbSlab => asia::hdb_slab(spec.seed),
             Kind::Ugsarmal => ulaanbaatar::ugsarmal(),
+            Kind::KhuTapThe => hanoi::khu_tap_the(),
         }
     }
 
