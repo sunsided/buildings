@@ -516,9 +516,6 @@ impl Stage {
         self.lanterns.draw(painter);
         self.plates.draw(painter);
         self.specks.draw_halos(painter, self.lanterns.all_lamps());
-        self.specks.draw_dust(painter);
-        self.specks
-            .draw_insects(painter, &self.lanterns.lamps(eye.into()));
 
         if self.town.is_none() {
             // A touch below the floors at street level, which would flicker with it otherwise.
@@ -532,6 +529,12 @@ impl Stage {
             .with_params([adapted, 0.0, 0.0, 0.0]);
         painter.mesh_ex(self.sky, sky, materials.sky);
     }
+
+    /// Draw what is so small and quick that the mean of several frames would lose it.
+    pub fn draw_specks(&self, painter: &mut Painter<'_>, eye: Vec3) {
+        self.specks.draw_dust(painter);
+        self.specks.draw_insects(painter, &self.lanterns.lamps(eye));
+    }
 }
 
 /// The number of a house as `lamps.wgsl` wants it: negative if nothing should flicker.
@@ -542,11 +545,12 @@ fn number_for_lamps(house: i32) -> f32 {
 /// What the ground shader needs to lay paths: half the building's length and depth, the length
 /// of a section, and where in it the door is. In metres.
 ///
-/// A house of several blocks is one to it, as large as all of them and without any doors.
+/// A house of several blocks is one to it, as large as all of them and without any doors: the only one is
+/// too far away to be seen.
 fn site(building: &Building) -> [f32; 4] {
     if !building.wings.is_empty() {
         let size = building.outline().size();
-        return [metres(size.x) * 0.5, metres(size.z) * 0.5, 2000.0, 0.0];
+        return [metres(size.x) * 0.5, metres(size.z) * 0.5, 2000.0, 1000.0];
     }
 
     let door = building
@@ -729,5 +733,37 @@ impl Frustum {
             let towards = plane.truncate().cmpgt(Vec3::ZERO);
             Vec3::select(towards, high, low).extend(1.0).dot(*plane) > 0.0
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::spec::Spec;
+
+    /// The shader lays a path in front of each door it knows.
+    #[test]
+    fn paths_lead_to_doors() {
+        for kind in Kind::ALL {
+            let building = Building::generate(Spec::usual(kind, 17));
+            let [half, _, every, door] = site(&building);
+            // The same as in `ground.wgsl`.
+            let is_path = |x: f32| {
+                let away = ((x - door) / every + 0.5).rem_euclid(1.0) - 0.5;
+                away.abs() * every < 1.2
+            };
+            let doors = building.openings.iter();
+            let doors = doors.filter(|o| o.kind == crate::building::OpeningKind::StreetDoor);
+            let doors: Vec<f32> = doors.map(|o| metres(o.x[0] + o.x[1]) * 0.5).collect();
+
+            for x in (0..)
+                .map(|i| float(i) * 0.5)
+                .take_while(|x| *x < 2.0 * half)
+            {
+                let is_at_door = doors.iter().any(|at| (at - x).abs() < 1.5);
+                let is_wrong = is_path(x) && (!building.wings.is_empty() || !is_at_door);
+                assert!(!is_wrong, "{kind:?}: a path at {x} m");
+            }
+        }
     }
 }

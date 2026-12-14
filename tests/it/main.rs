@@ -52,3 +52,13 @@ fn samples() -> impl Iterator<Item = Building> {
         .chain([caged, corridor::house(3)])
         .chain(shared::houses())
 }
+
+/// All blocks of each of [`samples`], for checks that look at one at a time.
+fn blocks() -> impl Iterator<Item = Building> {
+    samples().flat_map(|house| blocks_of(&house))
+}
+
+/// The blocks of `house`, each as a building of its own.
+fn blocks_of(house: &Building) -> Vec<Building> {
+    house.blocks().map(|(_, block)| block.clone()).collect()
+}

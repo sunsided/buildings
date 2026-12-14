@@ -13,7 +13,7 @@ use buildings::units::{Dir, IBox};
 
 use glam::Vec3;
 
-use crate::{samples, shared, with_and_without_pillars};
+use crate::{blocks, blocks_of, shared, with_and_without_pillars};
 
 /// Two faces in the same place flicker, whichever way they look and whatever they are made of:
 /// back faces are drawn as well.
@@ -26,6 +26,8 @@ fn no_two_faces_are_in_the_same_place() {
         };
         (Building::generate(spec), look)
     });
+    let types =
+        types.flat_map(|(house, look)| blocks_of(&house).into_iter().map(move |b| (b, look)));
     let furnished = shared::houses().into_iter();
     let furnished = furnished.flat_map(|b| Look::ALL.map(|look| (b.clone(), look)));
     for (building, look) in types.chain(furnished) {
@@ -87,7 +89,7 @@ fn nothing_is_missing_between_pillars() {
 /// Stairs end at the inside of the outer walls, or they show from the street in every look.
 #[test]
 fn stairs_stay_out_of_the_outer_walls() {
-    for building in samples() {
+    for building in blocks() {
         let inside = IBox::new(
             [OUTER, building.length() - OUTER],
             [0, i32::MAX],
@@ -138,7 +140,7 @@ fn zones(building: &Building) -> Vec<Zone> {
 
 #[test]
 fn both_looks_have_the_same_bounds() {
-    for building in samples() {
+    for building in blocks() {
         let [painted, voxel] = [Look::Painted, Look::Voxel].map(|look| outline(&building, look));
         let off = (painted.min - voxel.min)
             .abs()
@@ -183,9 +185,12 @@ fn outline(building: &Building, look: Look) -> IBox {
 #[test]
 fn chunks_fit_webgl2_textures() {
     for (kind, seed, look) in each_kind_and_look() {
-        let building = Building::generate(Spec::usual(kind, seed));
-        for zone in zones(&building) {
-            let chunk = Chunk::new(&building, zone, look);
+        let blocks = blocks_of(&Building::generate(Spec::usual(kind, seed)));
+        for (building, zone) in blocks
+            .iter()
+            .flat_map(|b| zones(b).into_iter().map(move |z| (b, z)))
+        {
+            let chunk = Chunk::new(building, zone, look);
 
             assert!(
                 chunk.size.iter().all(|&s| s <= 2048),
@@ -247,9 +252,12 @@ fn detailed_vertices_have_records() {
     let open = drawn_patterns(include_str!("../../src/app/detail_open.wgsl"));
     let detailed = each_kind_and_look().filter(|(.., look)| *look == Look::Detailed);
     for (kind, seed, look) in detailed {
-        let building = Building::generate(Spec::usual(kind, seed));
-        for zone in zones(&building) {
-            let chunk = Chunk::new(&building, zone, look);
+        let blocks = blocks_of(&Building::generate(Spec::usual(kind, seed)));
+        for (building, zone) in blocks
+            .iter()
+            .flat_map(|b| zones(b).into_iter().map(move |z| (b, z)))
+        {
+            let chunk = Chunk::new(building, zone, look);
             for (geometry, drawn) in [(&chunk.solid, &solid), (&chunk.open, &open)] {
                 for vertex in &geometry.vertices {
                     // Eight texels each, the first with the number of a pattern in alpha.

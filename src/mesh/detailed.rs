@@ -5,8 +5,9 @@ use glam::{IVec3, Vec3};
 
 use super::Face;
 use super::bake::{
-    Chunk, Geometry, add_quad, add_sheet as bake_sheet, targets as targets_of_sheet,
+    Chunk, Geometry, add_quad, add_sheet as bake_sheet, targets as targets_of_sheet, texels,
 };
+use super::daylight::Daylight;
 use super::space::Space;
 use crate::building::Building;
 use crate::paint::finish::Finish;
@@ -251,6 +252,39 @@ fn add_openness(chunk: &mut Chunk, space: &Space, face: &Face, corner: [i32; 2],
     }
 }
 
+/// Fill in how much daylight gets to each place on `face`, rim included, given its corner and size in the texture.
+/// Where that is less than the whole face, all of it is as bright as its middle.
+pub(super) fn add_daylight(
+    chunk: &mut Chunk,
+    daylight: &Daylight,
+    face: &Face,
+    (corner, size): ([i32; 2], [i32; 2]),
+) {
+    let width = chunk.size[0].cast_signed();
+    let texel = Look::Detailed.texel();
+    let whole = texels(&face.rect, texel);
+    let is_whole = size == whole.map(|s| s + 2);
+    let place = |at: i32, axis: usize| {
+        if is_whole {
+            at.clamp(1, whole[axis]) - 1
+        } else {
+            whole[axis] / 2
+        }
+    };
+    for b in 0..size[1] {
+        let row = daylight.on(face, texel, place(b, 1));
+        // The shader gets back about the square of it. Steps are finer in the dark, where one would see them.
+        let row: Vec<u8> = row
+            .take(index(whole[0]))
+            .map(|light| byte(light.sqrt()))
+            .collect();
+        for a in 0..size[0] {
+            let at = index((corner[1] + b) * width + corner[0] + a) * 4;
+            chunk.texels[at] = row[index(place(a, 0))];
+        }
+    }
+}
+
 /// The share of blocked space around each of `width` by `height` places on `face`, 0 for none.
 fn blocked(space: &Space, face: &Face, [width, height]: [i32; 2]) -> Vec<f32> {
     /// Distance along the surface, height above it, and how much a blocked place counts. Many
@@ -308,6 +342,6 @@ fn blocked(space: &Space, face: &Face, [width, height]: [i32; 2]) -> Vec<f32> {
     clippy::cast_sign_loss,
     reason = "clamped to 0..=255"
 )]
-fn byte(share: f32) -> u8 {
+pub(super) fn byte(share: f32) -> u8 {
     (share * 255.0).clamp(0.0, 255.0) as u8
 }

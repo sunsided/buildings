@@ -1,10 +1,10 @@
 // Building surfaces of the detailed look, computed per pixel: what `detail_solid.wgsl` and
 // `detail_open.wgsl` share, each of which draws a part of the patterns. The texture starts with a record
 // per face: what it is, its colours and numbers (see `paint::finish`). The rest of it holds how
-// open to the sky each place is. `uv` is the place in that map, `data` the place in the pattern
-// and the pattern's size in metres, `color` what `carried` makes of it, with the number of the record
-// at the end. The vertex shaders add to the first of `color` half of how used to the light
-// indoors the eye is.
+// open to the sky each place is, and how much daylight gets there in rooms. `uv` is the place in that
+// map, `data` the place in the pattern and the pattern's size in metres, `color` what `carried` makes of
+// it, with the number of the record at the end. The vertex shaders add to the first of `color` half of
+// how used to the light indoors the eye is.
 
 // What to draw, and from where it is seen.
 struct Spot {
@@ -116,23 +116,23 @@ fn record(number: i32, texel: i32) -> vec4<f32> {
     return textureLoad(mesh_texture, vec2<i32>(at % width, at / width), 0);
 }
 
-// How open the place `uv` is, blended between texels.
-fn openness(uv: vec2<f32>) -> f32 {
+// How much daylight gets to the place `uv` in a room, then how open it is, blended between texels.
+fn openness(uv: vec2<f32>) -> vec2<f32> {
     let p = uv - 0.5;
     let i = vec2<i32>(floor(p));
     let f = p - floor(p);
-    let a = textureLoad(mesh_texture, i, 0).a;
-    let b = textureLoad(mesh_texture, i + vec2<i32>(1, 0), 0).a;
-    let c = textureLoad(mesh_texture, i + vec2<i32>(0, 1), 0).a;
-    let d = textureLoad(mesh_texture, i + vec2<i32>(1, 1), 0).a;
+    let a = textureLoad(mesh_texture, i, 0).ra;
+    let b = textureLoad(mesh_texture, i + vec2<i32>(1, 0), 0).ra;
+    let c = textureLoad(mesh_texture, i + vec2<i32>(0, 1), 0).ra;
+    let d = textureLoad(mesh_texture, i + vec2<i32>(1, 1), 0).ra;
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
 // The light from all around, without the sun: sky above, sunlit ground below; inside, daylight
-// bounced between the walls.
-fn around(n: vec3<f32>, inside: bool) -> vec3<f32> {
+// bounced between the walls, of which `level` says how much gets there.
+fn around(n: vec3<f32>, inside: bool, level: f32) -> vec3<f32> {
     if inside {
-        return vec3<f32>(0.98, 0.94, 0.86) * indoors() * (0.66 + 0.10 * n.y + 0.06 * abs(n.x));
+        return vec3<f32>(0.98, 0.94, 0.86) * indoors_at(level) * (0.66 + 0.10 * n.y + 0.06 * abs(n.x));
     }
     let ground = scene.ambient.rgb * 0.30 + scene.dir_color.rgb * vec3<f32>(0.070, 0.072, 0.045);
     return mix(ground, scene.ambient.rgb * 1.08, 0.5 + 0.5 * n.y);
@@ -191,7 +191,8 @@ fn draw(in: VsOut) -> vec4<f32> {
     let look = surface(s, kind, flat_normal.y);
 
     let n = normalize(flat_normal - u * look.slope.x - v * look.slope.y);
-    let free = openness(in.uv);
+    let place = openness(in.uv);
+    let free = place.y;
     let toward = scene.dir_direction.xyz;
     var lit = 0.0;
     if dot(flat_normal, toward) > 0.0 {
@@ -200,14 +201,14 @@ fn draw(in: VsOut) -> vec4<f32> {
     // Rooms get a small part of the daylight, which is plenty for an eye used to it.
     let share = select(bright, mix(0.11, 1.0, adapted), s.inside);
     let sun = scene.dir_color.rgb * lit * bright;
-    var sky = around(n, s.inside) * share * free * free;
+    var sky = around(n, s.inside, place.x) * share * free * free;
     if s.inside { sky += s.lamp * lamp_reach(n) * free; }
     var color = look.color * (sky + sun * max(dot(n, toward), 0.0) * mix(1.0, free, 0.3));
     let shine = pow(max(dot(n, normalize(toward + eye)), 0.0), look.sharp);
     color += sun * look.gloss * shine * 0.6;
     if look.gloss > 0.0 {
         let grazing = pow(1.0 - max(dot(n, eye), 0.0), 5.0);
-        color += around(reflect(-eye, n), s.inside) * share * free * look.gloss * (0.04 + 0.4 * grazing);
+        color += around(reflect(-eye, n), s.inside, place.x) * share * free * look.gloss * (0.04 + 0.4 * grazing);
     }
 
     if look.glass > 0.0 {

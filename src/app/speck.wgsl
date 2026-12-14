@@ -13,7 +13,15 @@ fn speck(in: MeshVertexIn, world: vec3<f32>, size: f32) -> VsOut {
     out.uv = reach;
     out.data.w = size;
     out.clip = camera.view_proj * vec4<f32>(world + side * reach.x + cross(ahead, side) * reach.y, 1.0);
+    out.clip -= vec4<f32>(nudge() * out.clip.w, 0.0, 0.0);
     return out;
+}
+
+// How far `steady.rs` has moved the picture within a pixel. Specks are drawn after the mean has been
+// taken, and would tremble.
+fn nudge() -> vec2<f32> {
+    let m = transpose(camera.view_proj);
+    return vec2<f32>(dot(m[0].xyz, m[3].xyz), dot(m[1].xyz, m[3].xyz));
 }
 
 // How much of this pixel it covers. What is smaller than a pixel fills exactly one, faintly, or it

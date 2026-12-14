@@ -317,7 +317,12 @@ mod tests {
             (name, source)
         });
 
-        plain.into_iter().chain(textured).collect()
+        // It comes with its own pipelines, so without the toolkit's part.
+        let steady = (
+            "steady".to_owned(),
+            include_str!("../steady.wgsl").to_owned(),
+        );
+        plain.into_iter().chain(textured).chain([steady]).collect()
     }
 
     /// Those of the detailed look are only compiled once someone asks for it, so a mistake in them

@@ -2,14 +2,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use buildings::building::OpeningKind;
+use buildings::building::{OpeningKind, Room};
 use buildings::plan::RoomKind;
+use buildings::spec::Kind;
 
-use crate::samples;
+use crate::blocks;
 
 #[test]
 fn the_same_seed_gives_the_same_building() {
-    for (building, again) in samples().zip(samples()) {
+    for (building, again) in blocks().zip(blocks()) {
         assert_eq!(building.solids, again.solids);
         assert_eq!(building.rooms, again.rooms);
     }
@@ -17,7 +18,7 @@ fn the_same_seed_gives_the_same_building() {
 
 #[test]
 fn rooms_do_not_overlap() {
-    for building in samples() {
+    for building in blocks() {
         let volumes: Vec<_> = building.rooms.iter().flat_map(|r| &r.volumes).collect();
         for (i, a) in volumes.iter().enumerate() {
             for b in &volumes[i + 1..] {
@@ -29,7 +30,7 @@ fn rooms_do_not_overlap() {
 
 #[test]
 fn every_room_is_reachable_from_its_stairwell() {
-    for building in samples() {
+    for building in blocks() {
         let stairs = (0..)
             .zip(&building.rooms)
             .filter(|(_, r)| r.kind == RoomKind::Stair);
@@ -51,13 +52,18 @@ fn every_room_is_reachable_from_its_stairwell() {
             }
         }
 
-        assert_eq!(reached.len(), building.rooms.len(), "{:?}", building.spec);
+        // Beside the lifts of the Twin Tower there are shafts and closets nobody gets into.
+        let is_shut =
+            |room: &Room| building.spec.kind == Kind::TwinTower && room.kind == RoomKind::Store;
+        let rooms = (0..).zip(&building.rooms);
+        let missed = rooms.filter(|(i, room)| !reached.contains(i) && !is_shut(room));
+        assert_eq!(missed.count(), 0, "{:?}", building.spec);
     }
 }
 
 #[test]
 fn doorways_are_free_and_touch_both_rooms() {
-    for building in samples() {
+    for building in blocks() {
         for door in &building.doors {
             for room in door.rooms.into_iter().flatten() {
                 let volumes = &building.rooms[room as usize].volumes;
@@ -80,7 +86,7 @@ fn doorways_are_free_and_touch_both_rooms() {
 
 #[test]
 fn every_window_lights_one_room() {
-    for building in samples() {
+    for building in blocks() {
         for opening in &building.openings {
             let behind = building.behind(opening);
             let lit = building.rooms.iter().filter(|r| {
@@ -104,7 +110,7 @@ fn every_window_lights_one_room() {
 
 #[test]
 fn living_rooms_bedrooms_and_kitchens_have_windows() {
-    for building in samples() {
+    for building in blocks() {
         for room in &building.rooms {
             if !matches!(
                 room.kind,
@@ -124,7 +130,7 @@ fn living_rooms_bedrooms_and_kitchens_have_windows() {
 
 #[test]
 fn balconies_stand_above_each_other() {
-    for building in samples() {
+    for building in blocks() {
         let mut storeys: BTreeMap<i32, BTreeSet<_>> = BTreeMap::new();
         for door in &building.openings {
             if door.kind == OpeningKind::BalconyDoor {

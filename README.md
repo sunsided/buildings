@@ -94,7 +94,7 @@ Plans for these and for more types are in the [issues](https://github.com/sunsid
 
 ## How it works
 
-A type is a small drawing made of letters, one per room, plus a few rules for the facade. From those come rooms, then boxes, then meshes, and walking collides with the same boxes that are drawn. In the city, nearby houses are put together from shared parts, while those further away are plain boxes with a picture of the facade on them. The module docs go into detail: `cargo doc --no-deps --document-private-items --open`.
+A type is a small drawing made of letters, one per room, plus a few rules for the facade. From those come rooms, then boxes, then meshes, and walking collides with the same boxes that are drawn. The daylight in the rooms is worked out along with their meshes: it comes in through the windows and spreads through open doors, so a hall without a window is dimmer than the living room next to it. In the city, nearby houses are put together from shared parts, while those further away are plain boxes with a picture of the facade on them. The module docs go into detail: `cargo doc --no-deps --document-private-items --open`.
 
 It's built on my [game-toolkit](https://github.com/sunsided/game-toolkit).
 

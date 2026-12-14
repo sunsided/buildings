@@ -104,6 +104,9 @@ pub struct Building {
     /// Its other blocks, each a building of its own, with their places as seen from this one. All else here
     /// is about the first block alone.
     pub wings: Vec<(Place, Arc<Self>)>,
+    /// How many stairwells the blocks before this one have together. It tells apart their lamps. Lifts in a
+    /// block without stairs go with the stairwell of the next one.
+    pub stairwells_before: i32,
 }
 
 impl Building {
@@ -122,9 +125,18 @@ impl Building {
         let mut blocks = wing::build(spec, design);
         let wings = blocks.split_off(1);
         let (_, first) = blocks.remove(0);
+        let stairwells = |parts: &Parts| i32::from(parts.design.has_stairs()) * parts.spec.sections;
+        let mut before = stairwells(&first);
         let wings = wings.into_iter().map(|(place, parts)| {
             let bend = bend.beside(place, parts.length(), parts.depth());
-            (place, Arc::new(Self::finished(parts, bend, Vec::new())))
+            let stairwells_before = before;
+            before += stairwells(&parts);
+            let wing = Self {
+                stairwells_before,
+                ..Self::finished(parts, bend, Vec::new())
+            };
+
+            (place, Arc::new(wing))
         });
         let wings = wings.collect();
 
@@ -145,6 +157,7 @@ impl Building {
             sheets: parts.sheets,
             bend,
             wings,
+            stairwells_before: 0,
         }
     }
 
@@ -197,6 +210,14 @@ impl Building {
         };
 
         self.top() + rise
+    }
+
+    /// The height of its highest block, see [`Self::crown`].
+    #[must_use]
+    pub fn highest(&self) -> i32 {
+        let crowns = self.blocks().map(|(_, block)| block.crown());
+
+        crowns.max().unwrap_or(0)
     }
 
     /// Whether `bounds` lies in a stairwell, as its windows and the street door do.
