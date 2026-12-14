@@ -327,16 +327,16 @@ fn average(looks: [Seen<'_>; 4]) -> [u8; 3] {
     })
 }
 
-/// The lamp behind what `looks` see, if at least half of it is a window, else [`DARK`].
+/// The lamp behind what `looks` see, if any of it is a window, else [`DARK`]. If more of it had to be,
+/// the corners of windows would be dark and lit ones look like crosses.
 fn lamp(building: &Building, looks: [Seen<'_>; 4]) -> u8 {
     let seen = looks.iter().flatten().map(|(_, solid)| *solid);
-    let windows = seen.filter(|s| matches!(s.material, Material::Window | Material::BalconyDoor));
-    let windows: Vec<&Solid> = windows.collect();
+    let mut windows =
+        seen.filter(|s| matches!(s.material, Material::Window | Material::BalconyDoor));
 
-    match windows[..] {
-        [first, _, ..] => lamps::behind(building, first),
-        _ => DARK,
-    }
+    windows
+        .next()
+        .map_or(DARK, |window| lamps::behind(building, window))
 }
 
 #[cfg(test)]
@@ -390,6 +390,31 @@ mod tests {
 
             assert_eq!(reach.fold(0.0, f32::max) > 20.0, has_laundry, "{wear:?}");
         }
+    }
+
+    #[test]
+    fn windows_of_stairwells_keep_their_corners() {
+        let building = Building::generate(Spec::usual(Kind::Khrushchyovka, 17));
+        let far = chunk(&building);
+        let width = far.size[0] as usize;
+        let lamps: Vec<u8> = far.texels.iter().skip(3).step_by(4).copied().collect();
+        let is_window = |x: usize, y: usize| {
+            let lamp = lamps.get(y * width + x);
+            lamp.is_some_and(|lamp| (lamps::STAIRS..DARK).contains(lamp))
+        };
+        // A dark texel with windows on two sides that meet is a corner that was cut off.
+        let is_cut = |x: usize, y: usize| {
+            let aside = is_window(x - 1, y) || is_window(x + 1, y);
+            let above = is_window(x, y - 1) || is_window(x, y + 1);
+
+            !is_window(x, y) && aside && above
+        };
+        let places =
+            (1..far.size[1] as usize - 1).flat_map(|y| (1..width - 1).map(move |x| (x, y)));
+        let cut = places.filter(|(x, y)| is_cut(*x, *y)).count();
+
+        // No balcony door stands beside these windows, so they are plain rectangles.
+        assert_eq!(cut, 0);
     }
 
     #[test]
