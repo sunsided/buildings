@@ -13,24 +13,47 @@ use crate::units::float;
 /// The corners of a box with the lowest and highest coordinates, in metres.
 pub(super) type Bounds = [Vec3; 2];
 
-/// The box around everything that belongs to `building`.
-pub(super) fn around(building: &Building) -> Bounds {
-    let points = building.blocks().flat_map(|(_, block)| {
-        let solids = block.solids.iter();
-        let corners = solids.flat_map(|solid| corners(solid.bounds.corners()));
-        let sheets = block.sheets.iter().flat_map(|sheet| sheet.corners);
-
-        corners.chain(sheets).map(|p| block.bend.to_world(p))
-    });
-
-    enclose(points)
+/// The boxes of a block of a house.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub(super) struct Outline {
+    /// The one around everything that belongs to it.
+    pub bounds: Bounds,
+    /// One within it that one cannot look past, if there is one.
+    pub body: Option<Bounds>,
 }
 
-/// The boxes within `building` that one cannot look past, one for each block that has one.
-pub(super) fn bodies(building: &Building) -> Vec<Bounds> {
-    let blocks = building.blocks();
+impl Outline {
+    /// Those of all blocks of `building`, in the order of [`Building::blocks`].
+    pub fn of(building: &Building) -> Vec<Self> {
+        let outlines = building.blocks().map(|(_, block)| Self {
+            bounds: around(block),
+            body: body(block),
+        });
 
-    blocks.filter_map(|(_, block)| body(block)).collect()
+        outlines.collect()
+    }
+
+    /// The same as [`placed`] for both.
+    pub fn placed(self, place: &Mat4) -> Self {
+        Self {
+            bounds: placed(self.bounds, place),
+            body: self.body.map(|body| placed(body, place)),
+        }
+    }
+}
+
+/// The box around everything that belongs to the first block of `building`.
+fn around(building: &Building) -> Bounds {
+    let solids = building.solids.iter();
+    let corners = solids.flat_map(|solid| corners(solid.bounds.corners()));
+    let sheets = building.sheets.iter().flat_map(|sheet| sheet.corners);
+
+    enclose(corners.chain(sheets).map(|p| building.bend.to_world(p)))
+}
+
+/// The box around all of `outlines`.
+pub(super) fn around_all(outlines: &[Outline]) -> Bounds {
+    enclose(outlines.iter().flat_map(|outline| outline.bounds))
 }
 
 /// A box within the first block of `building` that one cannot look past; `None` if there is no simple
@@ -139,12 +162,15 @@ mod tests {
     fn bodies_are_solid() {
         // With that seed the slab stands on pillars.
         let seeds = Kind::ALL.map(|kind| (kind, 17)).into_iter();
-        for (kind, seed) in seeds.chain([(Kind::HdbSlab, 3)]) {
-            let building = Building::generate(Spec::usual(kind, seed));
-            let Some([low, high]) = body(&building) else {
+        let houses = seeds.chain([(Kind::HdbSlab, 3)]);
+        let houses = houses.map(|(kind, seed)| Building::generate(Spec::usual(kind, seed)));
+        let houses: Vec<_> = houses.collect();
+        for (_, building) in houses.iter().flat_map(Building::blocks) {
+            let kind = building.spec.kind;
+            let Some([low, high]) = body(building) else {
                 continue;
             };
-            let [outer_low, outer_high] = around(&building);
+            let [outer_low, outer_high] = around(building);
             assert!(
                 outer_low.x < low.x && outer_high.cmpgt(high).all(),
                 "{kind:?}"
