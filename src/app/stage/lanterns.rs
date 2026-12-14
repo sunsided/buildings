@@ -10,7 +10,7 @@ use glam::{Mat4, Vec3};
 use crate::bend::Bend;
 use crate::building::Building;
 use crate::catalog::{Design, Shape};
-use crate::units::{Dir, float, id, metres};
+use crate::units::{Dir, PER_METRE, float, id, metres};
 
 use super::materials::LANTERN;
 
@@ -125,18 +125,25 @@ fn whole(building: &Building) -> Vec<(Mat4, f32)> {
     places.into_iter().map(|place| (place, 1.0)).collect()
 }
 
-/// Where they stand around a building of so many `sections`: between the entrances, and at both ends.
+/// Where they stand around a building of so many `sections`: between the entrances, and at both ends. In
+/// front of several blocks they are spread over the whole width.
 pub(super) fn places(design: &Design, sections: i32, bend: &Bend) -> Vec<Mat4> {
-    let length = design.section.length();
+    /// How far apart they are at most in front of several blocks, in units.
+    const APART: i32 = 30 * PER_METRE;
+    let outline = design.outline(sections);
+    let width = outline.size().x;
+    let gaps = if design.wings.is_empty() {
+        sections
+    } else {
+        (width + APART - 1) / APART
+    };
     // The ends of a ring are the same place.
-    let last = sections - i32::from(design.shape == Shape::Ring);
+    let last = gaps - i32::from(design.shape == Shape::Ring);
     // In front of all wings.
-    let off = float(design.outline(sections).min.z) - OFF / metres(1);
-    let foot = |section| Vec3::new(float(section * length), 0.0, off);
+    let off = float(outline.min.z) - OFF / metres(1);
+    let foot = |i| Vec3::new(float(outline.min.x + width * i / gaps), 0.0, off);
 
-    (0..=last)
-        .map(|section| bend.frame(foot(section)))
-        .collect()
+    (0..=last).map(|i| bend.frame(foot(i))).collect()
 }
 
 /// The corners and triangles of a lantern.
@@ -203,6 +210,31 @@ mod tests {
                     assert!(!building.is_opaque(cell), "{kind:?}: {cell}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn lanterns_stand_along_the_whole_front() {
+        for kind in Kind::ALL {
+            let building = Building::generate(Spec::usual(kind, 17));
+            if building.bend.kinks().next().is_some() {
+                continue;
+            }
+
+            let feet = whole(&building)
+                .into_iter()
+                .map(|(place, _)| place.w_axis.x);
+            let feet: Vec<f32> = feet.collect();
+            let half = metres(building.outline().size().x) * 0.5;
+            assert!((feet[0] + half).abs() < 0.1, "{kind:?}: {feet:?}");
+            assert!(
+                (feet[feet.len() - 1] - half).abs() < 0.1,
+                "{kind:?}: {feet:?}"
+            );
+            assert!(
+                feet.windows(2).all(|f| f[1] - f[0] < 41.0),
+                "{kind:?}: {feet:?}"
+            );
         }
     }
 

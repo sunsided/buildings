@@ -40,7 +40,9 @@ pub fn in_room(building: &Building, room: u32) -> u8 {
         ..
     } = building.rooms[room as usize];
     match kind {
-        RoomKind::Stair | RoomKind::Lift | RoomKind::Landing => in_stairwell(section),
+        RoomKind::Stair | RoomKind::Lift | RoomKind::Landing => {
+            in_stairwell(building.stairwells_before + section)
+        }
         // The same from end to end, and not that of a stairwell: those are counted from the other side.
         RoomKind::Corridor => in_stairwell(-1 - storey.unwrap_or(0)),
         RoomKind::Tower | RoomKind::Passage | RoomKind::Undercroft => NONE,
@@ -53,7 +55,8 @@ pub fn in_room(building: &Building, room: u32) -> u8 {
     }
 }
 
-/// The number of the lamp in the stairwell of a section.
+/// The number of the lamp in the stairwell of a section, counted through all blocks. After
+/// [`STAIRWELLS`] they start over.
 fn in_stairwell(section: i32) -> u8 {
     STAIRS + u8::try_from(section.rem_euclid(STAIRWELLS)).unwrap_or_default()
 }
@@ -75,7 +78,7 @@ pub fn behind(building: &Building, solid: &Solid) -> u8 {
     let section = middle.x.div_euclid(building.design.section.length());
     let section = section.clamp(0, building.spec.sections - 1);
     if building.in_stairwell(&bounds) {
-        return in_stairwell(section);
+        return in_stairwell(building.stairwells_before + section);
     }
 
     // The nearest room, as the panes of a glazed balcony stand apart from it.
@@ -180,6 +183,32 @@ mod tests {
         // Two on each storey.
         assert_eq!(lamps.len(), 4 * 9 * 2);
         assert!(lamps.iter().all(|lamp| *lamp >= STAIRS));
+    }
+
+    /// Nobody walks from one to the other, so they do not go on and off together.
+    #[test]
+    fn stairwells_of_different_blocks_have_lamps_of_their_own() {
+        for kind in Kind::ALL {
+            let building = Building::generate(Spec::usual(kind, 17));
+            let mut lamps = HashSet::new();
+            for (_, block) in building.blocks() {
+                let rooms = (0..).zip(&block.rooms);
+                let wells = rooms.filter(|(_, room)| room.kind == RoomKind::Stair);
+                for (number, room) in wells {
+                    let lamp = in_room(block, number);
+                    assert!(lamps.insert(lamp), "{kind:?}: {lamp}");
+
+                    // Its windows and doors say the same.
+                    let panes = block.solids.iter().filter(|solid| {
+                        let x = i32::midpoint(solid.bounds.min.x, solid.bounds.max.x);
+                        block.in_stairwell(&solid.bounds)
+                            && x.div_euclid(block.design.section.length()) == room.section
+                    });
+                    let mut behind = panes.map(|pane| behind(block, pane));
+                    assert!(behind.all(|l| l == NONE || l == lamp), "{kind:?}");
+                }
+            }
+        }
     }
 
     #[test]
