@@ -73,6 +73,13 @@ pub(super) const LANTERN: &str = concat!(
     include_str!("../lantern.wgsl")
 );
 
+/// House number plates.
+pub(super) const PLATE: &str = concat!(
+    include_str!("../lamps.wgsl"),
+    include_str!("../pattern.wgsl"),
+    include_str!("../plate.wgsl")
+);
+
 /// Dust in rooms.
 pub(super) const DUST: &str = concat!(
     include_str!("../night.wgsl"),
@@ -294,6 +301,7 @@ mod tests {
     fn all_shaders_compile() {
         check("blind", BLIND, false);
         check("lantern", LANTERN, false);
+        check("plate", PLATE, false);
         check("part blind", PART_BLIND, false);
         check("far", FAR, true);
         check("dust", DUST, false);
