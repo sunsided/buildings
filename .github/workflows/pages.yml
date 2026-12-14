@@ -18,6 +18,11 @@ env:
   TRUNK_SHA256: 2ab8d548fd5ed9cda50906f61fd8654204e7893bd52ebbfd90533862b7d71ee1
 
 jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+    permissions:
+      contents: read
+
   build:
     name: Build
     runs-on: ubuntu-24.04
@@ -48,7 +53,7 @@ jobs:
 
   deploy:
     name: Deploy
-    needs: build
+    needs: [build, check]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

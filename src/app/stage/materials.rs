@@ -272,51 +272,135 @@ impl Materials {
 // In browsers the toolkit has no shader compiler of its own.
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
     use game_toolkit::prelude::wgpu::naga::front::wgsl;
     use game_toolkit::prelude::wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
     use game_toolkit::prelude::{MATERIAL_TEXTURE_WGSL, MATERIAL_WGSL};
 
     use super::*;
 
-    /// Compile `own` the way the toolkit does, without a GPU.
-    fn check(name: &str, own: &str, textured: bool) {
-        let texture = if textured { MATERIAL_TEXTURE_WGSL } else { "" };
-        let source = format!("{MATERIAL_WGSL}{texture}{own}");
-        let module = match wgsl::parse_str(&source) {
-            Ok(module) => module,
-            Err(why) => panic!("{name}: {}", why.emit_to_string(&source)),
-        };
-        let mut validator = Validator::new(ValidationFlags::all(), Capabilities::empty());
-        if let Err(why) = validator.validate(&module) {
-            panic!("{name}: {}", why.emit_to_string(&source));
-        }
+    /// All shaders by name, as the toolkit compiles them.
+    fn shaders() -> Vec<(String, String)> {
+        let plain = [
+            ("blind", BLIND),
+            ("lantern", LANTERN),
+            ("plate", PLATE),
+            ("part blind", PART_BLIND),
+            ("dust", DUST),
+            ("insects", INSECTS),
+            ("halo", HALO),
+            ("pixels sky", PIXELS.sky),
+            ("detailed sky", DETAILED.sky),
+        ];
+        let textured = [
+            ("far", FAR),
+            ("pixels solid", PIXELS.solid),
+            ("pixels open", PIXELS.open),
+            ("pixels ground", PIXELS.ground),
+            ("detailed solid", DETAILED.solid),
+            ("detailed open", DETAILED.open),
+            ("detailed ground", DETAILED.ground),
+        ];
+        let plain = plain.map(|(name, own)| (name.to_owned(), format!("{MATERIAL_WGSL}{own}")));
+        let textured = textured.map(|(name, own)| (name.to_owned(), own.to_owned()));
+        let parts = [Look::Painted, Look::Detailed]
+            .into_iter()
+            .flat_map(|look| part_sources(look).map(|source| (format!("part {look:?}"), source)));
+        let textured = textured.into_iter().chain(parts).map(|(name, own)| {
+            let source = format!("{MATERIAL_WGSL}{MATERIAL_TEXTURE_WGSL}{own}");
+            (name, source)
+        });
 
-        let has_fragment = module.entry_points.iter().any(|e| e.name == "fs_main");
-        assert!(has_fragment, "{name} draws nothing");
+        plain.into_iter().chain(textured).collect()
     }
 
     /// Those of the detailed look are only compiled once someone asks for it, so a mistake in them
     /// would not even show at the start.
     #[test]
     fn all_shaders_compile() {
-        check("blind", BLIND, false);
-        check("lantern", LANTERN, false);
-        check("plate", PLATE, false);
-        check("part blind", PART_BLIND, false);
-        check("far", FAR, true);
-        check("dust", DUST, false);
-        check("insects", INSECTS, false);
-        check("halo", HALO, false);
-        for look in [Look::Painted, Look::Detailed] {
-            for source in part_sources(look) {
-                check(&format!("part {look:?}"), &source, true);
+        for (name, source) in shaders() {
+            let module = match wgsl::parse_str(&source) {
+                Ok(module) => module,
+                Err(why) => panic!("{name}: {}", why.emit_to_string(&source)),
+            };
+            let mut validator = Validator::new(ValidationFlags::all(), Capabilities::empty());
+            if let Err(why) = validator.validate(&module) {
+                panic!("{name}: {}", why.emit_to_string(&source));
+            }
+
+            let has_fragment = module.entry_points.iter().any(|e| e.name == "fs_main");
+            assert!(has_fragment, "{name} draws nothing");
+        }
+    }
+
+    /// Chrome is stricter than the compiler used above. Without a canvas it needs no GPU for this.
+    #[test]
+    #[ignore = "needs Google Chrome"]
+    fn chrome_accepts_all_shaders() {
+        /// Logs the errors in the shaders of the page, and a last line when it is done.
+        const SCRIPT: &str = r#"<script type="module">
+            setTimeout(() => console.log("SHADERS DONE: too late"), 60000);
+            try {
+                const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+                let count = 0;
+                for (const shader of document.querySelectorAll("[title]")) {
+                    const module = device.createShaderModule({ code: shader.textContent });
+                    for (const found of (await module.getCompilationInfo()).messages) {
+                        if (found.type == "error") console.log(`SHADERS ${shader.title}: ${found.message}`);
+                    }
+                    count++;
+                }
+                console.log(`SHADERS DONE: ${count}`);
+            } catch (error) {
+                console.log(`SHADERS DONE: ${error}`);
+            }
+        </script>"#;
+        let shaders = shaders();
+        let sources = shaders.iter().map(|(name, source)| {
+            format!("<script type=\"text/plain\" title=\"{name}\">{source}</script>")
+        });
+        let dir = std::env::temp_dir().join(format!("shaders-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a place for the page");
+        let page = dir.join("index.html");
+        std::fs::write(&page, sources.collect::<String>() + SCRIPT).expect("the page");
+
+        let mut chrome = Command::new("google-chrome")
+            .args([
+                "--headless=new",
+                "--no-first-run",
+                "--enable-logging=stderr",
+            ])
+            .args(["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader"])
+            .arg(format!("--user-data-dir={}", dir.join("profile").display()))
+            .arg(format!("file://{}", page.display()))
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("Google Chrome");
+        let log = BufReader::new(chrome.stderr.take().expect("its log"));
+        let mut found = Vec::new();
+        for line in log.lines().map_while(Result::ok) {
+            if let Some((_, text)) = line.split_once("\"SHADERS ") {
+                let text = text
+                    .rsplit_once("\", source")
+                    .map_or(text, |(text, _)| text);
+                found.push(text.to_owned());
+                if text.starts_with("DONE") {
+                    break;
+                }
             }
         }
-        for (look, sources) in [("pixels", PIXELS), ("detailed", DETAILED)] {
-            check(&format!("{look} solid"), sources.solid, true);
-            check(&format!("{look} open"), sources.open, true);
-            check(&format!("{look} ground"), sources.ground, true);
-            check(&format!("{look} sky"), sources.sky, false);
-        }
+        chrome.kill().expect("Chrome ends");
+        chrome.wait().expect("Chrome ends");
+        // Its other processes may go on writing there for a moment.
+        let is_gone = || {
+            std::thread::sleep(Duration::from_millis(50));
+            std::fs::remove_dir_all(&dir).is_ok()
+        };
+        assert!((0..40).any(|_| is_gone()), "{} is left", dir.display());
+
+        assert_eq!(found, [format!("DONE: {}", shaders.len())]);
     }
 }
