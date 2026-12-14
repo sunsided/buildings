@@ -2,6 +2,7 @@
 
 use super::{Face, Zone, hollow, project};
 use crate::building::Building;
+use crate::solids::pillars::is_pillar;
 use crate::solids::{Opacity, Solid};
 use crate::units::{Dir, IBox, Rect};
 
@@ -158,6 +159,11 @@ impl Scene<'_> {
                 return None;
             }
             if solid_itself && other.material.opacity() != Opacity::Opaque {
+                return None;
+            }
+            // Cut around every pillar, floor and ceiling would fall into pieces, with gaps of single
+            // pixels between them.
+            if !dir.is_side() && is_pillar(self.building, other) {
                 return None;
             }
 

@@ -4,7 +4,7 @@
 use crate::bend::Bend;
 use crate::noise;
 use crate::paint::palette::{Ramp, WALLS};
-use crate::plan::{self, SectionPlan};
+use crate::plan::{self, RoomKind, SectionPlan};
 use crate::solids::Material;
 use crate::spec::{Kind, Spec};
 use crate::units::{PER_METRE, float, id};
@@ -94,7 +94,8 @@ pub enum Shape {
 pub struct Design {
     /// The layout of every storey, except where `ground` applies.
     pub section: SectionPlan,
-    /// Another layout for the ground floor, on the same grid.
+    /// Another layout for the ground floor, on the same grid. Where it is open on all sides, its floor
+    /// is concrete at the height of the plinth, which must then be a single step.
     pub ground: Option<SectionPlan>,
     /// It applies to every so many sections.
     pub ground_every: i32,
@@ -164,7 +165,7 @@ impl Design {
             Kind::Series111 => regional::series111(),
             Kind::Danchi => asia::danchi(),
             Kind::BeijingType2 => asia::beijing_type2(),
-            Kind::HdbSlab => asia::hdb_slab(),
+            Kind::HdbSlab => asia::hdb_slab(spec.seed),
         }
     }
 
@@ -195,6 +196,29 @@ impl Design {
             shared_flats: false,
             shape: Shape::Straight,
         }
+    }
+
+    /// The same house on pillars: of the ground floor, only stairs and lifts are left.
+    fn on_pillars(mut self) -> Self {
+        /// Stands for what is open in the drawing.
+        const OPEN: char = '_';
+        self.section.legend.push((OPEN, 0, RoomKind::Undercroft));
+        let ground = layouts::redrawn(&self.section, |_, _, key| {
+            let is_shared = self.section.room(key).0 == 0;
+            if is_shared { key } else { OPEN }
+        });
+
+        Self {
+            ground: Some(ground),
+            ground_every: 1,
+            ..self
+        }
+    }
+
+    /// Whether the house stands on pillars, with a ground floor one can walk through.
+    #[must_use]
+    pub fn is_on_pillars(&self) -> bool {
+        self.ground.as_ref().is_some_and(SectionPlan::is_open)
     }
 
     /// Whether the ground floor of `section` has the layout [`Self::ground`].

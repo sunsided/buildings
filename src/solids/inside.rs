@@ -50,9 +50,15 @@ fn add_slab(parts: &mut Parts, section: i32, storey: i32) {
         holes.extend(parts.ways_in(section));
     }
 
+    // Only its lower side can tell: rooms have floors of their own.
+    let material = if storey == 1 && parts.design.is_on_pillars() {
+        Material::Concrete
+    } else {
+        Material::Inner
+    };
     for piece in slab.without(holes.iter()) {
         let [x, z] = [0, 1].map(|axis| [piece.min[axis], piece.max[axis]]);
-        parts.add(Material::Inner, IBox::new(x, [floor - INNER, floor], z), 0);
+        parts.add(material, IBox::new(x, [floor - INNER, floor], z), 0);
     }
 }
 

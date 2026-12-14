@@ -2,12 +2,13 @@
 
 use buildings::building::{Building, Door};
 use buildings::plan::RoomKind;
+use buildings::solids::pillars::is_pillar;
 use buildings::spec::{Kind, Spec};
 use buildings::units::{IBox, float};
 use buildings::walk::Walker;
 use glam::{Vec2, Vec3};
 
-use crate::samples;
+use crate::{samples, with_and_without_pillars};
 
 /// Walk in a straight line to `goal` (building space: x and z); returns the height reached.
 ///
@@ -248,6 +249,78 @@ fn one_can_walk_around_a_ring_and_through_its_passages() {
     }
 }
 
+/// Walk straight ahead from `from` to the same place on the other side of the house; returns where that
+/// ends.
+fn cross(building: &Building, from: Vec2) -> Vec3 {
+    let start = Vec3::new(from.x, 0.0, from.y);
+    let mut walker = Walker::new(building.bend.to_world(start));
+    let way = Vec3::Z * (float(building.depth()) * 0.5 - from.y).signum();
+    let way = building.bend.to_world(start + way) - walker.feet;
+    for _ in 0..600 {
+        let step = Vec2::new(way.x, way.z).normalize() * 0.04;
+        walker.walk(building, step, 1.0 / 60.0);
+    }
+
+    building.bend.to_local(walker.feet)
+}
+
+#[test]
+fn one_can_walk_below_a_house_on_pillars() {
+    let [building, closed] = with_and_without_pillars();
+    let [length, depth] = [building.length(), building.depth()].map(float);
+    let is_core = |x: i32| {
+        let reach = IBox::new([x - 4, x + 4], [8, 40], [0, building.depth()]);
+        let touching = building.index.touching(&reach);
+        touching.iter().any(|&i| {
+            let solid = building.solids[i as usize];
+            !solid.material.passable() && solid.bounds.intersect(&reach).is_some()
+        })
+    };
+
+    let mut ways = 0;
+    for x in (6..building.length() - 6).step_by(7) {
+        for from in [-40.0, depth + 40.0] {
+            let end = cross(&building, Vec2::new(float(x), from));
+            let is_through = (end.z - from).abs() > depth + 40.0;
+            assert_eq!(is_through, !is_core(x), "from {from} at {x}: {end}");
+            ways += i32::from(is_through);
+
+            // Doors stand open, so one may get into a flat, but no further.
+            let end = cross(&closed, Vec2::new(float(x), from));
+            let is_through = (end.z - from).abs() > depth + 40.0;
+            assert!(!is_through, "out on the other side at {x}: {end}");
+        }
+    }
+    assert!(ways > 120, "only {ways} ways through");
+
+    // In from both ends as well.
+    let mut walker = Walker::new(Vec3::ZERO);
+    walker.feet = building.bend.to_world(Vec3::new(-20.0, 0.0, 40.0));
+    let level = go(&mut walker, &building, Vec2::new(280.0, 40.0));
+    assert!((level - float(building.design.plinth)).abs() < 0.1);
+    let mut walker = Walker::new(building.bend.to_world(Vec3::new(length + 20.0, 0.0, 40.0)));
+    go(&mut walker, &building, Vec2::new(length - 280.0, 40.0));
+}
+
+#[test]
+fn pillars_stand_below_walls_and_carry_the_whole_house() {
+    let [building, _] = with_and_without_pillars();
+    let [low, high] = [0, 1].map(|s| building.design.plinth + s * building.design.storey_height);
+    let pillars = building.solids.iter().filter(|s| is_pillar(&building, s));
+    let pillars: Vec<_> = pillars.map(|s| s.bounds).collect();
+    assert!(pillars.len() >= 9 * 3, "only {} pillars", pillars.len());
+    for pillar in pillars {
+        assert_eq!([pillar.min.y, pillar.max.y], [low, high - 2]);
+        for z in pillar.min.z..pillar.max.z {
+            let mut cells = (pillar.min.x..pillar.max.x).map(|x| glam::IVec3::new(x, high + 2, z));
+            assert!(
+                cells.any(|p| building.is_opaque(p)),
+                "nothing on {pillar:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_ring_is_155_metres_across_with_entrances_in_its_yard() {
     let building = Building::generate(Spec::usual(Kind::RingHouse, 1));
@@ -287,7 +360,8 @@ fn walls_stop_someone_where_a_ring_closes() {
 
 #[test]
 fn walls_stop_a_visitor() {
-    for building in samples() {
+    // Between pillars there are none.
+    for building in samples().filter(|b| !b.design.is_on_pillars()) {
         let outside = building.bend.to_world(Vec3::new(44.0, 0.0, -30.0));
         let mut walker = Walker::new(outside);
         let into = building.bend.to_world(Vec3::new(44.0, 0.0, 60.0)) - outside;

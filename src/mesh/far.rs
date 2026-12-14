@@ -1,7 +1,8 @@
 //! A building as seen from far away: a plain box with a picture on every side.
 //!
 //! Its walls are flat where the real ones have balconies and bays, which from a few hundred metres
-//! away is less than a pixel.
+//! away is less than a pixel. Below a house on pillars one can look through, so there the box starts
+//! at the first storey, and everything that stands under it is a box of its own.
 
 use glam::{IVec3, Vec3};
 
@@ -10,8 +11,9 @@ use crate::building::Building;
 use crate::catalog::Roof;
 use crate::paint::{self, Rgba, Texel};
 use crate::solids::sheet::Sheet;
+use crate::solids::{Material, Opacity, Solid};
 use crate::thumbnail;
-use crate::units::{Dir, VOXEL, float, id, index};
+use crate::units::{Dir, IBox, VOXEL, float, id, index};
 
 /// Edge length of a texel, in units.
 const TEXEL: i32 = 8;
@@ -44,6 +46,26 @@ impl Atlas {
         first
     }
 
+    /// Add single texels, row by row. Returns the first row.
+    fn add_colours(&mut self, colours: impl Iterator<Item = [u8; 3]>) -> i32 {
+        let colours: Vec<_> = colours.collect();
+        let width = self.width;
+        let rows = (id(colours.len()).cast_signed() + width - 1) / width;
+
+        self.add([width * TEXEL, rows * TEXEL], |at| {
+            let [col, row] = at.map(|i| i / TEXEL);
+            let colour = colours.get(index(row * width + col));
+            colour.copied().unwrap_or_default()
+        })
+    }
+
+    /// The middle of the texel with that `number`, of those that start at row `first`.
+    fn middle(&self, first: i32, number: i32) -> [f32; 2] {
+        let [col, row] = [number % self.width, first + number / self.width].map(float);
+
+        [col + 0.5, row + 0.5]
+    }
+
     /// How many rows there are.
     fn height(&self) -> i32 {
         id(self.texels.len()).cast_signed() / (4 * self.width)
@@ -65,10 +87,20 @@ pub fn chunk(building: &Building) -> Chunk {
         texels: Vec::new(),
     };
     let mut far = Geometry::default();
+    let foot = if building.design.is_on_pillars() {
+        building.design.plinth + building.design.storey_height
+    } else {
+        0
+    };
+    let bounds = IBox::new([0, size.x], [foot, size.y], [0, size.z]);
     for dir in [Dir::ZNeg, Dir::ZPos, Dir::Up, Dir::XNeg, Dir::XPos] {
         if dir.axis() != 0 || !building.is_closed() {
-            add_side(&mut far, &mut atlas, building, (dir, size));
+            add_side(&mut far, &mut atlas, building, (dir, bounds));
         }
+    }
+    if foot > 0 {
+        let below = IBox::new([0, size.x], [0, foot], [0, size.z]);
+        add_boxes(&mut far, &mut atlas, building, &below);
     }
     add_sheets(&mut far, &mut atlas, building);
 
@@ -86,28 +118,75 @@ const fn texels(units: i32) -> i32 {
     (units + TEXEL - 1) / TEXEL
 }
 
-/// Add the side `dir` of a box of `size`, one rectangle per straight piece of the building.
-fn add_side(far: &mut Geometry, atlas: &mut Atlas, building: &Building, (dir, size): (Dir, IVec3)) {
+/// Add the side `dir` of the box `bounds`, one rectangle per straight piece of the building.
+fn add_side(
+    far: &mut Geometry,
+    atlas: &mut Atlas,
+    building: &Building,
+    (dir, bounds): (Dir, IBox),
+) {
     let axis = dir.axis();
     let [u, v] = dir.tangents();
-    let first = atlas.add([size[u], size[v]], |at| average(building, dir, at));
+    let foot = bounds.min[v];
+    let first = atlas.add([bounds.max[u], bounds.max[v] - foot], |[along, up]| {
+        average(building, dir, [along, foot + up])
+    });
     let mut lines = vec![0];
     if u == 0 {
         lines.extend(building.bend.kinks());
     }
-    lines.push(size[u]);
+    lines.push(bounds.max[u]);
 
     for piece in lines.windows(2) {
         let corners = [[0, 0], [1, 0], [1, 1], [0, 1]].map(|[a, b]| {
-            let at = [piece[a], [0, size[v]][b]];
+            let at = [piece[a], [foot, bounds.max[v]][b]];
             let mut corner = IVec3::ZERO;
-            corner[axis] = if dir.positive() { size[axis] } else { 0 };
+            corner[axis] = if dir.positive() { bounds.max[axis] } else { 0 };
             corner[u] = at[0];
             corner[v] = at[1];
-            (corner, at)
+            (corner, [at[0], at[1] - foot])
         });
         let x = if u == 0 { piece[0] } else { corners[0].0.x };
         add_quad(far, building, (dir, x), corners, first);
+    }
+}
+
+/// Add every box within `space` that one cannot see through, as far as it is in there, each side in a
+/// single colour. Not the stairs, which are behind walls.
+fn add_boxes(far: &mut Geometry, atlas: &mut Atlas, building: &Building, space: &IBox) {
+    let is_seen = |solid: &&Solid| {
+        solid.material.opacity() != Opacity::Cutout
+            && !matches!(solid.material, Material::Stair | Material::Leaf)
+    };
+    let solids = building.solids.iter().filter(is_seen);
+    let boxes = solids.filter_map(|solid| Some((solid, solid.bounds.intersect(space)?)));
+    let sides = boxes.flat_map(|(solid, bounds)| Dir::ALL.map(|dir| (solid, bounds, dir)));
+    // The edges of doors are too thin to be seen.
+    let sides = sides.filter(|(_, bounds, dir)| {
+        let [u, v] = dir.tangents();
+        bounds.size()[u].min(bounds.size()[v]) > 1
+    });
+    let sides: Vec<_> = sides.collect();
+    let first = atlas.add_colours(sides.iter().map(|(solid, bounds, dir)| {
+        let middle = (bounds.min + bounds.max) / 2;
+        colour_of(building, (solid, *dir), middle)
+    }));
+
+    for (i, (_, bounds, dir)) in (0..).zip(sides) {
+        let middle = atlas.middle(first, i);
+        let [u, v] = dir.tangents();
+        let corners = [[false, false], [true, false], [true, true], [false, true]].map(|[a, b]| {
+            let pick = |high: bool, axis: usize| if high { bounds.max } else { bounds.min }[axis];
+            let mut corner = IVec3::ZERO;
+            corner[dir.axis()] = pick(dir.positive(), dir.axis());
+            corner[u] = pick(a, u);
+            corner[v] = pick(b, v);
+            (building.bend.to_world(corner.as_vec3()), middle)
+        });
+        let normal = building
+            .bend
+            .normal_to_world(float(bounds.min.x), dir.step().as_vec3());
+        add(far, corners, normal, around(middle));
     }
 }
 
@@ -141,22 +220,19 @@ fn add_quad(
 fn add_sheets(far: &mut Geometry, atlas: &mut Atlas, building: &Building) {
     let outside = building.sheets.iter().filter(|s| !s.inside);
     let sheets: Vec<&Sheet> = outside.collect();
-    let rows = (id(sheets.len()).cast_signed() + atlas.width - 1) / atlas.width;
-    let width = atlas.width;
-    let first = atlas.add([width * TEXEL, rows * TEXEL], |at| {
-        let [col, row] = at.map(|i| i / TEXEL);
-        let sheet = sheets.get(index(row * width + col));
-        sheet.map_or([0; 3], |sheet| colour_of(building, sheet))
-    });
+    let first = atlas.add_colours(sheets.iter().map(|sheet| {
+        let bounds = sheet.solid.bounds;
+        let middle = (bounds.min + bounds.max) / 2;
+        colour_of(building, (&sheet.solid, Sheet::DIR), middle)
+    }));
 
     for (i, sheet) in (0..).zip(sheets) {
-        let [u, v] = [i % width, first + i / width].map(float);
-        let middle = [u + 0.5, v + 0.5];
+        let middle = atlas.middle(first, i);
         let vertices = sheet.corners.map(|c| (building.bend.to_world(c), middle));
         let normal = building
             .bend
             .normal_to_world(sheet.middle().x, sheet.normal);
-        add(far, vertices, normal, [u, v, u + 1.0, v + 1.0]);
+        add(far, vertices, normal, around(middle));
     }
 }
 
@@ -174,15 +250,19 @@ fn add(far: &mut Geometry, corners: [(Vec3, [f32; 2]); 4], normal: Vec3, area: [
     far.indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
 }
 
-/// The colour of a piece of roof, in its middle.
-fn colour_of(building: &Building, sheet: &Sheet) -> [u8; 3] {
-    let bounds = sheet.solid.bounds;
+/// The texel whose middle is at `middle`, from corner to corner.
+fn around([u, v]: [f32; 2]) -> [f32; 4] {
+    [u - 0.5, v - 0.5, u + 0.5, v + 0.5]
+}
+
+/// The colour of the side `dir` of a box at `cell`.
+fn colour_of(building: &Building, (solid, dir): (&Solid, Dir), cell: IVec3) -> [u8; 3] {
     let texel = Texel {
         building,
-        solid: &sheet.solid,
-        dir: Sheet::DIR,
+        solid,
+        dir,
         room: None,
-        cell: (bounds.min + bounds.max) / 2,
+        cell,
         size: VOXEL,
         part: None,
     };
@@ -211,10 +291,43 @@ mod tests {
     use super::*;
     use crate::spec::{Kind, Spec};
 
+    /// Whether a side of `far` that looks at the street or away from it covers the place `p`.
+    fn is_covered(far: &Geometry, p: Vec3) -> bool {
+        far.vertices.as_chunks::<4>().0.iter().any(|side| {
+            let corners = side.map(|v| v.position);
+            let low = corners.into_iter().fold(Vec3::MAX, Vec3::min);
+            let high = corners.into_iter().fold(Vec3::MIN, Vec3::max);
+
+            side[0].normal.z.abs() > 0.9
+                && p.truncate().cmpge(low.truncate()).all()
+                && p.truncate().cmple(high.truncate()).all()
+        })
+    }
+
+    #[test]
+    fn one_can_look_between_pillars_from_afar() {
+        for (seed, is_open) in [(17, true), (3, false)] {
+            let building = Building::generate(Spec::usual(Kind::HdbSlab, seed));
+            let far = chunk(&building).solid;
+            let covered = |x: i32, y: i32| {
+                let p = IVec3::new(x, y, 0).as_vec3();
+                is_covered(&far, building.bend.to_world(p))
+            };
+
+            assert_eq!(building.design.is_on_pillars(), is_open);
+            assert_eq!(covered(50, 25), !is_open, "below the slab");
+            assert!(covered(97, 25), "a pillar, or a wall");
+            assert!(covered(315, 25), "the stairs");
+            assert!(covered(50, 60), "the first storey");
+        }
+    }
+
     #[test]
     fn it_covers_the_building() {
-        for kind in Kind::ALL {
-            let building = Building::generate(Spec::usual(kind, 17));
+        // Of the slab also one without pillars.
+        let seeds = Kind::ALL.map(|kind| (kind, 17)).into_iter();
+        for (kind, seed) in seeds.chain([(Kind::HdbSlab, 3)]) {
+            let building = Building::generate(Spec::usual(kind, seed));
             let far = chunk(&building);
             let high = far.solid.vertices.iter().map(|v| v.position.y);
             let high = high.fold(0.0, f32::max);
