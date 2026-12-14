@@ -26,7 +26,6 @@ use crate::noise;
 use crate::paint::Texel;
 use crate::paint::finish::is_painted;
 use crate::paint::part::{self, Part};
-use crate::solids::Opacity;
 use crate::solids::sheet::Sheet;
 use crate::spec::Look;
 use crate::units::{IBox, cell, id};
@@ -389,7 +388,7 @@ fn add_face(key: &mut Key, (building, look): (&Building, Look), face: &Face, ori
     }
 }
 
-/// What may darken `face`: the corners of all opaque boxes near it, as far as they are near.
+/// What may darken `face`: the corners of all boxes near it that do so, as far as they are near.
 fn around(building: &Building, face: &Face, look: Look) -> Vec<[IVec3; 2]> {
     let own = space(face);
     let (reach, above) = match look {
@@ -411,7 +410,7 @@ fn around(building: &Building, face: &Face, look: Look) -> Vec<[IVec3; 2]> {
     };
     let touching = building.index.touching(&near).into_iter();
     let solids = touching.map(|solid| &building.solids[solid as usize]);
-    let opaque = solids.filter(|s| s.material.opacity() == Opacity::Opaque);
+    let opaque = solids.filter(|s| s.material.darkens());
     let common = opaque.filter_map(|s| s.bounds.intersect(&near));
     let ground = (!ground.is_empty()).then_some(ground);
     let corners = common.chain(ground).map(|b| [b.min, b.max]);

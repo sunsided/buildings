@@ -157,8 +157,15 @@ fn assert_same(one: &Chunk, other: &Chunk, kind: Kind) {
 /// The point of it all: the tenth building needs hardly anything new.
 #[test]
 fn buildings_of_a_type_share_parts() {
-    for kind in [Kind::Khrushchyovka, Kind::P44, Kind::Danchi] {
-        let mut kit = Kit::new(Look::Painted);
+    for (kind, look) in [
+        (Kind::Khrushchyovka, Look::Painted),
+        (Kind::P44, Look::Painted),
+        (Kind::Danchi, Look::Painted),
+        // Its laundry hangs differently at every window.
+        (Kind::HdbSlab, Look::Painted),
+        (Kind::HdbSlab, Look::Detailed),
+    ] {
+        let mut kit = Kit::new(look);
         let new = (1..=10).map(|seed| {
             let building = Building::generate(Spec::usual(kind, seed));
             let (copies, new) = kit.assemble(&building);
@@ -166,6 +173,9 @@ fn buildings_of_a_type_share_parts() {
         });
         let (copies, new) = new.last().unwrap_or_default();
 
-        assert!(new * 10 < copies, "{kind:?}: {new} new of {copies}");
+        assert!(
+            new * 10 < copies,
+            "{kind:?} {look:?}: {new} new of {copies}"
+        );
     }
 }
