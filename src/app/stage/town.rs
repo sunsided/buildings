@@ -559,8 +559,8 @@ impl Town {
         Mat4::from_translation(Vec3::new(corner.x, 0.0, corner.y))
     }
 
-    /// Draw all houses in view or whose shadow may be, which is within `focus`, a point and the radius
-    /// around it. Without the home if it `has_rooms`. `adapted` is how used to the light indoors the
+    /// Draw all houses in view or whose shadow may be, with the sun or moon `toward` there. Without the
+    /// home if it `has_rooms`. `adapted` is how used to the light indoors the
     /// eye is.
     ///
     /// shortcut: hands every copy to the painter each frame; keep them on the GPU once the number of
@@ -569,17 +569,18 @@ impl Town {
         &self,
         painter: &mut Painter<'_>,
         (eye, frustum): (Vec3, &Frustum),
-        focus: (Vec3, f32),
+        toward: Vec3,
         (has_rooms, adapted): (bool, f32),
     ) {
         let houses: Vec<_> = self.standing(eye, has_rooms).collect();
         let bodies = bodies(&houses, eye);
         let is_seen = |bounds| frustum.sees(bounds) && !is_hidden(bounds, &bodies, eye);
+        // Also true for all in view.
+        let is_shading = |bounds| frustum.sees(with_shadow(bounds, toward));
         let (mut drawn, mut copies) = (0, 0);
         for house in houses.iter().filter(|h| !h.is_open) {
             let is_house_seen = is_seen(house.bounds);
-            let casts_shadow = is_close(house.bounds, focus);
-            if !is_house_seen && !casts_shadow {
+            if !is_shading(house.bounds) {
                 continue;
             }
 
@@ -589,7 +590,7 @@ impl Town {
             let is_mixed = house.model.outlines.len() > 1 && house.distance < NEAR;
             for (i, (outline, distance)) in house.blocks(eye).enumerate() {
                 let is_seen = is_house_seen && (!is_mixed || is_seen(outline.bounds));
-                if !is_seen && !casts_shadow {
+                if !is_shading(outline.bounds) {
                     continue;
                 }
 
@@ -821,10 +822,12 @@ fn flat_distance([low, high]: Bounds, eye: Vec3) -> f32 {
     flat(eye).clamp(flat(low), flat(high)).distance(flat(eye))
 }
 
-/// Whether a house is close enough to `focus`, a point and the radius of what is shown around it, to
-/// cast a shadow there.
-fn is_close(bounds: Bounds, (middle, radius): (Vec3, f32)) -> bool {
-    flat_distance(bounds, middle) < radius
+/// The box around a house within `bounds` and its shadow, down to the ground. The sun or moon is
+/// `toward` there.
+fn with_shadow([low, high]: Bounds, toward: Vec3) -> Bounds {
+    let off = toward * (-high.y.max(0.0) / toward.y);
+
+    [low.min(low + off), high.max(high + off)]
 }
 
 /// Where the pattern of the ground starts on a block: it goes on from one to the next, and only
@@ -927,6 +930,20 @@ mod tests {
         let house = (place, hidden::placed(bounds, &place), distance);
 
         blocks(&outlines, house, EYE).collect()
+    }
+
+    #[test]
+    fn shadows_fall_away_from_the_sun() {
+        let house = [Vec3::new(-5.0, -2.0, 10.0), Vec3::new(5.0, 20.0, 30.0)];
+        let sun = Vec3::new(2.0, 1.0, 0.0).normalize();
+
+        // Twice as long as the house is high, and that is all.
+        let [low, high] = with_shadow(house, sun);
+        assert!(
+            (low - Vec3::new(-45.0, -22.0, 10.0)).length() < 1e-3,
+            "{low}"
+        );
+        assert_eq!(high, house[1]);
     }
 
     /// Someone on the street.

@@ -1,6 +1,8 @@
 //! Looking: circling a building, or through the eyes of someone walking.
 
-use game_toolkit::prelude::{Camera3D, Context, Key, MouseButton};
+use game_toolkit::prelude::{
+    Camera3D, Context, DirectionalShadow, Key, MAX_DIRECTIONAL_SHADOWS, MouseButton,
+};
 use glam::{Vec2, Vec3};
 
 use super::options::Options;
@@ -18,6 +20,15 @@ const CIRCLING: f32 = 42.0;
 const WALK: f32 = 1.9;
 /// Running speed, in metres per second.
 const RUN: f32 = 5.0;
+
+/// The radius of the finest area with shadows around someone on foot, in metres. A texel of its map is
+/// 1.4 cm wide.
+const FINEST: f32 = 14.0;
+/// The same while circling, as a share of the distance: about what is in view there, so a texel is
+/// about a pixel.
+const FINEST_CIRCLING: f32 = 0.8;
+/// How many times as large as the one before it an area with shadows is at most.
+const COARSER: f32 = 4.0;
 
 /// Where one looks from.
 pub(super) struct View {
@@ -166,40 +177,25 @@ impl View {
         self.extent = extent(building);
     }
 
-    /// The middle and radius, in metres, of the part with shadows. Beyond it the sun shines through
-    /// everything, so it holds the whole building wherever one stands, unless that is too long or
-    /// `in_city`, where others stand next to it.
+    /// The areas with shadows, the finest first. Those are around what one looks at, and the last one
+    /// holds the whole building wherever one stands, or all one can see if one is `in_city`.
     ///
-    /// In the rooms of `building` it is far smaller: shadows begin a few texels of their map behind
-    /// what casts them, so in a coarse one light from upstairs comes through the ceilings. It then
-    /// lies `toward` the sun, from where others still cast shadows through the windows.
-    ///
-    /// shortcut: far things outside have no shadows then, until there are cascaded maps.
-    pub fn focus(
-        &self,
-        weather: &Conditions,
-        toward: Vec3,
-        building: &Building,
-        in_city: bool,
-    ) -> (Vec3, f32) {
-        /// The radius around someone indoors, in metres.
-        const INDOORS: f32 = 40.0;
-        let feet = self.walker.feet;
-        if self.walking && building.is_indoors(building.bend.to_local(feet)) {
-            return (feet + toward * INDOORS * 0.5, INDOORS);
-        }
-
-        let crisp = weather.crisp();
-        let (middle, radius) = shadows(self.extent, weather.sun_height());
-        let radius = if in_city { VIEW } else { radius };
-        if radius <= crisp {
-            (middle, radius)
-        } else if self.walking {
-            (feet, crisp)
+    /// On foot they always have the same sizes, indoors as well. So shadows neither change nor crawl
+    /// on the way.
+    pub fn shadow_areas(&self, weather: &Conditions, in_city: bool) -> Vec<DirectionalShadow> {
+        let middle = self.middle();
+        let finest = if self.walking {
+            FINEST
         } else {
-            let radius = self.orbit.distance.clamp(crisp, radius);
-            (self.orbit.centre, radius)
-        }
+            (self.orbit.distance * FINEST_CIRCLING).max(FINEST)
+        };
+        let largest = if in_city {
+            area(middle, VIEW)
+        } else {
+            shadows(self.extent, weather.sun_height())
+        };
+
+        nested(middle, finest, largest)
     }
 
     /// Move by mouse and keyboard.
@@ -385,11 +381,34 @@ fn extent(building: &Building) -> Vec2 {
     Vec2::new(reach, height)
 }
 
-/// The middle and radius, in metres, of what holds a building of that [`extent`] and its shadow on the
+/// The area with shadows within `radius` metres of `middle`.
+const fn area(middle: Vec3, radius: f32) -> DirectionalShadow {
+    DirectionalShadow {
+        center: middle.to_array(),
+        radius,
+    }
+}
+
+/// Areas around `middle`, from `finest` metres on, each as many times larger than the one before as the
+/// next, and then the `largest`. Only that one if it is no larger than `finest`.
+fn nested(middle: Vec3, finest: f32, largest: DirectionalShadow) -> Vec<DirectionalShadow> {
+    let range = (largest.radius / finest).max(1.0);
+    let most = i32::try_from(MAX_DIRECTIONAL_SHADOWS - 1).unwrap_or(0);
+    let is_enough = |count: &i32| COARSER.powi(*count) >= range;
+    let count = (0..most).find(is_enough).unwrap_or(most);
+    let finer = (0..count).map(|i| finest * range.powf(float(i) / float(count)));
+
+    finer
+        .map(|radius| area(middle, radius))
+        .chain([largest])
+        .collect()
+}
+
+/// The area that holds a building of that [`extent`] and its shadow on the
 /// ground, whatever side the light comes from. `sun` is the height of the sun or moon, relative to its
 /// distance in plan. The middle lies below the ground, as the shadow reaches further than the
 /// building.
-fn shadows(extent: Vec2, sun: f32) -> (Vec3, f32) {
+fn shadows(extent: Vec2, sun: f32) -> DirectionalShadow {
     let [reach, height] = extent.to_array();
     let light = Vec2::new(1.0, sun).normalize();
     // Along the light from the top of the building, and to the end of its shadow.
@@ -399,7 +418,7 @@ fn shadows(extent: Vec2, sun: f32) -> (Vec3, f32) {
     let along = reach.mul_add(light.x, height * above.max(below));
     let across = reach.mul_add(light.y, height * 1.5 * light.x);
 
-    (Vec3::Y * height * -0.5, reach.max(along).max(across))
+    area(Vec3::Y * height * -0.5, reach.max(along).max(across))
 }
 
 /// Someone in front of a street door near the middle, or of the middle if there is none on this side.
@@ -429,27 +448,43 @@ mod tests {
     use super::*;
     use crate::spec::{Kind, Spec};
 
-    /// Whether `p` is in the shadow map for light from `sun` around `middle`.
-    fn is_mapped(p: Vec3, sun: Vec3, (middle, radius): (Vec3, f32)) -> bool {
+    /// Whether `p` is in the map of `area` for light from `sun`.
+    fn is_mapped(p: Vec3, sun: Vec3, area: &DirectionalShadow) -> bool {
         let side = sun.cross(Vec3::Y).normalize();
         let axes = [sun, side, side.cross(sun)];
+        let off = p - Vec3::from(area.center);
 
         axes.iter()
-            .all(|axis| (p - middle).dot(*axis).abs() <= radius + 0.01)
+            .all(|axis| off.dot(*axis).abs() <= area.radius + 0.01)
+    }
+
+    /// The options to walk at a place, in building units.
+    fn walking_at(at: [f32; 3]) -> Options {
+        Options {
+            walking: true,
+            at: Some(at),
+            ..Options::default()
+        }
     }
 
     #[test]
     fn whole_buildings_and_their_shadows_are_mapped() {
-        for kind in Kind::ALL {
-            let building = Building::generate(Spec::usual(kind, 17));
+        let usual = Kind::ALL.map(|kind| Spec::usual(kind, 17));
+        let longest = Kind::ALL.map(|kind| Spec {
+            sections: *kind.sections().end(),
+            ..Spec::usual(kind, 17)
+        });
+        for spec in usual.into_iter().chain(longest) {
+            let building = Building::generate(spec);
+            // From one end, the other one is the furthest.
+            let view = View::new(&walking_at([0.0, 0.0, -200.0]), &building);
             let skies = Weather::ALL
                 .into_iter()
                 .flat_map(|w| Time::ALL.map(|time| w.at(time)));
             for (weather, turn) in skies.flat_map(|w| [0.0, 0.2, 0.62].map(|t| (w.clone(), t))) {
-                let area = shadows(extent(&building), weather.sun_height());
-                assert!(area.1 <= weather.crisp(), "{kind:?}: {area:?}");
-                let light = weather.lights(turn, area, None).directional;
-                let sun = light.map_or(Vec3::Y, |l| Vec3::from(l.direction).normalize());
+                let areas = view.shadow_areas(&weather, false);
+                let largest = areas.last().expect("there always is one");
+                let sun = weather.toward(turn);
                 let corners = building.blocks().flat_map(|(_, block)| {
                     let corners = block.solids.iter().flat_map(|s| s.bounds.corners());
                     corners.map(|corner| block.bend.to_world(corner))
@@ -457,10 +492,42 @@ mod tests {
                 for p in corners {
                     let shadow = p - sun * (p.y / sun.y);
 
-                    assert!(is_mapped(p, sun, area), "{kind:?}: {p} of {area:?}");
-                    assert!(is_mapped(shadow, sun, area), "{kind:?}: shadow of {p}");
+                    assert!(is_mapped(p, sun, largest), "{spec:?}: {p} of {largest:?}");
+                    assert!(is_mapped(shadow, sun, largest), "{spec:?}: shadow of {p}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn areas_with_shadows_grow_in_even_steps() {
+        for largest in [5.0, 14.0, 60.0, 150.0, 330.0, VIEW] {
+            let areas = nested(Vec3::X, FINEST, area(Vec3::ZERO, largest));
+            assert!(areas.len() <= MAX_DIRECTIONAL_SHADOWS);
+            assert!(areas[0].radius <= FINEST.max(largest));
+            assert_eq!(areas.last().map(|a| a.radius), Some(largest));
+
+            for pair in areas.windows(2) {
+                let step = pair[1].radius / pair[0].radius;
+                assert!((1.0..=COARSER).contains(&step), "{step} up to {largest}");
+            }
+        }
+    }
+
+    /// Their maps move in steps of their texels, which must be the same ones.
+    #[test]
+    fn walking_does_not_resize_areas_with_shadows() {
+        let building = Building::generate(Spec::usual(Kind::Falowiec, 17));
+        let weather = Weather::default().at(Time::default());
+        for in_city in [false, true] {
+            let mut radii = [[0.0, 0.0, -200.0], [40.0, 20.0, 60.0], [4000.0, 0.0, 900.0]]
+                .map(|at| View::new(&walking_at(at), &building))
+                .map(|view| view.shadow_areas(&weather, in_city))
+                .map(|areas| areas.iter().map(|a| a.radius).collect::<Vec<_>>())
+                .into_iter();
+            let first = radii.next();
+
+            assert!(radii.all(|other| Some(other) == first));
         }
     }
 

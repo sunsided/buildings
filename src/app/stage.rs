@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use game_toolkit::prelude::{
-    Camera as _, Camera3D, Graphics, MaterialDesc, MaterialId, MeshId, MeshInstance, MeshVertex,
-    Painter, PointLight, TextureId, transform,
+    Camera as _, Camera3D, Graphics, MaterialId, MeshId, MeshInstance, MeshVertex, Painter,
+    PointLight, TextureId, transform,
 };
 use glam::{Mat4, Vec3, Vec4};
 
@@ -163,7 +163,7 @@ impl Stage {
             adapted: 0.0,
             pixels: Materials::pixels(gfx),
             detailed: None,
-            blind: gfx.create_material(&MaterialDesc::new("blind", materials::BLIND)),
+            blind: gfx.create_material(&materials::still("blind", materials::BLIND)),
             town: None,
             far: None,
             parts: Vec::new(),
@@ -222,7 +222,7 @@ impl Stage {
             Look::Painted
         };
         let far = *self.far.get_or_insert_with(|| {
-            let far = MaterialDesc::new("far", materials::FAR).with_texture();
+            let far = materials::still("far", materials::FAR).with_texture();
             gfx.create_material(&far)
         });
 
@@ -463,15 +463,9 @@ impl Stage {
         self.adapted += (goal - self.adapted) * (1.0 - (-dt / DELAY).exp());
     }
 
-    /// Draw everything in view. The land fades completely within `horizon` metres. Shadows are cast
-    /// within `focus`, a point and the radius around it.
-    pub fn draw(
-        &self,
-        painter: &mut Painter<'_>,
-        camera: &Camera3D,
-        horizon: f32,
-        focus: (Vec3, f32),
-    ) {
+    /// Draw everything in view. The land fades completely within `horizon` metres. The sun or
+    /// moon is `toward` there.
+    pub fn draw(&self, painter: &mut Painter<'_>, camera: &Camera3D, horizon: f32, toward: Vec3) {
         let eye = camera.eye;
         let frustum = Frustum::new(Mat4::from_cols_array_2d(&camera.view_proj()));
         let growing = self.coming.iter().filter(|_| self.rising);
@@ -491,7 +485,7 @@ impl Stage {
         let place = MeshInstance::new(transform::identity(), [adapted, 1.0, house, 1.0]);
         if let Some(town) = &self.town {
             let view = (eye.into(), &frustum);
-            town.draw(painter, view, focus, (has_rooms, adapted));
+            town.draw(painter, view, toward, (has_rooms, adapted));
             let horizon = horizon.min(VIEW);
             town.draw_land(painter, view, (materials.ground, horizon), adapted);
         }
