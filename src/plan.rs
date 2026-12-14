@@ -41,6 +41,8 @@ pub enum RoomKind {
     Tower,
     /// The space between the pillars of a house that stands on them, open on all sides.
     Undercroft,
+    /// A part of the landing beside the stairwell, shared by the flats around it.
+    Landing,
 }
 
 impl RoomKind {
@@ -61,6 +63,7 @@ impl RoomKind {
                 | Self::Passage
                 | Self::Tower
                 | Self::Undercroft
+                | Self::Landing
         )
     }
 }
@@ -302,7 +305,10 @@ fn door_rank(plan: &SectionPlan, from: char, to: char) -> Option<u8> {
     let (from_flat, from_kind) = plan.room(from);
     let (to_flat, to_kind) = plan.room(to);
     match from_kind {
-        RoomKind::Stair => matches!(to_kind, RoomKind::Hall | RoomKind::Lift).then_some(0),
+        RoomKind::Stair => {
+            matches!(to_kind, RoomKind::Hall | RoomKind::Lift | RoomKind::Landing).then_some(0)
+        }
+        RoomKind::Landing => (to_kind == RoomKind::Hall).then_some(0),
         _ if from_flat != to_flat || !from_kind.leads_on() => None,
         RoomKind::Hall => Some(1),
         // Only where there is no other way.

@@ -16,6 +16,7 @@ mod kyiv;
 mod layouts;
 mod regional;
 mod soviet;
+mod ulaanbaatar;
 
 /// What covers the outer walls.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -166,6 +167,7 @@ impl Design {
             Kind::Danchi => asia::danchi(),
             Kind::BeijingType2 => asia::beijing_type2(),
             Kind::HdbSlab => asia::hdb_slab(spec.seed),
+            Kind::Ugsarmal => ulaanbaatar::ugsarmal(),
         }
     }
 

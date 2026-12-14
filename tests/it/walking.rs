@@ -132,7 +132,7 @@ fn doors_to(building: &Building, kind: RoomKind, level: f32) -> impl Iterator<It
     let length = building.design.section.length();
     building.doors.iter().filter(move |d| {
         let mut rooms = d.rooms.iter().flatten();
-        let is_outer = d.rooms.contains(&None) || rooms.clone().any(|&r| is_stair(building, r));
+        let is_outer = d.rooms.contains(&None) || rooms.clone().any(|&r| is_shared(building, r));
         rooms.any(|&r| building.rooms[r as usize].kind == kind)
             && is_outer
             && d.bounds.min.x < length
@@ -140,9 +140,12 @@ fn doors_to(building: &Building, kind: RoomKind, level: f32) -> impl Iterator<It
     })
 }
 
-/// Whether the room is a stairwell.
-fn is_stair(building: &Building, room: u32) -> bool {
-    building.rooms[room as usize].kind == RoomKind::Stair
+/// Whether the room is a stairwell or a lobby beside its landing.
+fn is_shared(building: &Building, room: u32) -> bool {
+    matches!(
+        building.rooms[room as usize].kind,
+        RoomKind::Stair | RoomKind::Landing
+    )
 }
 
 /// From the landing at `level`, go through `door`; returns the height reached.
@@ -160,17 +163,40 @@ fn enter(building: &Building, guest: &mut Walker, door: &Door) -> f32 {
     go(guest, building, way + (way - turn).normalize() * 8.0)
 }
 
+/// The door at `level` from the stairwell to the lobby that `door` leads from, if it does.
+fn door_to_lobby<'a>(building: &'a Building, door: &Door, level: f32) -> Option<&'a Door> {
+    let is_open = |d: &Door| d.rooms.iter().flatten().all(|&r| is_shared(building, r));
+    let mut lobbies = doors_to(building, RoomKind::Landing, level).filter(|d| is_open(d));
+
+    lobbies.find(|d| {
+        d.rooms
+            .iter()
+            .any(|&r| is_lobby(building, r) && door.rooms.contains(&r))
+    })
+}
+
+/// Whether the room is a lobby beside a landing.
+fn is_lobby(building: &Building, room: Option<u32>) -> bool {
+    room.is_some_and(|r| building.rooms[r as usize].kind == RoomKind::Landing)
+}
+
 /// From the landing at `level`, enter every flat there and come back.
 fn visit_flats(building: &Building, walker: Walker, level: f32) {
     let mut visited = 0;
     for door in doors_to(building, RoomKind::Hall, level) {
-        let reached = enter(building, &mut walker.clone(), door);
+        let mut guest = walker;
+        if let Some(lobby) = door_to_lobby(building, door, level) {
+            enter(building, &mut guest, lobby);
+        }
+        let reached = enter(building, &mut guest, door);
 
         assert!((reached - level).abs() < 0.1, "fell to {reached}");
         visited += 1;
     }
 
-    assert!(visited >= 2, "only {visited} flats on the landing");
+    let plan = &building.design.section;
+    let flats = plan.legend.iter().map(|(_, flat, _)| *flat).max();
+    assert_eq!(Some(visited), flats, "{:?}", building.spec);
 }
 
 /// From the landing at `level`, enter every flat along the gallery.

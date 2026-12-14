@@ -339,7 +339,7 @@ pub(super) fn chooser(
 }
 
 /// Height of an entry of a [`register`].
-const ENTRY: f32 = 30.0;
+const ENTRY: f32 = 28.0;
 /// Height of a heading in it.
 const HEADING: f32 = 34.0;
 /// Space around its contents.

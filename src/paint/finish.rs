@@ -354,11 +354,14 @@ fn room(t: &Texel) -> Finish {
                 .accents(ENAMELS[3], CHALK)
                 .endless()
         }
+        (Dir::Up, RoomKind::Landing) => Finish::new(t, Pattern::Stair, CONCRETE).endless(),
         (Dir::Up, _) => Finish::new(t, Pattern::Linoleum, WOOD).endless(),
         (Dir::Down, _) | (_, RoomKind::Tower) => Finish::new(t, Pattern::Ceiling, CHALK).endless(),
-        (_, RoomKind::Stair) => Finish::new(t, Pattern::OilPaint, inside::stair_paint(t))
-            .accents(ENAMELS[3], CHALK)
-            .above(inside::stair_level(t)),
+        (_, RoomKind::Stair | RoomKind::Landing) => {
+            Finish::new(t, Pattern::OilPaint, inside::stair_paint(t))
+                .accents(ENAMELS[3], CHALK)
+                .above(inside::stair_level(t))
+        }
         (_, RoomKind::Bath) => Finish::new(t, Pattern::Tiles, taste(81))
             .accents(CHALK, CHALK)
             .details([u8::MAX, 0])
