@@ -43,6 +43,15 @@ pub enum Pane {
     Whole = 7,
 }
 
+/// The width from which a window has three casements, in units.
+const THREE: i32 = 24;
+/// From the top of a window down to the bar below its airing pane, in units.
+const AIRING: i32 = 9;
+/// Height of the wooden panel of a balcony door, in units. Above it is a bar of two units.
+const PANEL: i32 = 12;
+/// Between which heights the street door has its small windows, in units.
+const LIGHT: [i32; 2] = [22, 28];
+
 impl Pane {
     /// That of the side `dir` of `solid`, if it has one.
     #[must_use]
@@ -77,7 +86,7 @@ pub(super) fn window(t: &Texel) -> Rgba {
     let [parts, vent] = [parts, vent].map(i32::from);
     let part = width / parts;
     let mullion = (1..parts).any(|i| t.hits(along, i * part) || t.hits(along, i * part - 1));
-    let transom = !stairwell && along / part == vent && t.hits(up, height - 9);
+    let transom = !stairwell && along / part == vent && t.hits(up, height - AIRING);
     if is_border(t) || mullion || transom {
         return frame(t, if up < 2 { 1.6 } else { 3.2 }).into();
     }
@@ -98,7 +107,7 @@ pub(super) fn casements(t: &Texel) -> (u8, u8) {
 
 /// How many casements a window of that `width` has.
 const fn parts(width: i32) -> u8 {
-    if width >= 24 { 3 } else { 2 }
+    if width >= THREE { 3 } else { 2 }
 }
 
 /// Which of `parts` casements has the airing pane.
@@ -129,8 +138,8 @@ pub(super) fn balcony_door(t: &Texel) -> Rgba {
         return frame(t, 2.0).into();
     };
     let [width, height] = t.extent();
-    let panel = up < 12;
-    if is_border(t) || t.hits(up, 12) || t.hits(up, 13) {
+    let panel = up < PANEL;
+    if is_border(t) || t.hits(up, PANEL) || t.hits(up, PANEL + 1) {
         return frame(t, 3.0).into();
     }
     if panel {
@@ -149,7 +158,7 @@ pub(super) fn street_door(t: &Texel) -> Rgba {
     let half = width / 2;
     let in_leaf = along.rem_euclid(half);
     let seam = t.hits(along, half) || is_border(t);
-    let light = (22..28).contains(&up) && (2..half - 2).contains(&in_leaf);
+    let light = (LIGHT[0]..LIGHT[1]).contains(&up) && (2..half - 2).contains(&in_leaf);
     let handle = t.hits(up, 15) && (half - 3..half - 1).contains(&along);
     let color = if handle {
         palette::METAL.at(3.5)
@@ -333,4 +342,31 @@ fn reflection(t: &Texel, [along, up]: [i32; 2], height: i32) -> Rgb {
     };
 
     SHADES[(high + shine).min(3)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shader_knows_the_panes() {
+        let shader = include_str!("../app/surface.wgsl");
+        let [whole, street, balcony] =
+            [Pane::Whole, Pane::StreetDoor, Pane::BalconyDoor].map(|p| p as u8);
+        let glass = PANEL + 2;
+        let [low, high] = LIGHT;
+        for line in [
+            format!("if pane < 1 || pane == {whole} {{"),
+            format!("if pane == {street} {{"),
+            format!("return p.y >= {low}.0 && p.y < {high}.0 && x >= 2.0"),
+            format!("if pane == {balcony} {{\n        return p.y >= {glass}.0;"),
+            format!("select(2.0, 3.0, size.x >= {THREE}.0)"),
+            format!("select(1.0, 2.0, size.x >= {THREE}.0)"),
+            format!("p.y == size.y - {AIRING}.0;"),
+        ] {
+            assert!(shader.contains(&line), "{line}");
+        }
+        let casements = [Pane::First, Pane::Second, Pane::Third].map(|p| p as u8);
+        assert_eq!(casements, [1, 2, 3], "`pane - 1` is the casement");
+    }
 }

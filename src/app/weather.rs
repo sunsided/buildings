@@ -223,3 +223,47 @@ impl Conditions {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The shaders take it for night if less blue light than this comes from the sky.
+    const DARK: f32 = 0.15;
+
+    #[test]
+    fn shaders_see_night_when_lanterns_are_on() {
+        for weather in Weather::ALL {
+            for time in Time::ALL {
+                let conditions = weather.at(time);
+                let blue = conditions.sky_color.b;
+                let light = ((blue + 0.055) / 1.055).powf(2.4) * conditions.sky;
+
+                assert_eq!(
+                    light < DARK,
+                    conditions.has_lanterns,
+                    "{weather:?} {time:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn shaders_agree_on_night() {
+        for shader in [
+            include_str!("night.wgsl"),
+            include_str!("lamps.wgsl"),
+            include_str!("halo.wgsl"),
+            include_str!("glow.wgsl"),
+            include_str!("insects.wgsl"),
+            include_str!("lantern.wgsl"),
+        ] {
+            let comparisons = ["<", ">="].map(|sign| format!("scene.ambient.b {sign} {DARK}"));
+            let count = |text: &String| shader.matches(text.as_str()).count();
+            let known: usize = comparisons.iter().map(count).sum();
+
+            assert!(known > 0);
+            assert_eq!(known, shader.matches("scene.ambient.b").count(), "{shader}");
+        }
+    }
+}

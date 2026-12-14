@@ -5,6 +5,8 @@
 // The length of a dot of the number, in metres, and the dots of the whole front.
 const DOT: f32 = 0.034;
 const DOTS: vec2<f32> = vec2<f32>(18.0, 9.0);
+// How far the front is from the wall, in metres.
+const DEPTH: f32 = 0.07;
 
 @vertex
 fn vs_main(in: MeshVertexIn) -> VsOut {
@@ -51,7 +53,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let blur = max(length(dpdx(p)), length(dpdy(p)));
     if pattern(in.clip.xy) >= in.params.x { discard; }
 
-    let is_front = in.data.w < -0.069;
+    let is_front = in.data.w < 0.001 - DEPTH;
     // Too far away to tell one dot from another.
     let far = smoothstep(0.8, 1.6, blur);
     let ink = select(0.0, mix(f32(is_painted(p, u32(in.params.y + 0.5))), 0.35, far), is_front);
