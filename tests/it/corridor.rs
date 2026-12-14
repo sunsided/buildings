@@ -5,11 +5,13 @@ use std::collections::BTreeSet;
 use buildings::building::{Building, Room};
 use buildings::catalog::Design;
 use buildings::lamps;
+use buildings::mesh::Zone;
+use buildings::mesh::bake::{Chunk, Vertex};
 use buildings::paint::Pane;
 use buildings::plan::{OUTER, RoomKind, SectionPlan};
 use buildings::solids::Material;
-use buildings::spec::{Kind, Spec};
-use buildings::units::{Dir, float};
+use buildings::spec::{Kind, Look, Spec};
+use buildings::units::{Dir, cell, float};
 use buildings::walk::Walker;
 use glam::{Vec2, Vec3};
 
@@ -122,4 +124,38 @@ fn a_corridor_has_a_bare_window_at_both_ends_and_one_lamp() {
     }
 
     assert_eq!(lamps_of_storeys.len(), (0..storeys).count());
+}
+
+/// Each section lights its part of the corridor alone, so they have to agree about the line between them.
+#[test]
+fn a_corridor_is_dim_and_has_no_seams_between_sections() {
+    let building = house(3);
+    let storey = 2;
+    let space = corridor(&building, storey)[0].1.volumes[0];
+    // Where the floor changes hands, beside both walls.
+    let places = [space.min.z + 2, space.max.z].map(|z| {
+        let place = Vec3::new(
+            float(building.design.section.length()),
+            float(space.min.y),
+            float(z),
+        );
+        building.bend.to_world(place)
+    });
+    let lights = [0, 1].map(|section| {
+        let chunk = Chunk::new(&building, Zone::Flats { section, storey }, Look::Detailed);
+        let is_floor = |v: &&Vertex| v.normal.y > 0.9;
+        places.map(|place| {
+            let floor = chunk.solid.vertices.iter().filter(is_floor);
+            let mut corners = floor.filter(|v| v.position.distance(place) < 0.001);
+            let corner = corners.next().expect("the floor ends there");
+            let [x, y] = corner.texel.map(|t| cell(t).cast_unsigned());
+
+            chunk.texels[(y * chunk.size[0] + x) as usize * 4]
+        })
+    });
+
+    for (before, after) in lights[0].into_iter().zip(lights[1]) {
+        assert!(before.abs_diff(after) <= 1, "{before} next to {after}");
+        assert!((20..160).contains(&before), "{before}");
+    }
 }

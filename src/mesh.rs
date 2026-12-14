@@ -8,6 +8,8 @@
 //!   voxel --> faces
 //!   faces --> bake[bake: pack and paint texels]
 //!   faces --> detailed[detailed: describe materials and shadows]
+//!   building --> daylight[daylight: light in the rooms] --> bake
+//!   daylight --> detailed
 //!   bake --> chunk[Chunk]
 //!   detailed --> chunk
 //! ```
@@ -22,6 +24,7 @@ use crate::spec::Look;
 use crate::units::{Dir, IBox, Rect};
 
 pub mod bake;
+mod daylight;
 mod detailed;
 pub mod far;
 mod painted;

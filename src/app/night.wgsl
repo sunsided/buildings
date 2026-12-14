@@ -10,6 +10,13 @@ fn indoors() -> vec3<f32> {
     return mix(vec3<f32>(1.0), vec3<f32>(0.011, 0.015, 0.025), night());
 }
 
+// The same at a place that the share `level` of the light at a window gets to, see `daylight.rs`. One always
+// finds the way. At night it is the same everywhere.
+fn indoors_at(level: f32) -> vec3<f32> {
+    let bright = 0.16 + 1.15 * level / (level + 0.32);
+    return indoors() * mix(bright, 1.0, night());
+}
+
 // How much of the fog there is in front of a surface that faces a room, if `inside`: at night its
 // glow would light up the dark.
 fn misty(inside: bool) -> f32 {
