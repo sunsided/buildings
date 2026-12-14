@@ -72,6 +72,13 @@ impl Lanterns {
         }
     }
 
+    /// All lamps, with the share of the pixels of their lanterns to draw.
+    pub fn all_lamps(&self) -> impl Iterator<Item = (Vec3, f32)> {
+        self.places
+            .iter()
+            .map(|(place, share)| (lamp(place), *share))
+    }
+
     /// The lamps nearest to `eye`, and how bright each is, 0 to 1.
     pub fn lamps(&self, eye: Vec3) -> Vec<(Vec3, f32)> {
         let lamps = self.places.iter().map(|(place, _)| lamp(place));

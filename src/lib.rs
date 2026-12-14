@@ -23,6 +23,7 @@ pub mod catalog;
 pub mod city;
 pub mod index;
 pub mod kit;
+pub mod lamps;
 pub mod mesh;
 pub mod noise;
 pub mod paint;

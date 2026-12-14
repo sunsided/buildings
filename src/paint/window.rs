@@ -3,8 +3,11 @@
 use super::palette::{self, ENAMELS, Ramp, Rgb};
 use super::part::Slot;
 use super::{Rgba, Texel};
+use crate::building::Building;
 use crate::noise;
-use crate::solids::Solid;
+use crate::solids::{Material, Solid};
+use crate::units::Dir;
+use glam::IVec3;
 
 /// What hangs behind a window.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -17,6 +20,50 @@ enum Curtain {
     Drapes,
     /// A short one in front of the lower half.
     Half,
+}
+
+/// Where the glass and cloth of a window or door are, for shaders that have to tell them from the
+/// frame. `surface.wgsl` knows the numbers and shapes.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Pane {
+    /// A window whose first casement has the airing pane.
+    First = 1,
+    /// The same with the second one.
+    Second = 2,
+    /// The same with the third one.
+    Third = 3,
+    /// A stairwell window, without any.
+    Stairwell = 4,
+    /// A balcony door.
+    BalconyDoor = 5,
+    /// A street door.
+    StreetDoor = 6,
+    /// All of it, for texels too large for details.
+    Whole = 7,
+}
+
+impl Pane {
+    /// That of the side `dir` of `solid`, if it has one.
+    #[must_use]
+    pub fn of(building: &Building, solid: &Solid, dir: Dir) -> Option<Self> {
+        let size = solid.bounds.size();
+        if dir.axis() != thin(size) {
+            return None;
+        }
+
+        match solid.material {
+            Material::BalconyDoor => Some(Self::BalconyDoor),
+            Material::StreetDoor => Some(Self::StreetDoor),
+            Material::Window if building.in_stairwell(&solid.bounds) => Some(Self::Stairwell),
+            Material::Window => Some(match vent(solid.seed, parts(size.x.max(size.z))) {
+                0 => Self::First,
+                1 => Self::Second,
+                _ => Self::Third,
+            }),
+            _ => None,
+        }
+    }
 }
 
 /// A window: white frame with one or two casements and the little "fortochka" for airing.
@@ -44,9 +91,14 @@ pub(super) fn window(t: &Texel) -> Rgba {
 
 /// How many casements a window has, and which of them has the airing pane in its top.
 pub(super) fn casements(t: &Texel) -> (u8, u8) {
-    let parts = if t.extent()[0] >= 24 { 3 } else { 2 };
+    let parts = parts(t.extent()[0]);
 
     (parts, vent(t.solid.seed, parts))
+}
+
+/// How many casements a window of that `width` has.
+const fn parts(width: i32) -> u8 {
+    if width >= 24 { 3 } else { 2 }
 }
 
 /// Which of `parts` casements has the airing pane.
@@ -62,7 +114,7 @@ fn vent(seed: u32, parts: u8) -> u8 {
 /// same reflection. There are few of those.
 pub(super) fn plain_seed(solid: &Solid) -> u32 {
     let size = solid.bounds.size();
-    let parts = if size.x.max(size.z) >= 24 { 3 } else { 2 };
+    let parts = parts(size.x.max(size.z));
     let look = |seed| (hung(seed), vent(seed, parts), shine(seed) / 12);
     let wanted = look(solid.seed);
 
@@ -145,10 +197,12 @@ fn front(t: &Texel) -> Option<[i32; 2]> {
 
 /// Whether the texel is on the front or back of its box, the two large sides.
 pub(super) fn is_front(t: &Texel) -> bool {
-    let size = t.solid.bounds.size();
-    let thin = if size.x < size.z { 0 } else { 2 };
+    t.dir.axis() == thin(t.solid.bounds.size())
+}
 
-    t.dir.axis() == thin
+/// The axis that a pane of that `size` looks along.
+const fn thin(size: IVec3) -> usize {
+    if size.x < size.z { 0 } else { 2 }
 }
 
 /// Whether the texel is on the outermost unit of its box.

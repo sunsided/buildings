@@ -1,11 +1,13 @@
 //! Buildings from shared parts are the buildings they stand for.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use buildings::building::Building;
 use buildings::kit::{Copy, Kit};
+use buildings::lamps;
 use buildings::mesh::Zone;
 use buildings::mesh::bake::{Chunk, Geometry, OVERLAP};
+use buildings::mesh::far;
 use buildings::spec::{Kind, Look, Spec};
 use glam::Vec3;
 
@@ -106,6 +108,34 @@ fn a_part_is_the_same_whoever_needs_it_first() {
                 assert_same(&shared[one as usize], &own[other as usize], kind);
             }
         }
+    }
+}
+
+/// Windows must not go on or off when a building gets meshes of its own, or turns into a box.
+#[test]
+fn windows_keep_their_lamps() {
+    for kind in [Kind::Khrushchyovka, Kind::HdbSlab, Kind::RingHouse] {
+        let building = Building::generate(Spec::usual(kind, 17));
+        let lamps_of = |lamps: Vec<u8>| -> BTreeSet<u8> {
+            let lamps = lamps.into_iter();
+            lamps.filter(|lamp| *lamp != lamps::NONE).collect()
+        };
+
+        let (copies, _) = Kit::new(Look::Painted).assemble(&building);
+        let of_copies = lamps_of(copies.iter().map(|c| c.lamp).collect());
+        // Sets, as a landing in front of a window splits it into two faces.
+        let own = Zone::outside(&building).into_iter().flat_map(|zone| {
+            let chunk = Chunk::new(&building, zone, Look::Painted);
+            let panes = chunk.open.vertices.into_iter().filter(|v| v.record > 0.0);
+            panes.map(|v| v.lamp).collect::<Vec<_>>()
+        });
+        assert_eq!(of_copies, lamps_of(own.collect()), "{kind:?}");
+
+        let far = far::chunk(&building);
+        let of_far = far.texels.chunks(4).map(|texel| texel[3]);
+        let of_far = lamps_of(of_far.filter(|lamp| *lamp < 255).collect());
+        assert!(of_far.len() > 20, "{kind:?}");
+        assert!(of_far.is_subset(&of_copies), "{kind:?}");
     }
 }
 

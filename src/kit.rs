@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, HashMap};
 use glam::{IVec3, Mat4, Vec3};
 
 use crate::building::Building;
+use crate::lamps;
 use crate::mesh::bake::{self, Chunk};
 use crate::mesh::{self, Face, Zone};
 use crate::noise;
@@ -51,6 +52,8 @@ pub struct Copy {
     pub place: Mat4,
     /// Its colours: numbers into [`part::ramps`], by [`part::Slot`].
     pub colours: [u8; 4],
+    /// The lamp behind its glass, see [`crate::lamps`].
+    pub lamp: u8,
 }
 
 /// All parts seen so far, for one look.
@@ -144,6 +147,7 @@ impl Kit {
             let frame = building.bend.frame(anchor.as_vec3());
             let next = id(self.numbers.len());
             let colours = colours(building, &content, self.look);
+            let lamp = lamp(building, &content);
             let number = *self.numbers.entry(key).or_insert_with(|| {
                 let content = (content.faces, content.sheets);
                 baked.push(bake::part(building, content, self.look, (frame, part)));
@@ -154,6 +158,7 @@ impl Kit {
                 part: number,
                 place: frame,
                 colours,
+                lamp,
             });
         }
 
@@ -459,6 +464,15 @@ fn colours(building: &Building, content: &Content, look: Look) -> [u8; 4] {
     };
 
     part::colours(&t, look)
+}
+
+/// The lamp behind the glass of a group; only fixtures have any.
+fn lamp(building: &Building, content: &Content) -> u8 {
+    let face = content.faces.first();
+
+    face.map_or(lamps::NONE, |face| {
+        lamps::behind(building, &building.solids[face.solid as usize])
+    })
 }
 
 /// How large a part is on the GPU, in bytes: texture and mesh.
