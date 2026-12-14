@@ -4,7 +4,7 @@
 use glam::IVec3;
 
 use super::palette::{self, Ramp};
-use super::{Texel, cladding, facade, window};
+use super::{Texel, add_ons, cladding, facade, window};
 use crate::catalog::{Cladding, Design};
 use crate::solids::{Material, Solid};
 use crate::spec::Look;
@@ -24,7 +24,7 @@ pub struct Part {
 pub enum Slot {
     /// The outer wall.
     Wall = 0,
-    /// Balcony, street door, bench or tin roof.
+    /// Balcony, street door, bench, tin roof or laundry.
     Enamel = 1,
     /// Window frames.
     Frame = 2,
@@ -45,6 +45,9 @@ pub const fn is_fixture(material: Material) -> bool {
             | Material::BalconySheet
             | Material::Bars
             | Material::Wood
+            | Material::Cooler
+            | Material::Pole
+            | Material::Laundry
     )
 }
 
@@ -80,6 +83,7 @@ pub fn colours(t: &Texel, look: Look) -> [u8; 4] {
         Material::StreetDoor => window::street_door_paint(t),
         Material::Wood => facade::slats_paint(t),
         Material::Tin => cladding::seamed_paint(t),
+        Material::Laundry => add_ons::laundry_paint(t),
         _ => facade::balcony_paint(t),
     };
     let frame = match window::frame_paint(t) {

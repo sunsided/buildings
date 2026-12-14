@@ -22,7 +22,7 @@ There are 19 types so far:
 | Poland, Latvia, Armenia | Falowiec, Series 119, tuff house, Series 111 |
 | Asia | Danchi (Japan), Type 2 of 1955 (Beijing), HDB slab (Singapore) |
 
-Every building comes new, worn or grimy, and in one of three finishes: painted pixels, detailed surfaces computed per pixel, and voxels, which are an experiment. The flats are empty, but at night someone has left a few lamps and televisions on. Every street door has a plate with the house number, lit from inside at night.
+Every building comes new, worn or grimy, and in one of three finishes: painted pixels, detailed surfaces computed per pixel, and voxels, which are an experiment. Unless it is new, tenants have left their mark on it: some glazed their balconies, and those of the HDB slab hang out laundry on bamboo poles and have air conditioners. The flats are empty, but at night someone has left a few lamps and televisions on. Every street door has a plate with the house number, lit from inside at night.
 
 ## How true is it?
 

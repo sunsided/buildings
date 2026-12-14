@@ -4,7 +4,7 @@ use crate::building::{Door, Opening, OpeningKind, Parts};
 use crate::catalog::{Balcony, Cladding};
 use crate::noise;
 use crate::plan::{DOOR_HEIGHT, DOOR_WIDTH, Front, OUTER, RoomKind};
-use crate::solids::{Material, balcony, bay, porch, stairs, stone, trim};
+use crate::solids::{Material, add_ons, balcony, bay, porch, stairs, stone, trim};
 use crate::units::{IBox, Rect};
 
 /// How deep panes sit behind the facade, in units.
@@ -240,6 +240,9 @@ fn add_room_openings(parts: &mut Parts, front: &Front, section: i32, storey: i32
 
         let reach = [x0 - 4, x0 + width + door + 4];
         balcony::add(parts, front.far, reach, storey, seed);
+    } else if front.far || parts.design.gallery.is_none() {
+        let window = [window, window + width];
+        add_ons::add(parts, front, (section, storey), (window, seed));
     }
 }
 
