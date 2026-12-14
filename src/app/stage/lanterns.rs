@@ -204,10 +204,12 @@ mod tests {
         for kind in Kind::ALL {
             let building = Building::generate(Spec::usual(kind, 17));
             for (place, _) in whole(&building) {
-                let foot = building.bend.to_local(place.w_axis.truncate());
-                for y in [0.0, 60.0] {
-                    let cell = foot.with_y(y).floor().as_ivec3();
-                    assert!(!building.is_opaque(cell), "{kind:?}: {cell}");
+                for (_, block) in building.blocks() {
+                    let foot = block.bend.to_local(place.w_axis.truncate());
+                    for y in [0.0, 60.0] {
+                        let cell = foot.with_y(y).floor().as_ivec3();
+                        assert!(!block.is_opaque(cell), "{kind:?}: {cell}");
+                    }
                 }
             }
         }

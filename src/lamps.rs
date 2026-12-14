@@ -170,7 +170,7 @@ mod tests {
             assert!(in_rooms.count() <= lamps.len() - of_stairs, "{kind:?}");
             // Hardly any two rooms next to each other go on and off together.
             let same = lamps.windows(2).filter(|l| l[0] == l[1] && l[0] < STAIRS);
-            assert!(same.count() * 2 <= lamps.len(), "{kind:?}");
+            assert!(same.count() * 2 < lamps.len().max(1), "{kind:?}");
         }
     }
 
