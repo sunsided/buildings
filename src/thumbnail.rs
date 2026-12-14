@@ -4,7 +4,7 @@ use glam::IVec3;
 
 use crate::building::Building;
 use crate::paint::{self, GLASS, Texel};
-use crate::solids::Opacity;
+use crate::solids::{Opacity, Solid};
 use crate::units::{Dir, IBox, index};
 
 /// How far in front of and behind the facade something can be seen, in units. Nothing hides what
@@ -54,13 +54,13 @@ pub fn elevation(building: &Building, limit: [i32; 2]) -> Picture {
 
 /// The colour of the first thing seen at `x` and `y`, transparent if there is none.
 fn pixel(building: &Building, x: i32, y: i32) -> [u8; 4] {
-    look(building, Dir::ZNeg, [x, y]).map_or([0; 4], |[r, g, b]| [r, g, b, 255])
+    look(building, Dir::ZNeg, [x, y]).map_or([0; 4], |([r, g, b], _)| [r, g, b, 255])
 }
 
-/// The colour of the first thing seen when looking straight at the side `dir` of the building, at a
-/// place along the [tangents](Dir::tangents) of `dir`, in units.
+/// The colour of the first thing seen, and its box, when looking straight at the side `dir` of the
+/// building, at a place along the [tangents](Dir::tangents) of `dir`, in units.
 #[must_use]
-pub fn look(building: &Building, dir: Dir, [u, v]: [i32; 2]) -> Option<[u8; 3]> {
+pub fn look(building: &Building, dir: Dir, [u, v]: [i32; 2]) -> Option<([u8; 3], &Solid)> {
     let axis = dir.axis();
     let size = IVec3::new(building.length(), building.crown(), building.depth());
     let [near, far] = if axis != 1 && v >= building.top() {
@@ -103,5 +103,5 @@ pub fn look(building: &Building, dir: Dir, [u, v]: [i32; 2]) -> Option<[u8; 3]> 
     };
     let paint::Rgba([rgb @ .., alpha]) = paint::texel(&texel, |p| building.is_opaque(p));
 
-    (alpha >= GLASS).then_some(rgb)
+    (alpha >= GLASS).then_some((rgb, solid))
 }

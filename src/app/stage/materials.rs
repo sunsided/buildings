@@ -36,6 +36,7 @@ macro_rules! detail_own {
     ($own:literal) => {
         concat!(
             include_str!("../rooms.wgsl"),
+            include_str!("../lamps.wgsl"),
             include_str!("../pattern.wgsl"),
             include_str!("../night.wgsl"),
             include_str!("../lamp.wgsl"),
@@ -46,17 +47,25 @@ macro_rules! detail_own {
 }
 
 /// Keeps the sun out of closed windows.
-pub(super) const BLIND: &str =
-    concat!(include_str!("../rooms.wgsl"), include_str!("../blind.wgsl"));
+pub(super) const BLIND: &str = concat!(
+    include_str!("../rooms.wgsl"),
+    include_str!("../lamps.wgsl"),
+    include_str!("../blind.wgsl")
+);
 
 /// The same for parts that many buildings share.
 const PART_BLIND: &str = concat!(
     include_str!("../closed.wgsl"),
+    include_str!("../lamps.wgsl"),
     include_str!("../blind.wgsl")
 );
 
 /// Houses far away.
-pub(super) const FAR: &str = concat!(include_str!("../pattern.wgsl"), include_str!("../far.wgsl"));
+pub(super) const FAR: &str = concat!(
+    include_str!("../lamps.wgsl"),
+    include_str!("../pattern.wgsl"),
+    include_str!("../far.wgsl")
+);
 
 /// Street lanterns.
 pub(super) const LANTERN: &str = concat!(
@@ -78,6 +87,9 @@ pub(super) const INSECTS: &str = concat!(
     include_str!("../insects.wgsl")
 );
 
+/// The light in the air around lanterns.
+pub(super) const HALO: &str = concat!(include_str!("../speck.wgsl"), include_str!("../halo.wgsl"));
+
 /// The sources of a set of materials.
 struct Sources {
     /// For [`Materials::solid`].
@@ -93,6 +105,7 @@ struct Sources {
 /// Solid and open surfaces made of texels.
 const PAINTED: &str = concat!(
     include_str!("../rooms.wgsl"),
+    include_str!("../lamps.wgsl"),
     include_str!("../pattern.wgsl"),
     include_str!("../night.wgsl"),
     include_str!("../lamp.wgsl"),
@@ -155,6 +168,7 @@ fn part_sources(look: Look) -> [String; 2] {
     let shared = [
         &palette,
         include_str!("../closed.wgsl"),
+        include_str!("../lamps.wgsl"),
         include_str!("../pattern.wgsl"),
         include_str!("../night.wgsl"),
         include_str!("../lamp.wgsl"),
@@ -284,6 +298,7 @@ mod tests {
         check("far", FAR, true);
         check("dust", DUST, false);
         check("insects", INSECTS, false);
+        check("halo", HALO, false);
         for look in [Look::Painted, Look::Detailed] {
             for source in part_sources(look) {
                 check(&format!("part {look:?}"), &source, true);

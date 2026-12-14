@@ -266,6 +266,17 @@ impl City {
         any
     }
 
+    /// The number of the house at `address`, from 1 up. It tells equal houses apart, whose lamps would go
+    /// on and off together otherwise.
+    #[must_use]
+    pub fn number(self, address: Address) -> i32 {
+        /// As few as a shader can count.
+        const MOST: u32 = 4096;
+        let Address { block, lot } = address;
+
+        (noise::mix(self.hash(3, block), id(lot)) % MOST).cast_signed() + 1
+    }
+
     /// The type that stands on a block.
     fn kind(self, block: [i32; 2], seed: u32) -> Kind {
         let district = block.map(|b| b.div_euclid(DISTRICT));

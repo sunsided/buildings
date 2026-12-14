@@ -1,0 +1,117 @@
+//! Which lamp lights what at night.
+//!
+//! Every room has a lamp, told apart by its number, and so has every stairwell. The lamps do not give
+//! real light, there are far too many: shaders let the windows glow, and the walls of rooms behind
+//! them. Whether one is on at some moment only depends on its number, the house and the time, see
+//! `lamps.wgsl`. So a window stays lit or dark however its house is drawn: from meshes of its own,
+//! from shared parts or as a plain box.
+
+use crate::building::{Building, Room};
+use crate::noise;
+use crate::plan::RoomKind;
+use crate::solids::{Material, Solid};
+use crate::units::IBox;
+
+/// The number of no lamp at all.
+pub const NONE: u8 = 0;
+
+/// The lowest number of a stairwell; below are those of rooms. `lamps.wgsl` has the same number.
+pub const STAIRS: u8 = 200;
+
+/// Stairwells with different numbers. The far picture of a house needs 255 for what is no window.
+const STAIRWELLS: i32 = 55;
+
+/// The number of the lamp in the room with that index in [`Building::rooms`]. Where people may have a
+/// television it is odd.
+#[must_use]
+pub fn in_room(building: &Building, room: u32) -> u8 {
+    let Room { kind, section, .. } = building.rooms[room as usize];
+    match kind {
+        RoomKind::Stair | RoomKind::Lift => in_stairwell(section),
+        RoomKind::Tower | RoomKind::Passage => NONE,
+        _ => {
+            let own = noise::mix(noise::mix(building.spec.seed, 80), room);
+            let pair = u8::try_from(own % u32::from(STAIRS / 2 - 1)).unwrap_or_default();
+
+            2 * pair + if kind == RoomKind::Living { 1 } else { 2 }
+        }
+    }
+}
+
+/// The number of the lamp in the stairwell of a section.
+fn in_stairwell(section: i32) -> u8 {
+    STAIRS + u8::try_from(section.rem_euclid(STAIRWELLS)).unwrap_or_default()
+}
+
+/// The number of the lamp that shines through `solid` at whoever is outside: [`NONE`] unless it has
+/// glass with a room behind it.
+#[must_use]
+pub fn behind(building: &Building, solid: &Solid) -> u8 {
+    let has_glass = matches!(
+        solid.material,
+        Material::Window | Material::BalconyDoor | Material::StreetDoor
+    );
+    if !has_glass {
+        return NONE;
+    }
+
+    let bounds = solid.bounds;
+    let middle = (bounds.min + bounds.max) / 2;
+    let section = middle.x.div_euclid(building.design.section.length());
+    let section = section.clamp(0, building.spec.sections - 1);
+    if building.in_stairwell(&bounds) {
+        return in_stairwell(section);
+    }
+
+    // The nearest room, as the panes of a glazed balcony stand apart from it.
+    let far = |v: &IBox| {
+        (middle.clamp(v.min, v.max - 1) - middle)
+            .abs()
+            .element_sum()
+    };
+    let rooms = (0..).zip(&building.rooms);
+    let near = rooms
+        .filter(|(_, room)| room.section == section)
+        .filter_map(|(number, room)| Some((room.volumes.iter().map(far).min()?, number)));
+
+    near.min()
+        .map_or(NONE, |(_, number)| in_room(building, number))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::building::OpeningKind;
+    use crate::spec::{Kind, Spec};
+
+    #[test]
+    fn every_window_has_the_lamp_of_its_room() {
+        for kind in Kind::ALL {
+            let building = Building::generate(Spec::usual(kind, 17));
+            let windows = building.solids.iter().filter(|s| {
+                matches!(
+                    s.material,
+                    Material::Window | Material::BalconyDoor | Material::StreetDoor
+                )
+            });
+            let lamps: Vec<u8> = windows.map(|window| behind(&building, window)).collect();
+            assert!(lamps.iter().all(|lamp| (1..255).contains(lamp)), "{kind:?}");
+
+            let of_stairs = lamps.iter().filter(|lamp| **lamp >= STAIRS).count();
+            let in_rooms = building
+                .openings
+                .iter()
+                .filter(|o| matches!(o.kind, OpeningKind::Window | OpeningKind::BalconyDoor));
+            assert!(in_rooms.count() <= lamps.len() - of_stairs, "{kind:?}");
+            // Hardly any two rooms next to each other go on and off together.
+            let same = lamps.windows(2).filter(|l| l[0] == l[1] && l[0] < STAIRS);
+            assert!(same.count() * 2 < lamps.len(), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn shaders_know_the_numbers() {
+        let shader = include_str!("app/lamps.wgsl");
+        assert!(shader.contains(&format!("const STAIRS: i32 = {STAIRS};")));
+    }
+}

@@ -1,4 +1,5 @@
-//! What hangs in the air: dust in rooms, and insects around street lanterns. Shaders move both.
+//! What hangs in the air: dust in rooms, insects around street lanterns, and the light around their
+//! lamps. Shaders do the rest.
 
 use game_toolkit::prelude::{
     Graphics, MaterialBlend, MaterialDesc, MaterialId, MeshId, MeshInstance, MeshVertex, Painter,
@@ -19,6 +20,8 @@ const BATCH: u16 = 400;
 const REACH: f32 = 6.0;
 /// The height of the slices that stairwells are cut into, in units: no flat is as high.
 const SLICE: i32 = 64;
+/// How far the light in the air around a lamp reaches, in metres.
+const HALO: f32 = 1.7;
 /// Insects around each lamp.
 const SWARM: u16 = 40;
 
@@ -28,6 +31,8 @@ pub(super) struct Specks {
     dust: (MeshId, MaterialId),
     /// Insects around a lamp at the origin.
     insects: (MeshId, MaterialId),
+    /// The light in the air around a lamp at the origin.
+    halo: (MeshId, MaterialId),
     /// The air of the rooms around the eye.
     rooms: Vec<Air>,
 }
@@ -64,6 +69,11 @@ impl Specks {
                 materials::INSECTS,
                 (0..SWARM).map(insect).collect(),
             ),
+            halo: make(
+                "halo",
+                materials::HALO,
+                vec![(Vec3::ZERO, [0.0, 0.0, HALO, 0.0])],
+            ),
             rooms: Vec::new(),
         }
     }
@@ -94,6 +104,15 @@ impl Specks {
                 let instance = MeshInstance::new(place, [f32::from(batch), 0.0, 0.0, 1.0]);
                 painter.mesh_ex(mesh, instance.with_params(params), material);
             }
+        }
+    }
+
+    /// Draw the light in the air around `lamps`, each with the share of its lantern that is drawn.
+    pub fn draw_halos(&self, painter: &mut Painter<'_>, lamps: impl Iterator<Item = (Vec3, f32)>) {
+        let (mesh, material) = self.halo;
+        for (lamp, share) in lamps {
+            let instance = MeshInstance::new(transform::translation(lamp.to_array()), [1.0; 4]);
+            painter.mesh_ex(mesh, instance.with_params([share, 0.0, 0.0, 0.0]), material);
         }
     }
 
