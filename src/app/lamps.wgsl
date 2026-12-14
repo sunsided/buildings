@@ -16,6 +16,13 @@ const TELEVISION: f32 = 0.4;
 const WALK: f32 = 64.0;
 const ENTERED: f32 = 0.40;
 const TIMER: f32 = 0.45;
+// The share of house numbers with a failing tube. The seconds it keeps its state for at least: it takes two
+// changes to flash, so it cannot do that three times per second. How many of those steps make up a spell,
+// and the share of the spells in which it fails.
+const FAILING: f32 = 0.03;
+const STEP: f32 = 0.2;
+const SPELL: u32 = 17u;
+const RESTLESS: f32 = 0.5;
 
 fn mixed(a: u32, b: u32) -> u32 {
     var h = (a ^ (a >> 16u)) * 0x85ebca6bu + b * 0x9e3779b1u;
@@ -59,6 +66,22 @@ fn lamp_state(lamp: i32, house: f32) -> f32 {
         return -select(television(own), 0.7, house < 0.0);
     }
     return 0.1 + 0.9 * share_of(mixed(now, 2u));
+}
+
+// How bright the tube behind a house number is, 0 to 1, for its lamp and that of the house. A failing one
+// has quiet spells and others in which it goes out at random.
+fn plate_light(lamp: f32, house: f32) -> f32 {
+    if scene.ambient.b >= 0.15 {
+        return 0.0;
+    }
+    let own = mixed(u32(lamp + 0.5), u32(abs(house) + 0.5));
+    if share_of(own) >= FAILING || house < 0.0 {
+        return 1.0;
+    }
+    let step = u32(scene.eye_time.w / STEP);
+    let is_restless = share_of(mixed(own, step / SPELL)) < RESTLESS;
+    let is_out = is_restless && share_of(mixed(own + 1u, step)) < 0.55;
+    return select(1.0, 0.07, is_out);
 }
 
 // The light of a lamp in that state.

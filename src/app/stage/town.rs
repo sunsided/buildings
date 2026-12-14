@@ -20,6 +20,7 @@ use glam::{Mat4, Vec2, Vec3};
 
 use super::hidden::{self, Bounds};
 use super::materials::Parts;
+use super::plates::{self, Plate};
 use super::{Frustum, Geometry, glow, ground, lanterns, number_for_lamps, site, upload_mesh};
 use crate::app::worker::Worker;
 use crate::building::Building;
@@ -45,6 +46,8 @@ const HIDING: (usize, f32) = (16, 250.0);
 const AHEAD: f32 = 110.0;
 /// Up to this distance lanterns are drawn, and over how many metres before they appear pixel by pixel.
 const LANTERNS: [f32; 2] = [320.0, 80.0];
+/// The same for house numbers, which are hardly a pixel there.
+const PLATES: [f32; 2] = [200.0, 60.0];
 /// From one lantern on a street to the next, in metres.
 const APART: f32 = BLOCK / 8.0;
 /// Another house must be this much nearer to become the home, in metres.
@@ -76,6 +79,8 @@ struct Model {
     body: Option<Bounds>,
     /// Its land, and what the ground shader needs to know about it.
     land: (MeshId, [f32; 4]),
+    /// Its house numbers, not turned.
+    plates: Vec<Plate>,
     /// What it is made of nearby, once that has been made.
     copies: Option<Vec<Copy>>,
 }
@@ -346,6 +351,7 @@ impl Town {
             bounds: hidden::around(&building),
             body: hidden::body(&building),
             land: (ground::lot(gfx, &building), site(&building)),
+            plates: plates::of(&building),
             copies: None,
             building,
         };
@@ -419,6 +425,34 @@ impl Town {
             })
             .filter(|(_, share)| *share > 0.0)
             .collect()
+    }
+
+    /// The house numbers near `eye`.
+    pub fn plates(&self, eye: Vec3) -> Vec<Plate> {
+        let [reach, fading] = PLATES;
+        let near = |house: &Standing<'_>| house.distance < reach;
+        let houses = self.standing(eye, false).filter(near);
+        let plates = houses.flat_map(
+            |Standing {
+                 model,
+                 place,
+                 number,
+                 ..
+             }| {
+                model.plates.iter().map(move |plate| {
+                    let place = place * plate.place;
+                    let away = place.w_axis.truncate().distance(eye);
+                    Plate {
+                        place,
+                        house: number_for_lamps(number),
+                        share: ((reach - away) / fading).min(1.0),
+                        ..*plate
+                    }
+                })
+            },
+        );
+
+        plates.filter(|plate| plate.share > 0.0).collect()
     }
 
     /// The number of the home, see [`City::number`].
