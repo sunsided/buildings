@@ -156,8 +156,9 @@ impl Game for App {
         let weather = self.options.weather.at(self.options.time);
         let toward = weather.toward(self.options.sun);
         let in_city = self.options.city > 0;
-        let focus = self.view.focus(&weather, toward, &self.building, in_city);
-        let mut lights = weather.lights(self.options.sun, focus, self.view.lamp());
+        let mut shadows = self.view.shadow_areas(&weather, in_city).into_iter();
+        let mut lights = weather.lights(self.options.sun, shadows.next(), self.view.lamp());
+        ctx.gfx.outer_shadows = shadows.collect();
         let eye = ctx.gfx.camera3d.eye.into();
         self.stage.put_up_lanterns(eye);
         if weather.has_lanterns() {
@@ -173,7 +174,7 @@ impl Game for App {
         let mut painter = frame.painter(&mut ctx.gfx);
         painter.clear(weather.haze());
         self.stage
-            .draw(&mut painter, &camera, weather.horizon(), focus);
+            .draw(&mut painter, &camera, weather.horizon(), toward);
         if !self.options.coarse {
             drop(painter);
             frame.custom(&mut ctx.gfx, |pass| self.steady.draw(pass));

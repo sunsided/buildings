@@ -54,9 +54,6 @@ pub(super) struct Conditions {
     sun_color: Color,
     /// Its height, relative to its distance in plan.
     sun_height: f32,
-    /// The largest radius with shadows that are still crisp enough, in metres: their map has the same
-    /// number of texels for any. The faint ones at night may be softer.
-    crisp: f32,
     /// How quickly things fade with distance.
     density: f32,
     /// What they fade to; also the colour of the horizon.
@@ -80,7 +77,6 @@ impl Weather {
         sun: 0.30,
         sun_color: Color::hex(0xb4_caf2),
         sun_height: 0.46,
-        crisp: 190.0,
         density: 0.0010,
         haze: Color::hex(0x20_2b3e),
         horizon: 520.0,
@@ -113,7 +109,6 @@ impl Weather {
                 sun: 0.85,
                 sun_color: Color::hex(0xff_e9c4),
                 sun_height: 0.78,
-                crisp: 150.0,
                 density: 0.0016,
                 haze: Color::hex(0xc3_cfd2),
                 // Beyond the edge of the land: it ends abruptly.
@@ -128,7 +123,6 @@ impl Weather {
                 sun: 1.55,
                 sun_color: Color::hex(0xff_e6b8),
                 sun_height: 0.72,
-                crisp: 150.0,
                 density: 0.0005,
                 haze: Color::hex(0xbf_d3de),
                 horizon: 680.0,
@@ -172,11 +166,6 @@ impl Conditions {
         self.sun_height
     }
 
-    /// The largest radius with shadows that are still crisp enough, in metres.
-    pub const fn crisp(&self) -> f32 {
-        self.crisp
-    }
-
     /// Parameters of the shader that reduces the colours of the coarse picture.
     pub const fn dither(&self) -> [f32; 4] {
         [self.shades, 0.0, 0.0, 0.0]
@@ -190,10 +179,14 @@ impl Conditions {
     }
 
     /// The light with the sun or moon at `turn`, 0 to 1 once around the sky in plan. Shadows are cast
-    /// within `focus`, a point and the radius around it. `lamp` is where a flashlight is and a point
-    /// it shines at; `lamp.wgsl` makes it out of two lights that are dark themselves.
-    pub fn lights(&self, turn: f32, focus: (Vec3, f32), lamp: Option<[Vec3; 2]>) -> Lights {
-        let (center, radius) = focus;
+    /// within `shadow`. `lamp` is where a flashlight is and a point it shines at; `lamp.wgsl` makes it
+    /// out of two lights that are dark themselves.
+    pub fn lights(
+        &self,
+        turn: f32,
+        shadow: Option<DirectionalShadow>,
+        lamp: Option<[Vec3; 2]>,
+    ) -> Lights {
         let points = lamp.into_iter().flatten().map(|place| PointLight {
             position: place.to_array(),
             color: Color::BLACK,
@@ -209,10 +202,7 @@ impl Conditions {
                 direction: self.toward(turn).to_array(),
                 color: self.sun_color,
                 intensity: self.sun,
-                shadow: Some(DirectionalShadow {
-                    center: center.to_array(),
-                    radius,
-                }),
+                shadow,
             }),
             fog: Some(Fog {
                 color: self.haze,

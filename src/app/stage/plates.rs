@@ -3,11 +3,11 @@
 //! They hang in front of the facade on their own, so they are the same however the house behind them is
 //! drawn.
 
-use game_toolkit::prelude::{Graphics, MaterialDesc, MaterialId, MeshId, MeshInstance, Painter};
+use game_toolkit::prelude::{Graphics, MaterialId, MeshId, MeshInstance, Painter};
 use glam::{IVec3, Mat4};
 
 use super::lanterns;
-use super::materials::PLATE;
+use super::materials::{PLATE, still};
 use crate::building::{Building, OpeningKind};
 use crate::noise;
 use crate::units::float;
@@ -58,7 +58,7 @@ impl Plates {
         Self {
             shown: of(building),
             mesh: gfx.create_mesh(&vertices, &indices),
-            material: gfx.create_material(&MaterialDesc::new("plate", PLATE)),
+            material: gfx.create_material(&still("plate", PLATE)),
         }
     }
 

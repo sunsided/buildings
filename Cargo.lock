@@ -943,7 +943,7 @@ dependencies = [
 [[package]]
 name = "game-toolkit"
 version = "0.16.0"
-source = "git+https://github.com/sunsided/game-toolkit?branch=feature%2Fmesh-textures-mouse-capture#1246e7e74efd265e92563dbac555f3eade7894a1"
+source = "git+https://github.com/sunsided/game-toolkit?branch=feature%2Fcascaded-shadows#af851bc66829aaa22aeb8072b5eea9d51ab3fa42"
 dependencies = [
  "anyhow",
  "game-toolkit-assets",
@@ -957,7 +957,7 @@ dependencies = [
 [[package]]
 name = "game-toolkit-assets"
 version = "0.16.0"
-source = "git+https://github.com/sunsided/game-toolkit?branch=feature%2Fmesh-textures-mouse-capture#1246e7e74efd265e92563dbac555f3eade7894a1"
+source = "git+https://github.com/sunsided/game-toolkit?branch=feature%2Fcascaded-shadows#af851bc66829aaa22aeb8072b5eea9d51ab3fa42"
 dependencies = [
  "anyhow",
  "js-sys",
@@ -971,7 +971,7 @@ dependencies = [
 [[package]]
 name = "game-toolkit-core"
 version = "0.16.0"
-source = "git+https://github.com/sunsided/game-toolkit?branch=feature%2Fmesh-textures-mouse-capture#1246e7e74efd265e92563dbac555f3eade7894a1"
+source = "git+https://github.com/sunsided/game-toolkit?branch=feature%2Fcascaded-shadows#af851bc66829aaa22aeb8072b5eea9d51ab3fa42"
 dependencies = [
  "anyhow",
  "game-toolkit-assets",
@@ -991,7 +991,7 @@ dependencies = [
 [[package]]
 name = "game-toolkit-gfx"
 version = "0.16.0"
-source = "git+https://github.com/sunsided/game-toolkit?branch=feature%2Fmesh-textures-mouse-capture#1246e7e74efd265e92563dbac555f3eade7894a1"
+source = "git+https://github.com/sunsided/game-toolkit?branch=feature%2Fcascaded-shadows#af851bc66829aaa22aeb8072b5eea9d51ab3fa42"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -1007,7 +1007,7 @@ dependencies = [
 [[package]]
 name = "game-toolkit-input"
 version = "0.16.0"
-source = "git+https://github.com/sunsided/game-toolkit?branch=feature%2Fmesh-textures-mouse-capture#1246e7e74efd265e92563dbac555f3eade7894a1"
+source = "git+https://github.com/sunsided/game-toolkit?branch=feature%2Fcascaded-shadows#af851bc66829aaa22aeb8072b5eea9d51ab3fa42"
 dependencies = [
  "log",
  "winit",
@@ -1016,7 +1016,7 @@ dependencies = [
 [[package]]
 name = "game-toolkit-ui"
 version = "0.16.0"
-source = "git+https://github.com/sunsided/game-toolkit?branch=feature%2Fmesh-textures-mouse-capture#1246e7e74efd265e92563dbac555f3eade7894a1"
+source = "git+https://github.com/sunsided/game-toolkit?branch=feature%2Fcascaded-shadows#af851bc66829aaa22aeb8072b5eea9d51ab3fa42"
 dependencies = [
  "anyhow",
  "egui",

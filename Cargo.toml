@@ -12,8 +12,8 @@ description = "Seeded generator for walkable socialist-era housing in pixel-art 
 [dependencies]
 glam = "0.34"
 log = "0.4"
-# From git until the branch `feature/mesh-textures-mouse-capture` is released.
-game-toolkit = { git = "https://github.com/sunsided/game-toolkit", branch = "feature/mesh-textures-mouse-capture", default-features = false, features = ["ui"] }
+# From git until the branch `feature/cascaded-shadows` is released.
+game-toolkit = { git = "https://github.com/sunsided/game-toolkit", branch = "feature/cascaded-shadows", default-features = false, features = ["ui"] }
 
 # On the web the toolkit logs to the browser console itself.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

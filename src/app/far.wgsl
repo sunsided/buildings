@@ -9,7 +9,7 @@ fn vs_main(in: MeshVertexIn) -> VsOut {
     // The corners have no tint, which would leave nothing of that of the house.
     out.color = in.inst_color;
     // Its parts cast their own shadows. While shadows are drawn, the camera is the sun.
-    if in.inst_color.g > 0.0 && all(camera.view_proj[0] == scene.dir_shadow[0]) {
+    if in.inst_color.g > 0.0 && mesh_shadow_texel() > 0.0 {
         out.clip = vec4<f32>(0.0);
     }
     return out;

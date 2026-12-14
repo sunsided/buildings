@@ -202,6 +202,12 @@ fn part_sources(look: Look) -> [String; 2] {
     [painted.clone(), painted]
 }
 
+/// A material whose vertex shader leaves everything in place, or moves it only along the light while
+/// shadows are drawn. So areas with shadows can leave out what is not in them.
+pub(super) fn still<'a>(label: &'a str, wgsl: &'a str) -> MaterialDesc<'a> {
+    MaterialDesc::new(label, wgsl).with_vertex_reach(0.0)
+}
+
 /// The light that an sRGB component stands for.
 fn linear(component: u8) -> f32 {
     let c = f32::from(component) / 255.0;
@@ -227,7 +233,7 @@ impl Parts {
     /// Compile them for `look`.
     pub fn new(gfx: &mut Graphics, look: Look) -> Self {
         let [solid, open] = part_sources(look);
-        let solid = MaterialDesc::new("part solid", &solid).with_texture();
+        let solid = still("part solid", &solid).with_texture();
         let open = MaterialDesc::new("part open", &open)
             .with_texture()
             .with_casts_shadows(false);
@@ -235,7 +241,7 @@ impl Parts {
         Self {
             solid: gfx.create_material(&solid),
             open: gfx.create_material(&open),
-            blind: gfx.create_material(&MaterialDesc::new("part blind", PART_BLIND)),
+            blind: gfx.create_material(&still("part blind", PART_BLIND)),
         }
     }
 }
@@ -254,7 +260,7 @@ impl Materials {
 
     /// Compile a set.
     fn build(gfx: &mut Graphics, sources: &Sources) -> Self {
-        let solid = MaterialDesc::new("solid", sources.solid).with_texture();
+        let solid = still("solid", sources.solid).with_texture();
         let open = MaterialDesc::new("open", sources.open)
             .with_texture()
             .with_casts_shadows(false);
