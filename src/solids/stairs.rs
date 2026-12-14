@@ -46,11 +46,11 @@ pub const fn half(design: &Design) -> i32 {
 pub fn landing(design: &Design) -> [i32; 2] {
     let [_, depth] = design.stairwell();
     let reach = HALF_LANDING + half(design) / RISE * TREAD;
-    let front = front(depth);
+    let (front, back) = (front(depth), back(depth, design.section.depth()));
     if design.gallery.is_some() {
-        [front, depth[1] - reach]
+        [front, back - reach]
     } else {
-        [front + reach, depth[1]]
+        [front + reach, back]
     }
 }
 
@@ -63,6 +63,12 @@ pub const fn front(depth: [i32; 2]) -> i32 {
     } else {
         depth[0] + INNER
     }
+}
+
+/// Where the clear space of a stairwell within the depths `depth` ends, in a house that is `whole`
+/// units deep: at an inner wall, or at the far facade.
+fn back(depth: [i32; 2], whole: i32) -> i32 {
+    depth[1].min(whole - OUTER)
 }
 
 /// Where things are in one stairwell. Depths are counted from the half landings; behind a gallery
@@ -99,7 +105,7 @@ impl Well {
             b: [x[1] - lane, x[1]],
             front,
             run: [first, first + half(&parts.design) / RISE * TREAD],
-            back: depth[1],
+            back: back(depth, parts.depth()),
             turned: parts.design.gallery.is_some(),
         }
     }
@@ -154,7 +160,9 @@ fn add_entry(parts: &mut Parts, well: &Well) {
     let [_, depth] = parts.stairwell();
     let mut base = |x, y, z| parts.add(Material::Stair, IBox::new(x, y, z), 0);
 
-    base(well.x, [-2, porch], [depth[0].min(0), run_start]);
+    // It would show on the facade beside the steps to a door above the street.
+    let behind = if porch > 0 { OUTER } else { 0 };
+    base(well.x, [-2, porch], [depth[0].min(0) + behind, run_start]);
     base([well.x[0], well.b[0]], [0, plinth], [run_start, run_end]);
     base(well.b, [0, plinth], [level, run_end]);
     for step in 0..steps {

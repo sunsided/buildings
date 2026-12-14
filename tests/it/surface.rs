@@ -6,6 +6,8 @@ use buildings::building::Building;
 use buildings::mesh::bake::Chunk;
 use buildings::mesh::{self, Face, Zone};
 use buildings::paint::finish::Pattern;
+use buildings::plan::OUTER;
+use buildings::solids::Material;
 use buildings::spec::{Kind, Look, Spec, Wear};
 use buildings::units::{Dir, IBox};
 
@@ -75,6 +77,28 @@ fn nothing_is_missing_between_pillars() {
         }
     }
     assert!(seen > 10_000, "only {seen} places");
+}
+
+/// Stairs end at the inside of the outer walls, or they show from the street in every look.
+#[test]
+fn stairs_stay_out_of_the_outer_walls() {
+    for building in samples() {
+        let inside = IBox::new(
+            [OUTER, building.length() - OUTER],
+            [0, i32::MAX],
+            [OUTER - building.design.stair_bay, building.depth() - OUTER],
+        );
+        let stairs = building.solids.iter();
+        // What lies in the ground does not show.
+        let stairs = stairs.filter(|s| s.material == Material::Stair && s.bounds.max.y > 0);
+        for stair in stairs {
+            let reach = IBox {
+                min: stair.bounds.min.with_y(0),
+                ..stair.bounds
+            };
+            assert_eq!(reach.intersect(&inside), Some(reach), "{:?}", building.spec);
+        }
+    }
 }
 
 /// Fails if two of `faces`, all in one plane, share a cell.
