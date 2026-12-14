@@ -20,8 +20,8 @@ pub struct Picture {
     pub rgba: Vec<u8>,
 }
 
-/// The entrance side of `building`, as large as fits into `limit` (width and height in pixels).
-/// Of a very long one, only its middle.
+/// The entrance side of `building` with all its blocks, as large as fits into `limit` (width and
+/// height in pixels). Of a very long one, only its middle.
 /// Its lowest row is the street.
 #[must_use]
 pub fn elevation(building: &Building, limit: [i32; 2]) -> Picture {
@@ -29,18 +29,32 @@ pub fn elevation(building: &Building, limit: [i32; 2]) -> Picture {
     const MARGIN: [i32; 2] = [8, 24];
     /// Units per pixel beyond which windows are no longer recognizable.
     const COARSEST: i32 = 4;
-    let whole = building.length() + 2 * MARGIN[0];
-    let height = building.crown() + MARGIN[1];
+    let outline = building.outline();
+    // Balconies and galleries of wings may look to the sides.
+    let aside = if building.wings.is_empty() {
+        MARGIN[0]
+    } else {
+        -DEPTH[0]
+    };
+    let whole = outline.size().x + 2 * aside;
+    let height = building.highest() + MARGIN[1];
     let fit = |size: i32, limit: i32| (size + limit - 1) / limit;
     let scale = fit(whole, limit[0])
         .min(COARSEST)
         .max(fit(height, limit[1]));
     let width = whole.min(limit[0] * scale);
-    let left = (whole - width) / 2 - MARGIN[0];
+    let left = outline.min.x + (whole - width) / 2 - aside;
     let size = [width / scale, height / scale];
     let mut rgba = Vec::with_capacity(index(size[0] * size[1] * 4));
     for row in (0..size[1]).rev() {
         for col in 0..size[0] {
+            // shortcut: a single block is shown mirrored, as seen from behind its facade. Turn it, too, once
+            // the pictures of all types may change.
+            let col = if building.wings.is_empty() {
+                col
+            } else {
+                size[0] - 1 - col
+            };
             let x = left + col * scale + scale / 2;
             rgba.extend(pixel(building, x, row * scale + scale / 2));
         }
@@ -52,13 +66,25 @@ pub fn elevation(building: &Building, limit: [i32; 2]) -> Picture {
     }
 }
 
-/// The colour of the first thing seen at `x` and `y`, transparent if there is none.
+/// The colour of the first thing seen at `x` and `y`, in whichever block, transparent if there is none.
 fn pixel(building: &Building, x: i32, y: i32) -> [u8; 4] {
-    look(building, Dir::ZNeg, [x, y]).map_or([0; 4], |([r, g, b], _)| [r, g, b, 255])
+    /// The side of a block that looks at the street, by its [turn](crate::wing::Place::turn).
+    const FRONT: [Dir; 4] = [Dir::ZNeg, Dir::XNeg, Dir::ZPos, Dir::XPos];
+    let cell = IBox::new([x, x + 1], [y, y + 1], [0, 1]);
+    let seen = building.blocks().filter_map(|(place, block)| {
+        let dir = FRONT[usize::from(place.turn % 4)];
+        let along = place.inwards(&cell).min[dir.tangents()[0]];
+        let (colour, solid) = look(block, dir, [along, y])?;
+
+        Some((place.outwards(&solid.bounds).min.z, colour))
+    });
+
+    seen.min_by_key(|(z, _)| *z)
+        .map_or([0; 4], |(_, [r, g, b])| [r, g, b, 255])
 }
 
 /// The colour of the first thing seen, and its box, when looking straight at the side `dir` of the
-/// building, at a place along the [tangents](Dir::tangents) of `dir`, in units.
+/// first block of `building`, at a place along the [tangents](Dir::tangents) of `dir`, in units.
 #[must_use]
 pub fn look(building: &Building, dir: Dir, [u, v]: [i32; 2]) -> Option<([u8; 3], &Solid)> {
     let axis = dir.axis();
@@ -104,4 +130,28 @@ pub fn look(building: &Building, dir: Dir, [u, v]: [i32; 2]) -> Option<([u8; 3],
     let paint::Rgba([rgb @ .., alpha]) = paint::texel(&texel, |p| building.is_opaque(p));
 
     (alpha >= GLASS).then_some((rgb, solid))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::spec::{Kind, Spec};
+
+    /// Both towers of different height are there, with the lobby between them.
+    #[test]
+    fn it_shows_all_blocks() {
+        let building = Building::generate(Spec::usual(Kind::TwinTower, 17));
+        let picture = elevation(&building, [264, 84]);
+        let [width, height] = picture.size;
+
+        // How many rows at the top of a column are empty, up to the sky above the roof.
+        let sky = |col: usize| {
+            let alphas = (0..height).map(|row| picture.rgba[(row * width + col) * 4 + 3]);
+            alphas.take_while(|alpha| *alpha == 0).count()
+        };
+        // From the street, the first block is on the left.
+        let [tall, lobby, low] = [width / 4, width / 2, width * 3 / 4].map(sky);
+        assert!(low < height / 3, "the second tower: {low} of {height}");
+        assert!(tall < low && lobby < height / 3, "{tall}, {lobby}, {low}");
+    }
 }

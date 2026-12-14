@@ -346,16 +346,9 @@ fn window_drag(ctx: &Context) -> Vec2 {
     Vec2::new(x / scale.0, y / scale.1)
 }
 
-/// The height of the highest block of `building`, see [`Building::crown`].
-fn highest(building: &Building) -> i32 {
-    let blocks = building.blocks();
-
-    blocks.map(|(_, block)| block.crown()).max().unwrap_or(0)
-}
-
 /// The point to circle around: a bit below the middle of the building.
 fn centre(building: &Building) -> Vec3 {
-    Vec3::new(0.0, metres(highest(building)) * 0.45, 0.0)
+    Vec3::new(0.0, metres(building.highest()) * 0.45, 0.0)
 }
 
 /// The distance from which all of `building` is in view.
@@ -367,7 +360,7 @@ fn overview(building: &Building) -> f32 {
         .map(|p| p.x.abs().max(p.z.abs()))
         .fold(0.0, f32::max);
 
-    (reach * 2.07).max(metres(highest(building)) * 1.7 + 12.0)
+    (reach * 2.07).max(metres(building.highest()) * 1.7 + 12.0)
 }
 
 /// How far `building` reaches from the middle in plan, and its height, in metres.
@@ -409,18 +402,23 @@ fn shadows(extent: Vec2, sun: f32) -> (Vec3, f32) {
     (Vec3::Y * height * -0.5, reach.max(along).max(across))
 }
 
-/// Someone in front of a street door near the middle.
+/// Someone in front of a street door near the middle, or of the middle if there is none on this side.
 fn visitor(building: &Building) -> Walker {
+    let outline = building.outline();
+    // With another block before it, those of the first one lead to a court.
+    let is_in_front = outline.min.z == 0;
     let doors: Vec<_> = building
         .openings
         .iter()
-        .filter(|o| o.kind == crate::building::OpeningKind::StreetDoor)
+        .filter(|o| is_in_front && o.kind == crate::building::OpeningKind::StreetDoor)
         .collect();
     let x = doors
         .get(doors.len() / 2)
-        .map_or(0.0, |d| float(d.x[0] + d.x[1]) * 0.5);
+        .map_or(float(outline.min.x + outline.max.x) * 0.5, |d| {
+            float(d.x[0] + d.x[1]) * 0.5
+        });
 
-    let z = building.outline().min.z - 160;
+    let z = outline.min.z - 160;
 
     Walker::new(building.bend.to_world(Vec3::new(x, 0.0, float(z))))
 }
@@ -460,6 +458,24 @@ mod tests {
                     assert!(is_mapped(shadow, sun, area), "{kind:?}: shadow of {p}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn walks_start_close_to_the_front() {
+        for kind in Kind::ALL {
+            let building = Building::generate(Spec::usual(kind, 17));
+            let feet = building.bend.to_local(visitor(&building).feet);
+            assert!(!building.is_indoors(feet), "{kind:?}");
+
+            // Straight ahead there is a wall, or a door in it, not far behind the front.
+            let ahead = building.blocks().filter_map(|(place, block)| {
+                let body = IBox::new([0, block.length()], [0, 1], [0, block.depth()]);
+                let [low, high] = place.outwards(&body).corners();
+                (low.x..high.x).contains(&feet.x).then_some(low.z - feet.z)
+            });
+            let nearest = ahead.fold(f32::MAX, f32::min);
+            assert!((0.0..200.0).contains(&nearest), "{kind:?}: {nearest}");
         }
     }
 }
