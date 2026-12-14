@@ -204,6 +204,20 @@ fn no_window_is_walled_up() {
     }
 }
 
+/// The back of one block of the higher square stands at the lower one.
+#[test]
+fn windows_look_over_lower_roofs() {
+    let house = twin_squares();
+    let (_, block) = house.blocks().last().expect("a wing");
+    let windows = |storey| {
+        let own = block.openings.iter().filter(|o| o.far && !o.end);
+        own.filter(|o| (o.y[0] - block.design.plinth) / block.design.storey_height == storey)
+            .count()
+    };
+    assert!(windows(3) < windows(4));
+    assert_eq!(windows(4), windows(5));
+}
+
 /// Wherever a house stands, its blocks stay together, around its middle.
 #[test]
 fn blocks_turn_together() {

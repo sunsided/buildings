@@ -153,6 +153,12 @@ pub fn build(spec: Spec, design: Design) -> Vec<(Place, Parts)> {
         let is_flat = matches!(design.roof, Roof::Eaves | Roof::Parapet(_) | Roof::Cornice);
         assert!(is_flat && !blocks[i].1.is_closed(), "wings have flat roofs");
 
+        let is_reached = design.has_stairs() || design.gallery.is_some() && design.stair_bay == 0;
+        assert!(
+            is_reached,
+            "blocks without stairs have galleries and no stair bays"
+        );
+
         let neighbours = seen_from(&blocks, i, |other| vec![body(other)]);
         blocks[i].1.neighbours = neighbours
             .into_iter()
