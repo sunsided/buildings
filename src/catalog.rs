@@ -14,6 +14,7 @@ use crate::wing::Wing;
 mod asia;
 mod gdr;
 mod hanoi;
+mod hong_kong;
 mod khrushchyovka;
 mod kyiv;
 mod layouts;
@@ -131,7 +132,12 @@ pub struct Design {
     pub add_ons: AddOns,
     /// Width of the open galleries along the entrance side that lead to the flats, if there are
     /// any. The stairs then start at the facade.
+    ///
+    /// A block beside the gallery of another one can have one that is 0 wide: its doors lead to that.
     pub gallery: Option<i32>,
+    /// How far the galleries go on before the first section and after the last one, to reach those of
+    /// another block.
+    pub gallery_beyond: [i32; 2],
     /// How far the stairwells stand out of the facade. Even, and more than the wall is thick, or 0.
     pub stair_bay: i32,
     /// What covers the outer walls.
@@ -176,6 +182,7 @@ impl Design {
             Kind::HdbSlab => asia::hdb_slab(spec.seed),
             Kind::Ugsarmal => ulaanbaatar::ugsarmal(),
             Kind::KhuTapThe => hanoi::khu_tap_the(),
+            Kind::TwinTower => hong_kong::twin_tower(),
         }
     }
 
@@ -199,6 +206,7 @@ impl Design {
             glazed: 0.0,
             add_ons: AddOns::NONE,
             gallery: None,
+            gallery_beyond: [0; 2],
             stair_bay: 0,
             cladding: Cladding::Panels,
             walls: &WALLS,

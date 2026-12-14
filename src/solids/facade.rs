@@ -1,7 +1,7 @@
 //! Outer walls with their openings, balconies, and what hangs on them.
 
 use crate::building::{Door, Opening, OpeningKind, Parts};
-use crate::catalog::{Balcony, Cladding};
+use crate::catalog::{Balcony, Cladding, Design};
 use crate::noise;
 use crate::plan::{DOOR_HEIGHT, DOOR_WIDTH, Front, OUTER, RoomKind};
 use crate::solids::{Material, add_ons, balcony, bay, porch, stairs, stone, trim};
@@ -20,6 +20,7 @@ const SIDE_WINDOW: i32 = 20;
 pub fn build(parts: &mut Parts) {
     for section in 0..parts.spec.sections {
         add_stair_openings(parts, section);
+        add_lift_doors(parts, section);
         let own_ground = parts.design.has_own_ground(section);
         for front in parts.layout(section, 1).fronts.clone() {
             for storey in i32::from(own_ground)..parts.design.storeys {
@@ -49,7 +50,7 @@ pub fn build(parts: &mut Parts) {
     if !parts.is_closed() {
         add_gables(parts);
     }
-    if let Some(depth) = parts.design.gallery {
+    if let Some(depth) = parts.design.gallery.filter(|depth| *depth > 0) {
         balcony::add_galleries(parts, depth);
     }
     if parts.design.mouldings {
@@ -124,7 +125,7 @@ fn add_stair_opening(parts: &mut Parts, kind: OpeningKind, section: i32, storey:
     });
 }
 
-/// The door of a flat or shared room to the gallery, in the middle of the part `run` of the facade.
+/// The door of a flat, a shared room or a lift to the gallery, in the middle of the part `run` of the facade.
 fn add_gallery_door(
     parts: &mut Parts,
     (front, run): (&Front, [i32; 2]),
@@ -150,6 +151,11 @@ fn add_gallery_door(
         rooms: [None, Some(hall)],
         bounds: IBox::new(x, y, [0, OUTER]),
     });
+    // Those of lifts slide into the wall.
+    if parts.design.section.room(front.key).1 == RoomKind::Lift {
+        return;
+    }
+
     let leaf = IBox::new(
         [x[0], x[0] + 1],
         [y[0], y[1] - 1],
@@ -157,6 +163,30 @@ fn add_gallery_door(
     );
     let is_flat = parts.design.section.room(front.key).0 > 0;
     parts.add(Material::Leaf, leaf, u32::from(is_flat));
+}
+
+/// The doors of lifts to the gallery, of those that have none to the landing of the stairs.
+fn add_lift_doors(parts: &mut Parts, section: i32) {
+    if parts.design.gallery.is_none() {
+        return;
+    }
+
+    let start = parts.section_start(section);
+    for storey in 0..parts.design.storeys {
+        let layout = parts.layout(section, storey);
+        let has_door = |key| {
+            let mut doors = layout.partitions.iter().filter(|wall| wall.door.is_some());
+            doors.any(|wall| wall.sides.contains(&Some(key)))
+        };
+        let lifts = layout.fronts.iter().filter(|front| {
+            let (_, kind) = parts.design.section.room(front.key);
+            kind == RoomKind::Lift && !front.far && !has_door(front.key)
+        });
+        for front in lifts.copied().collect::<Vec<_>>() {
+            let run = front.run.map(|x| start + x);
+            add_gallery_door(parts, (&front, run), section, storey);
+        }
+    }
 }
 
 /// Splits the facade `run` of a room other than a hall into the space for its door to the gallery and
@@ -199,6 +229,11 @@ fn free_part(parts: &Parts, front: &Front, section: i32, storey: i32) -> Option<
     })
 }
 
+/// Whether the room drawn as `key` has a balcony at `storey`, wherever it has a window but not a gallery.
+fn has_balcony(design: &Design, key: char, storey: i32) -> bool {
+    design.section.balconies.contains(key) && storey >= design.balconies_from
+}
+
 /// The openings of one room on one facade, with its balcony if it has one.
 fn add_room_openings(parts: &mut Parts, front: &Front, section: i32, storey: i32) {
     let (_, kind) = parts.design.section.room(front.key);
@@ -207,15 +242,15 @@ fn add_room_openings(parts: &mut Parts, front: &Front, section: i32, storey: i32
         return;
     };
     let start = parts.section_start(section);
-    let has_balcony =
-        parts.design.section.balconies.contains(front.key) && storey >= parts.design.balconies_from;
+    let is_gallery = parts.design.gallery.is_some() && !front.far;
+    let has_balcony = !is_gallery && has_balcony(&parts.design, front.key, storey);
     let mut run = front.run;
     if has_balcony {
         run = above_ground(parts, front, section);
     }
     run = run.map(|x| start + x);
     let is_entered = parts.design.section.is_entered(front.key);
-    if parts.design.gallery.is_some() && !front.far && is_entered {
+    if is_gallery && is_entered {
         if kind == RoomKind::Hall {
             add_gallery_door(parts, (front, run), section, storey);
             return;
@@ -262,7 +297,7 @@ fn add_room_openings(parts: &mut Parts, front: &Front, section: i32, storey: i32
 
         let reach = [x0 - 4, x0 + width + door + 4];
         balcony::add(parts, front.far, reach, storey, seed);
-    } else if front.far || parts.design.gallery.is_none() {
+    } else if !is_gallery {
         let window = [window, window + width];
         add_ons::add(parts, front, (section, storey), (window, seed));
     }

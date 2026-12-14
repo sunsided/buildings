@@ -481,6 +481,12 @@ impl Parts {
         }
     }
 
+    /// What other blocks of the house leave free of `bounds`.
+    #[must_use]
+    pub fn clear(&self, bounds: IBox) -> Vec<IBox> {
+        Neighbour::clear(&self.neighbours, bounds)
+    }
+
     /// The part of `run`, a stretch of a wall as in [`Self::against`], that no other block stands before
     /// at `storey`.
     #[must_use]

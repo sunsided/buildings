@@ -73,8 +73,15 @@ impl Stairs {
 
     /// Someone who came in from the street to the landing of the ground floor, and its height.
     fn visitor(&self, building: &Building) -> (Walker, f32) {
-        let start = building.bend.to_world(Vec3::new(self.centre, 0.0, -50.0));
-        let mut walker = Walker::new(start);
+        let mut start = Vec3::new(self.centre, 0.0, -50.0);
+        if !building.wings.is_empty() {
+            // Another block is in front. The way in is along the gallery, from the end of the house.
+            start = Vec3::new(float(building.length()) + 40.0, 0.0, -12.0);
+        }
+        let mut walker = Walker::new(building.bend.to_world(start));
+        if !building.wings.is_empty() {
+            go(&mut walker, building, Vec2::new(self.centre, -12.0));
+        }
         let [left, right] = self.flights;
         if building.design.gallery.is_some() {
             go(&mut walker, building, Vec2::new(self.centre, self.landing));
@@ -257,7 +264,8 @@ fn every_lift_goes_to_the_top_and_back() {
             assert_on_storey(&building, level, top);
         }
 
-        let has_lift = building.rooms.iter().any(|r| r.kind == RoomKind::Lift);
+        let mut rooms = building.blocks().flat_map(|(_, block)| &block.rooms);
+        let has_lift = rooms.any(|r| r.kind == RoomKind::Lift);
         assert!(has_lift || building.design.storeys <= 6);
     }
 }

@@ -60,9 +60,12 @@ fn copies_cover_the_whole_outside() {
     let looks = [Look::Painted, Look::Detailed];
     for (building, look) in super::samples().flat_map(|b| looks.map(|look| (b.clone(), look))) {
         let (copies, parts) = Kit::new(look).assemble(&building);
-        let zones = Zone::outside(&building).into_iter();
-        let chunks: Vec<_> = zones
-            .map(|zone| Chunk::new(&building, zone, look))
+        let blocks = building.blocks().map(|(_, block)| block);
+        let chunks: Vec<_> = blocks
+            .flat_map(|block| {
+                let zones = Zone::outside(block).into_iter();
+                zones.map(move |zone| Chunk::new(block, zone, look))
+            })
             .collect();
 
         let own = extent(chunks.iter().flat_map(|c| [&c.solid, &c.open]));

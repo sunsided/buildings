@@ -36,7 +36,7 @@ pub const LANE: f32 = 12.0;
 const DISTRICT: i32 = 4;
 
 /// What types stand together.
-const REGIONS: [&[Kind]; 11] = [
+const REGIONS: [&[Kind]; 12] = [
     &[Kind::Kt, Kind::Khrushchivka],
     &[Kind::Khrushchyovka, Kind::Brezhnevka, Kind::P44],
     &[Kind::Stalinka, Kind::Kommunalka, Kind::Khrushchyovka],
@@ -48,6 +48,7 @@ const REGIONS: [&[Kind]; 11] = [
     &[Kind::HdbSlab],
     &[Kind::Ugsarmal],
     &[Kind::KhuTapThe],
+    &[Kind::TwinTower],
 ];
 
 /// Different buildings of one type and length. Few enough that all of them fit into memory: a walk
@@ -460,7 +461,9 @@ fn pitch(spec: Spec, plot: f32) -> f32 {
     let design = Design::of(spec);
     let height = design.storeys * design.storey_height;
 
-    plot.max(metres(design.section.depth()) + SUN * metres(height))
+    let depth = design.outline(spec.sections).size().z;
+
+    plot.max(metres(depth) + SUN * metres(height))
 }
 
 /// Four houses around a court, with their entrances inside.
