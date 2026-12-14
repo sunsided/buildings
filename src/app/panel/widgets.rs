@@ -352,13 +352,14 @@ pub(super) fn register_height(entries: usize, headings: usize) -> f32 {
 
 /// A board like the register of tenants beside a street door: each of `entries` is a name and a
 /// remark, `parts` say before which of them a heading goes. Scrolls if `rect` is lower than
-/// [`register_height`]. Returns the one clicked.
+/// [`register_height`]. The entry `chosen` stands out, and comes into view if `is_sought`. Returns the one
+/// clicked.
 pub(super) fn register(
     ui: &mut egui::Ui,
     rect: Rect,
     parts: &[(usize, &str)],
     entries: &[(&str, &str)],
-    chosen: usize,
+    (chosen, is_sought): (usize, bool),
 ) -> Option<usize> {
     let painter = ui.painter();
     let corners = CornerRadius::same(ROUND);
@@ -376,7 +377,7 @@ pub(super) fn register(
             let height = register_height(entries.len(), parts.len()) - 2.0 * FRAME;
             let size = vec2(ui.available_width(), height);
             let (list, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-            register_entries(ui, list, parts, entries, chosen)
+            register_entries(ui, list, parts, entries, (chosen, is_sought))
         })
     });
 
@@ -402,7 +403,7 @@ fn register_entries(
     rect: Rect,
     parts: &[(usize, &str)],
     entries: &[(&str, &str)],
-    chosen: usize,
+    (chosen, is_sought): (usize, bool),
 ) -> Option<usize> {
     let painter = ui.painter();
     let mut clicked = None;
@@ -421,7 +422,7 @@ fn register_entries(
             clicked = Some(i);
         }
         // Whoever uses the keyboard has to see where they are.
-        if entry.gained_focus() {
+        if entry.gained_focus() || is_sought && i == chosen {
             entry.scroll_to_me(None);
         }
         top += ENTRY;

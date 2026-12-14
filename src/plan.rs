@@ -112,14 +112,18 @@ impl SectionPlan {
     }
 
     /// Whether one steps from the gallery of a house into the room drawn as `key`: the hall of a flat,
-    /// or its living room if it has none.
+    /// its living room if it has none, or its kitchen if it has neither.
     #[must_use]
     pub fn is_entered(&self, key: char) -> bool {
         let (flat, kind) = self.room(key);
-        let mut own = self.legend.iter().filter(|(_, f, _)| *f == flat);
+        let has = |kind| self.legend.iter().any(|&(_, f, k)| f == flat && k == kind);
 
-        kind == RoomKind::Hall
-            || kind == RoomKind::Living && own.all(|(.., k)| *k != RoomKind::Hall)
+        match kind {
+            RoomKind::Hall => true,
+            RoomKind::Living => !has(RoomKind::Hall),
+            RoomKind::Kitchen => !has(RoomKind::Hall) && !has(RoomKind::Living),
+            _ => false,
+        }
     }
 
     /// The letter at a cell, `None` outside the plan.

@@ -78,9 +78,10 @@ impl Panel {
             if options.walking {
                 show_hints(ctx, lift);
             } else if options.panel {
+                let was_open = *register;
                 show_panel(ctx, options, &picture, register);
                 if *register {
-                    show_register(ctx, options, register);
+                    show_register(ctx, options, register, !was_open);
                 }
             } else {
                 show_tab(ctx, options);
@@ -188,15 +189,16 @@ const fn next_number(number: u32) -> u32 {
     number % 199 + 1
 }
 
-/// The register of all types beside the panel. A choice closes it.
-fn show_register(ctx: &egui::Context, options: &mut Options, open: &mut bool) {
+/// The register of all types beside the panel. A choice closes it. Whoever has `just_opened` it sees the
+/// current type first.
+fn show_register(ctx: &egui::Context, options: &mut Options, open: &mut bool, just_opened: bool) {
     /// Where each part of the register starts, with its heading.
     const PARTS: [(usize, &str); 5] = [
         (0, "Ukraine"),
         (2, "Soviet Union"),
         (8, "East Germany"),
         (12, "Poland, Latvia, Armenia"),
-        (16, "East Asia"),
+        (16, "Asia"),
     ];
     /// Width of the register.
     const BOARD: f32 = 344.0;
@@ -213,7 +215,8 @@ fn show_register(ctx: &egui::Context, options: &mut Options, open: &mut bool) {
         let height = whole.min(room_below(ui.ctx()));
         let (rect, _) = ui.allocate_exact_size(vec2(BOARD, height), Sense::click());
         let chosen = Kind::ALL.iter().position(|k| *k == options.spec.kind);
-        let choice = widgets::register(ui, rect, &PARTS, &entries, chosen.unwrap_or(0));
+        let chosen = (chosen.unwrap_or(0), just_opened);
+        let choice = widgets::register(ui, rect, &PARTS, &entries, chosen);
         if let Some(i) = choice {
             choose(options, Kind::ALL[i]);
             *open = false;

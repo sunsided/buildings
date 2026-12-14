@@ -150,7 +150,7 @@ fn add_gallery_door(
     parts.add(Material::Leaf, leaf, 1);
 }
 
-/// Splits the facade `run` of a living room into the space for its door to the gallery and the rest.
+/// Splits the facade `run` of a living room or kitchen into the space for its door to the gallery and the rest.
 /// The door comes last, in mirrored flats first.
 const fn beside_window([from, to]: [i32; 2], is_mirrored: bool) -> ([i32; 2], [i32; 2]) {
     /// Width of a door with the wall on both sides of it, in units.

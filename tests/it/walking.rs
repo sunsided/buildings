@@ -209,8 +209,12 @@ fn visit_along_gallery(building: &Building, stairs: &Stairs, mut walker: Walker,
     go(&mut walker, building, Vec2::new(stairs.centre, -12.0));
     let mut visited = 0;
     let plan = &building.design.section;
-    let halls = doors_to(building, RoomKind::Hall, level);
-    for door in halls.chain(doors_to(building, RoomKind::Living, level)) {
+    let entered = [RoomKind::Hall, RoomKind::Living, RoomKind::Kitchen];
+    for door in entered
+        .map(|kind| doors_to(building, kind, level))
+        .into_iter()
+        .flatten()
+    {
         let x = middle(&door.bounds).x;
         let mut guest = walker;
         go(&mut guest, building, Vec2::new(x, -12.0));
