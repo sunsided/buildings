@@ -7,7 +7,7 @@ fn vs_main(in: MeshVertexIn) -> VsOut {
     let off = scene.eye_time.xyz - lamp;
     let away = length(off);
     // In front of the lantern, whose arm would cut it in half.
-    var out = speck(in, lamp + off / max(away, 0.001) * min(0.6, away * 0.5), in.data.z);
+    var out = speck(in, lamp + off / max(away, 0.001) * min(0.6, away * 0.5), in.data.z, 1.0);
     out.data.x = in.params.x * smoothstep(1.5, 5.0, away);
     if scene.ambient.b >= 0.15 {
         // By day there is none: beyond the far plane, whichever way depth runs.

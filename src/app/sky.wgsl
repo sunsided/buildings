@@ -1,4 +1,5 @@
 // The sky: bands from haze to blue, with flat clouds drifting by; at night the moon and stars.
+// `params.y`: how many pixels of the canvas one of the picture takes each way.
 
 fn hash(p: vec2<f32>) -> f32 {
     let q = fract(p * vec2<f32>(0.1031, 0.1030) + vec2<f32>(0.71, 0.113));
@@ -21,7 +22,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let haze = scene.fog.rgb;
     let up = clamp(dir.y, 0.0, 1.0);
     let left = dusk();
-    let px = length(fwidth(dir)) * 0.6;
+    // Stars fill a pixel of the picture, however many are drawn for it: they would fade otherwise.
+    let px = length(fwidth(dir)) * in.params.y * 0.6;
     var color = mix(haze, vec3<f32>(0.165, 0.335, 0.560) * left, pow(up, 0.55));
     if night() > 0.5 {
         let disc = moon(dir, px);
