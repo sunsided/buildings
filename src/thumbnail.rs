@@ -47,14 +47,8 @@ pub fn elevation(building: &Building, limit: [i32; 2]) -> Picture {
     let size = [width / scale, height / scale];
     let mut rgba = Vec::with_capacity(index(size[0] * size[1] * 4));
     for row in (0..size[1]).rev() {
-        for col in 0..size[0] {
-            // shortcut: a single block is shown mirrored, as seen from behind its facade. Turn it, too, once
-            // the pictures of all types may change.
-            let col = if building.wings.is_empty() {
-                col
-            } else {
-                size[0] - 1 - col
-            };
+        // From the street, the first section is on the right.
+        for col in (0..size[0]).rev() {
             let x = left + col * scale + scale / 2;
             rgba.extend(pixel(building, x, row * scale + scale / 2));
         }
@@ -134,8 +128,12 @@ pub fn look(building: &Building, dir: Dir, [u, v]: [i32; 2]) -> Option<([u8; 3],
 
 #[cfg(test)]
 mod tests {
+    use glam::Vec3;
+
     use super::*;
+    use crate::building::OpeningKind;
     use crate::spec::{Kind, Spec};
+    use crate::units::{cell, float, metres};
 
     /// Both towers of different height are there, with the lobby between them.
     #[test]
@@ -153,5 +151,40 @@ mod tests {
         let [tall, lobby, low] = [width / 4, width / 2, width * 3 / 4].map(sky);
         assert!(low < height / 3, "the second tower: {low} of {height}");
         assert!(tall < low && lobby < height / 3, "{tall}, {lobby}, {low}");
+    }
+
+    /// The street door is as far to the left or right of the middle as in front of the house.
+    #[test]
+    fn left_is_left() {
+        for kind in [Kind::Khrushchyovka, Kind::Ugsarmal, Kind::HdbSlab] {
+            let building = Building::generate(Spec {
+                sections: 1,
+                ..Spec::usual(kind, 17)
+            });
+            // Large enough for a pixel per unit.
+            let picture = elevation(&building, [2000, 2000]);
+            let width = i32::try_from(picture.size[0]).expect("a small picture");
+            let door = building.openings.iter();
+            let mut door = door.filter(|o| o.kind == OpeningKind::StreetDoor);
+            let door = door.next().expect("a street door");
+            let [x, y] = [door.x, door.y].map(|[from, to]| i32::midpoint(from, to));
+
+            // Someone who looks from the street at the house, towards `z`, has `x` on the left.
+            let middle = Vec3::new(float(x) + 0.5, 0.0, 0.0);
+            let aside = building.bend.to_world(middle).x / metres(1);
+            let col = cell(float(width) * 0.5 - aside);
+            let row = picture.size[1] - 1 - index(y);
+            let at = |col: i32| {
+                let start = (row * picture.size[0] + index(col)) * 4;
+                &picture.rgba[start..start + 3]
+            };
+            let (colour, _) = look(&building, Dir::ZNeg, [x, y]).expect("a door");
+            assert_eq!(at(col), colour, "{kind:?}");
+            assert_ne!(
+                at(width - 1 - col),
+                colour,
+                "{kind:?} looks the same mirrored"
+            );
+        }
     }
 }
