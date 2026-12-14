@@ -464,8 +464,15 @@ impl Stage {
     }
 
     /// Draw everything in view. The land fades completely within `horizon` metres. The sun or
-    /// moon is `toward` there.
-    pub fn draw(&self, painter: &mut Painter<'_>, camera: &Camera3D, horizon: f32, toward: Vec3) {
+    /// moon is `toward` there. A pixel of the picture takes `block` of the canvas each way.
+    pub fn draw(
+        &self,
+        painter: &mut Painter<'_>,
+        camera: &Camera3D,
+        horizon: f32,
+        toward: Vec3,
+        block: u16,
+    ) {
         let eye = camera.eye;
         let frustum = Frustum::new(Mat4::from_cols_array_2d(&camera.view_proj()));
         let growing = self.coming.iter().filter(|_| self.rising);
@@ -519,15 +526,21 @@ impl Stage {
             );
             painter.mesh_ex(self.ground, land.with_params(self.site), materials.ground);
         }
-        let sky = MeshInstance::new(transform::translation(eye), [1.0; 4])
-            .with_params([adapted, 0.0, 0.0, 0.0]);
+        let sky = MeshInstance::new(transform::translation(eye), [1.0; 4]).with_params([
+            adapted,
+            f32::from(block),
+            0.0,
+            0.0,
+        ]);
         painter.mesh_ex(self.sky, sky, materials.sky);
     }
 
-    /// Draw what is so small and quick that the mean of several frames would lose it.
-    pub fn draw_specks(&self, painter: &mut Painter<'_>, eye: Vec3) {
-        self.specks.draw_dust(painter);
-        self.specks.draw_insects(painter, &self.lanterns.lamps(eye));
+    /// Draw what is so small and quick that the mean of several frames would lose it. A
+    /// pixel of the picture takes `block` of the canvas each way.
+    pub fn draw_specks(&self, painter: &mut Painter<'_>, eye: Vec3, block: u16) {
+        let lamps = self.lanterns.lamps(eye);
+        self.specks.draw_dust(painter, block);
+        self.specks.draw_insects(painter, &lamps, block);
     }
 }
 
