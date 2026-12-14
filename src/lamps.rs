@@ -27,7 +27,7 @@ const STAIRWELLS: i32 = 55;
 pub fn in_room(building: &Building, room: u32) -> u8 {
     let Room { kind, section, .. } = building.rooms[room as usize];
     match kind {
-        RoomKind::Stair | RoomKind::Lift => in_stairwell(section),
+        RoomKind::Stair | RoomKind::Lift | RoomKind::Landing => in_stairwell(section),
         RoomKind::Tower | RoomKind::Passage | RoomKind::Undercroft => NONE,
         _ => {
             let own = noise::mix(noise::mix(building.spec.seed, 80), room);
@@ -107,6 +107,19 @@ mod tests {
             let same = lamps.windows(2).filter(|l| l[0] == l[1] && l[0] < STAIRS);
             assert!(same.count() * 2 < lamps.len(), "{kind:?}");
         }
+    }
+
+    /// The lobbies beside a landing go on and off with the stairwell.
+    #[test]
+    fn lobbies_have_the_lamp_of_the_stairwell() {
+        let building = Building::generate(Spec::usual(Kind::Ugsarmal, 17));
+        let rooms = (0..).zip(&building.rooms);
+        let lobbies = rooms.filter(|(_, room)| room.kind == RoomKind::Landing);
+        let lamps: Vec<u8> = lobbies.map(|(i, _)| in_room(&building, i)).collect();
+
+        // Two on each storey.
+        assert_eq!(lamps.len(), 4 * 9 * 2);
+        assert!(lamps.iter().all(|lamp| *lamp >= STAIRS));
     }
 
     #[test]
