@@ -24,11 +24,13 @@ mod ground;
 mod hidden;
 mod lanterns;
 mod materials;
+mod plates;
 mod specks;
 mod town;
 
 use lanterns::Lanterns;
 use materials::Materials;
+use plates::Plates;
 use specks::Specks;
 use town::Town;
 pub(super) use town::VIEW;
@@ -135,6 +137,8 @@ pub(super) struct Stage {
     site: [f32; 4],
     /// Street lanterns in front of the building on display.
     lanterns: Lanterns,
+    /// House numbers beside its street doors.
+    plates: Plates,
     /// Dust in rooms, and insects around the lanterns.
     specks: Specks,
     /// A cube to draw the sky on.
@@ -165,6 +169,7 @@ impl Stage {
             ground: ground::mesh(gfx, building),
             site: site(building),
             lanterns: Lanterns::new(gfx, building),
+            plates: Plates::new(gfx, building),
             specks: Specks::new(gfx),
             sky: sky_mesh(gfx),
         };
@@ -408,12 +413,14 @@ impl Stage {
         self.ground = ground::mesh(gfx, building);
         self.site = site(building);
         self.lanterns.move_to(building);
+        self.plates.replace(plates::of(building));
     }
 
-    /// In the city, put up the lanterns around `eye`.
+    /// In the city, put up the lanterns and house numbers around `eye`.
     pub fn put_up_lanterns(&mut self, eye: Vec3) {
         if let Some(town) = &self.town {
             self.lanterns.spread(town.lanterns(eye));
+            self.plates.replace(town.plates(eye));
         }
     }
 
@@ -490,6 +497,7 @@ impl Stage {
         }
 
         self.lanterns.draw(painter);
+        self.plates.draw(painter);
         self.specks.draw_halos(painter, self.lanterns.all_lamps());
         self.specks.draw_dust(painter);
         self.specks

@@ -137,10 +137,11 @@ pub(super) fn places(design: &Design, sections: i32, bend: &Bend) -> Vec<Mat4> {
         .collect()
 }
 
-/// The corners and triangles of a lantern: boxes whose vertices say in `data` whether they glow.
+/// The corners and triangles of a lantern.
 fn shape() -> (Vec<MeshVertex>, Vec<u32>) {
     let [up, back] = LAMP;
-    let boxes = [
+
+    boxes(&[
         // Foot, post, arm, hood and lamp.
         ([-0.14, 0.0, -0.14], [0.14, 0.9, 0.14], 0.0),
         ([-0.06, 0.9, -0.06], [0.06, up, 0.06], 0.0),
@@ -155,10 +156,16 @@ fn shape() -> (Vec<MeshVertex>, Vec<u32>) {
             [0.13, up - 0.10, back + 0.30],
             1.0,
         ),
-    ];
+    ])
+}
+
+/// The corners and triangles of some boxes, each from its lowest to its highest corner. The vertices say
+/// in `data` whether they glow, which is the last number of a box, then where they are.
+pub(super) fn boxes(boxes: &[([f32; 3], [f32; 3], f32)]) -> (Vec<MeshVertex>, Vec<u32>) {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
-    for (low, high, glow) in boxes.map(|(a, b, glow)| (Vec3::from(a), Vec3::from(b), glow)) {
+    for (low, high, glow) in boxes {
+        let [low, high] = [low, high].map(|corner| Vec3::from(*corner));
         for dir in Dir::ALL {
             let base = id(vertices.len());
             let [u, v] = dir.tangents();
@@ -168,7 +175,7 @@ fn shape() -> (Vec<MeshVertex>, Vec<u32>) {
                 corner[v] = if b { high[v] } else { low[v] };
                 let normal = dir.step().as_vec3().to_array();
                 let vertex = MeshVertex::new(corner.to_array(), normal);
-                vertices.push(vertex.with_data([glow, 0.0, 0.0, 0.0]));
+                vertices.push(vertex.with_data([*glow, corner.x, corner.y, corner.z]));
             }
 
             indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
