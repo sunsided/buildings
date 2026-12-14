@@ -25,6 +25,7 @@ macro_rules! detail {
         concat!(
             include_str!("../noise.wgsl"),
             include_str!("../sky_fine.wgsl"),
+            include_str!("../shadow.wgsl"),
             include_str!("../detail.wgsl"),
             include_str!($own)
         )
@@ -117,6 +118,7 @@ const PAINTED: &str = concat!(
     include_str!("../night.wgsl"),
     include_str!("../lamp.wgsl"),
     include_str!("../own.wgsl"),
+    include_str!("../shadow.wgsl"),
     include_str!("../surface.wgsl")
 );
 
@@ -193,6 +195,7 @@ fn part_sources(look: Look) -> [String; 2] {
     let painted = [
         &shared,
         include_str!("../kit.wgsl"),
+        include_str!("../shadow.wgsl"),
         include_str!("../surface.wgsl"),
     ]
     .concat();
