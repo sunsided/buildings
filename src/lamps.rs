@@ -169,6 +169,9 @@ mod tests {
                 .filter(|o| matches!(o.kind, OpeningKind::Window | OpeningKind::BalconyDoor));
             assert!(in_rooms.count() <= lamps.len() - of_stairs, "{kind:?}");
             // Hardly any two rooms next to each other go on and off together.
+            let windows = building.solids.iter();
+            let windows = windows.filter(|s| s.material == Material::Window);
+            let lamps: Vec<u8> = windows.map(|window| behind(&building, window)).collect();
             let same = lamps.windows(2).filter(|l| l[0] == l[1] && l[0] < STAIRS);
             assert!(same.count() * 2 < lamps.len().max(1), "{kind:?}");
         }
@@ -232,8 +235,9 @@ mod tests {
             }
         }
 
-        // The largest ones have none.
-        assert!(found >= 5 * (Kind::ALL.len() - 3), "{found}");
+        // The largest ones have none, and neither has the Mark I block, where each room has a door beside
+        // its window that the same lamp shines through.
+        assert!(found >= 5 * (Kind::ALL.len() - 4), "{found}");
     }
 
     #[test]

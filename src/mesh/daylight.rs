@@ -436,10 +436,13 @@ mod tests {
                 let panes: Vec<f32> = own.map(|o| at(&light, &o)).collect();
                 for pane in &panes {
                     assert!(*pane > 0.25 && *pane <= 1.0, "{kind:?} {room:?}: {pane}");
-                    assert!(*pane > place, "{kind:?} {room:?}: {pane}, {place}");
                 }
                 if panes.is_empty() {
                     assert!((0.0..0.3).contains(&place), "{kind:?} {room:?}: {place}");
+                } else {
+                    // With several windows the middle may be brighter than the dimmest one.
+                    let is_brightest = panes.iter().any(|pane| *pane > place);
+                    assert!(is_brightest, "{kind:?} {room:?}: {panes:?}, {place}");
                 }
             }
         }

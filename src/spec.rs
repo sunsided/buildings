@@ -49,11 +49,13 @@ pub enum Kind {
     KhuTapThe,
     /// Two high-rise towers of Hong Kong around a court each, which share a lobby at one corner.
     TwinTower,
+    /// Resettlement block of Hong Kong: two wings of single rooms, with latrines in the link between them.
+    MarkOne,
 }
 
 impl Kind {
     /// Every type, in catalogue order.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Kt,
         Self::Khrushchivka,
         Self::Khrushchyovka,
@@ -76,6 +78,7 @@ impl Kind {
         Self::Ugsarmal,
         Self::KhuTapThe,
         Self::TwinTower,
+        Self::MarkOne,
     ];
 
     /// The name people use for it.
@@ -104,6 +107,7 @@ impl Kind {
             Self::Ugsarmal => "Ugsarmal",
             Self::KhuTapThe => "Khu tap the",
             Self::TwinTower => "Twin Tower",
+            Self::MarkOne => "Mark I",
         }
     }
 
@@ -133,6 +137,7 @@ impl Kind {
             Self::Ugsarmal => "Type 92-07C-UB, Ulaanbaatar, 1973",
             Self::KhuTapThe => "Thanh Cong estate, Hanoi, 1974",
             Self::TwinTower => "Galleries around two courts, Hong Kong, 1970",
+            Self::MarkOne => "Resettlement block, Hong Kong, from 1954",
         }
     }
 
@@ -142,7 +147,7 @@ impl Kind {
         match self {
             Self::RingHouse => 26..=26,
             Self::Falowiec => 1..=16,
-            Self::FrankfurterTor | Self::TwinTower => 1..=1,
+            Self::FrankfurterTor | Self::TwinTower | Self::MarkOne => 1..=1,
             _ => 1..=8,
         }
     }
@@ -153,7 +158,7 @@ impl Kind {
         match self {
             Self::RingHouse => 26,
             Self::Falowiec => 5,
-            Self::FrankfurterTor | Self::TwinTower => 1,
+            Self::FrankfurterTor | Self::TwinTower | Self::MarkOne => 1,
             Self::Kt | Self::HdbSlab => 2,
             Self::Stalinka
             | Self::Kommunalka

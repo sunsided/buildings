@@ -1,4 +1,4 @@
-//! Houses of several blocks: four around a court, and an H.
+//! Houses of several blocks: four around a court, an H, and two types.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -160,9 +160,20 @@ fn twin_tower() -> Building {
     Building::generate(Spec::usual(Kind::TwinTower, 17))
 }
 
-/// All houses of several blocks: those above, and the type that is one.
-fn houses() -> [Building; 4] {
-    [hollow_square(), twin_squares(), capital_h(), twin_tower()]
+/// The H of two wings with rooms back to back, which is a type.
+fn mark_one() -> Building {
+    Building::generate(Spec::usual(Kind::MarkOne, 17))
+}
+
+/// All houses of several blocks: those above, two of which are types.
+fn houses() -> [Building; 5] {
+    [
+        hollow_square(),
+        twin_squares(),
+        capital_h(),
+        twin_tower(),
+        mark_one(),
+    ]
 }
 
 /// All solids of all blocks in the space of the first one, with the number of the block.
@@ -319,7 +330,7 @@ fn walls_have_no_gaps() {
         );
     }
 
-    for house in [twin_squares(), capital_h()] {
+    for house in [twin_squares(), capital_h(), mark_one()] {
         for storey in 0..6 {
             assert_closed(&house, storey);
         }
@@ -345,7 +356,7 @@ fn different_storeys(house: &Building) -> BTreeSet<i32> {
 /// Stairs at the end of a block stay within the wall there.
 #[test]
 fn stairs_stay_inside_the_end_walls() {
-    for (_, block) in twin_tower().blocks() {
+    for (_, block) in houses().iter().flat_map(Building::blocks) {
         let stairs = block
             .solids
             .iter()
@@ -527,4 +538,104 @@ fn one_can_walk_from_tower_to_tower() {
     go(behind, 108, gallery);
     go(behind, 348, gallery);
     go(near, 0, gallery);
+}
+
+/// From the street around the gable into the court of the Mark I block, up the stairs of each end, around
+/// the gable to the rooms on the other side, and over the link to the latrines and into the other wing.
+#[test]
+fn one_can_walk_all_over_the_mark_one_block() {
+    let house = mark_one();
+    let depth = house.depth();
+    let gallery = float(house.design.gallery.expect("balconies")) / 2.0;
+    let blocks: Vec<_> = house.blocks().collect();
+    // The rows of the first wing with stairs: at their last end, and at their first.
+    for (number, is_last) in [(1, true), (2, false)] {
+        let (place, row) = blocks[number];
+        let at = |x: f32, z: f32| place.point_outwards(Vec3::new(x, 0.0, z));
+        let length = float(row.length());
+        let along = |x: f32| if is_last { length - x } else { x };
+        let start = at(along(-60.0), -60.0);
+        let mut walker = Walker::new(house.bend.to_world(start));
+        let mut go = |to: Vec3| go(&mut walker, &house, Vec2::new(to.x, to.z));
+        go(at(along(25.0), -60.0));
+        go(at(along(25.0), 8.0));
+        // Climb on the side that leads up, and around at the back.
+        let (up, down) = if is_last {
+            (length - 49.0 + 12.0, length - 12.0)
+        } else {
+            (12.0, 37.0)
+        };
+        for storey in 1..house.design.storeys {
+            for (x, z) in [(up, 8.0), (up, 52.0), (down, 52.0), (down, 8.0)] {
+                go(at(x, z));
+            }
+
+            go(at(along(25.0), 8.0));
+            let level = go(at(along(25.0), -gallery));
+            let floor = float(house.design.plinth + storey * house.design.storey_height);
+            assert!((level - floor).abs() < 0.1, "at {level}, not {floor}");
+
+            // Around the gable to the first room on the other side, and back.
+            let far = float(2 * depth);
+            let round = [
+                (-gallery, -gallery),
+                (-gallery, far + gallery),
+                (40.0, far + gallery),
+            ];
+            for (x, z) in round
+                .into_iter()
+                .chain([round[1], round[0], (25.0, -gallery)])
+            {
+                let reached = go(at(along(x), z));
+                assert!((reached - level).abs() < 0.1, "fell to {reached}");
+            }
+
+            go(at(along(25.0), 8.0));
+        }
+
+        let level = go(at(along(25.0), -gallery));
+        let (link, latrines) = blocks[6];
+        let middle = link.point_outwards(Vec3::new(float(latrines.length()) / 2.0, 0.0, -10.0));
+        let before = at(0.0, -gallery).z;
+        for to in [middle.with_z(before), middle] {
+            let reached = go(to);
+            assert!((reached - level).abs() < 0.1, "fell to {reached}");
+        }
+        let (other, _) = blocks[4];
+        let across = other.point_outwards(Vec3::new(0.0, 0.0, -gallery));
+        for to in [middle.with_z(across.z), across.with_x(200.0)] {
+            let reached = go(to);
+            assert!((reached - level).abs() < 0.1, "fell to {reached}");
+        }
+    }
+}
+
+/// From the passage over the link through the door of each latrine, and to every toilet.
+#[test]
+fn one_can_walk_to_all_latrines() {
+    let house = mark_one();
+    let (_, link) = house.blocks().last().expect("a link");
+    let toilets = link
+        .solids
+        .iter()
+        .filter(|s| s.material == Material::Enamel);
+    let toilets: Vec<IBox> = toilets.map(|s| s.bounds).collect();
+    assert_eq!(toilets.len(), link.rooms.len() * 4);
+
+    for door in &link.doors {
+        let room = door.rooms.into_iter().flatten().next().expect("a room");
+        let space = link.rooms[room as usize].volumes[0];
+        let floor = float(space.min.y);
+        let x = float(door.bounds.min.x + door.bounds.max.x) / 2.0;
+        let mut walker = Walker::new(link.bend.to_world(Vec3::new(x, floor, -10.0)));
+        let mut go = |x: f32, z: f32| go(&mut walker, link, Vec2::new(x, z));
+        go(x, 14.0);
+        for toilet in toilets.iter().filter(|t| t.intersect(&space).is_some()) {
+            let at = float(toilet.min.x + toilet.max.x) / 2.0;
+            go(at, 14.0);
+            let level = go(at, float(toilet.min.z) - 5.0);
+            assert!((level - floor).abs() < 0.1, "fell to {level}");
+            go(at, 14.0);
+        }
+    }
 }
