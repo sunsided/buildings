@@ -228,7 +228,7 @@ fn draw(in: VsOut) -> vec4<f32> {
     }
     var lamps = lamp(in.world, n);
     // Without shadows they would shine through the walls into rooms.
-    if !s.inside { lamps += lanterns(in.world, n) * bright; }
+    if !s.inside { lamps += scene_points_light(in.world, n) * bright; }
     color += look.color * lamps * mix(1.0, free, 0.3) * (1.0 - 0.6 * look.glass);
     let haze = scene.fog.rgb * bright;
     let fog = scene_fog_amount(in.world) * misty(s.inside);

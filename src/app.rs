@@ -162,7 +162,9 @@ impl Game for App {
         let eye = ctx.gfx.camera3d.eye.into();
         self.stage.put_up_lanterns(eye);
         if weather.has_lanterns() {
-            lights.points.extend(self.stage.lantern_light(eye));
+            // Browsers with WebGL2 only are often on computers that could not keep up.
+            let all = ctx.gfx.backend() != wgpu::Backend::Gl;
+            lights.points.extend(self.stage.lantern_light(eye, all));
             self.stage.put_out_windows(&ctx.gfx.camera3d);
         }
         ctx.gfx.lights = lights;
