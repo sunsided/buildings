@@ -351,9 +351,10 @@ pub(super) fn register_height(entries: usize, headings: usize) -> f32 {
 }
 
 /// A board like the register of tenants beside a street door: each of `entries` is a name and a
-/// remark, `parts` say before which of them a heading goes. Returns the one clicked.
+/// remark, `parts` say before which of them a heading goes. Scrolls if `rect` is lower than
+/// [`register_height`]. Returns the one clicked.
 pub(super) fn register(
-    ui: &egui::Ui,
+    ui: &mut egui::Ui,
     rect: Rect,
     parts: &[(usize, &str)],
     entries: &[(&str, &str)],
@@ -367,22 +368,61 @@ pub(super) fn register(
     let rim = Stroke::new(2.0, theme::OIL_PAINT);
     painter.rect_stroke(rect.shrink(4.0), corners, rim, StrokeKind::Inside);
 
+    let inside = egui::UiBuilder::new().max_rect(rect.shrink(FRAME));
+    let scrolled = ui.scope_builder(inside, |ui| {
+        paint_scroll_bar(ui.style_mut());
+        let list = egui::ScrollArea::vertical().auto_shrink(false);
+        list.show(ui, |ui| {
+            let height = register_height(entries.len(), parts.len()) - 2.0 * FRAME;
+            let size = vec2(ui.available_width(), height);
+            let (list, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            register_entries(ui, list, parts, entries, chosen)
+        })
+    });
+
+    scrolled.inner.inner
+}
+
+/// A scroll bar in the colours of the panel, and is in plain sight whenever there is more to see.
+pub(super) fn paint_scroll_bar(style: &mut egui::Style) {
+    style.spacing.scroll = egui::style::ScrollStyle {
+        bar_width: 8.0,
+        ..egui::style::ScrollStyle::solid()
+    };
+    style.visuals.extreme_bg_color = theme::WHITEWASH_SHADE;
+    let widgets = &mut style.visuals.widgets;
+    widgets.inactive.bg_fill = theme::OIL_PAINT;
+    widgets.hovered.bg_fill = theme::OIL_PAINT_LIGHT;
+    widgets.active.bg_fill = theme::OIL_PAINT_DEEP;
+}
+
+/// The headings and entries of a register within `rect`. Returns the one clicked.
+fn register_entries(
+    ui: &egui::Ui,
+    rect: Rect,
+    parts: &[(usize, &str)],
+    entries: &[(&str, &str)],
+    chosen: usize,
+) -> Option<usize> {
+    let painter = ui.painter();
     let mut clicked = None;
-    let mut top = rect.top() + FRAME - 4.0;
+    let mut top = rect.top() - 4.0;
     for (i, (name, remark)) in entries.iter().enumerate() {
         if let Some((_, heading)) = parts.iter().find(|(first, _)| *first == i) {
-            let at = pos2(rect.left() + FRAME + 8.0, top + HEADING - 6.0);
+            let at = pos2(rect.left() + 8.0, top + HEADING - 6.0);
             let font = theme::bold(15.0);
             painter.text(at, Align2::LEFT_BOTTOM, heading, font, theme::OXIDE);
             top += HEADING;
         }
 
-        let row = Rect::from_min_size(
-            pos2(rect.left() + FRAME, top),
-            vec2(rect.width() - 2.0 * FRAME, ENTRY),
-        );
-        if register_entry(ui, row, [name, remark], i == chosen).clicked() {
+        let row = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), ENTRY));
+        let entry = register_entry(ui, row, [name, remark], i == chosen);
+        if entry.clicked() {
             clicked = Some(i);
+        }
+        // Whoever uses the keyboard has to see where they are.
+        if entry.gained_focus() {
+            entry.scroll_to_me(None);
         }
         top += ENTRY;
     }

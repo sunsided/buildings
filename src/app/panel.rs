@@ -124,6 +124,11 @@ fn area(
         .show(ctx, |ui| add(ui));
 }
 
+/// How high something can be that starts at the top margin.
+fn room_below(ctx: &egui::Context) -> f32 {
+    ctx.content_rect().height() - 2.0 * MARGIN
+}
+
 /// The open panel.
 fn show_panel(
     ctx: &egui::Context,
@@ -132,11 +137,16 @@ fn show_panel(
     register: &mut bool,
 ) {
     area(ctx, "panel", Align2::LEFT_TOP, Vec2::splat(MARGIN), |ui| {
-        let size = vec2(WIDTH, WALL + LINE + DADO);
-        let (rect, _) = ui.allocate_exact_size(size, Sense::click_and_drag());
-        let [wall, dado] = widgets::backdrop(ui, rect, WALL, LINE);
-        show_building(ui, wall.shrink(PADDING), options, picture, wall.bottom());
-        show_controls(ui, dado.shrink(PADDING), options, register);
+        widgets::paint_scroll_bar(ui.style_mut());
+        // Areas are 400 points high unless told otherwise.
+        ui.set_max_height(room_below(ui.ctx()));
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let size = vec2(WIDTH, WALL + LINE + DADO);
+            let (rect, _) = ui.allocate_exact_size(size, Sense::click_and_drag());
+            let [wall, dado] = widgets::backdrop(ui, rect, WALL, LINE);
+            show_building(ui, wall.shrink(PADDING), options, picture, wall.bottom());
+            show_controls(ui, dado.shrink(PADDING), options, register);
+        });
     });
 }
 
@@ -199,7 +209,8 @@ fn show_register(ctx: &egui::Context, options: &mut Options, open: &mut bool) {
                 origin.rsplit_once(", ").map_or(origin, |o| o.1),
             )
         });
-        let height = widgets::register_height(entries.len(), PARTS.len());
+        let whole = widgets::register_height(entries.len(), PARTS.len());
+        let height = whole.min(room_below(ui.ctx()));
         let (rect, _) = ui.allocate_exact_size(vec2(BOARD, height), Sense::click());
         let chosen = Kind::ALL.iter().position(|k| *k == options.spec.kind);
         let choice = widgets::register(ui, rect, &PARTS, &entries, chosen.unwrap_or(0));
