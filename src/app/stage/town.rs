@@ -20,7 +20,7 @@ use glam::{Mat4, Vec2, Vec3};
 
 use super::hidden::{self, Bounds};
 use super::materials::Parts;
-use super::{Frustum, Geometry, glow, ground, lanterns, site, upload_mesh};
+use super::{Frustum, Geometry, glow, ground, lanterns, number_for_lamps, site, upload_mesh};
 use crate::app::worker::Worker;
 use crate::building::Building;
 use crate::catalog::Design;
@@ -138,6 +138,8 @@ struct Standing<'a> {
     model: &'a Model,
     /// From it to the world.
     place: Mat4,
+    /// See [`City::number`].
+    number: i32,
     /// The box around it in the world.
     bounds: Bounds,
     /// Metres from the viewer to its land.
@@ -419,6 +421,11 @@ impl Town {
             .collect()
     }
 
+    /// The number of the home, see [`City::number`].
+    pub fn home_number(&self) -> i32 {
+        self.city.number(self.home)
+    }
+
     /// From a block to the world.
     fn place(&self, block: [i32; 2]) -> Mat4 {
         let corner = self.corner(block);
@@ -455,13 +462,14 @@ impl Town {
             }
 
             drawn += 1;
+            let number = number_for_lamps(house.number);
             let share = house.parts(is_seen).map_or(0.0, |(parts, share)| {
                 copies += parts.len();
-                self.draw_parts(painter, parts, house.place, [adapted, share]);
+                self.draw_parts(painter, parts, house.place, [adapted, share, number]);
                 share
             });
             if let Some(mesh) = house.model.far.solid.filter(|_| share < 1.0) {
-                let tint = [adapted, share, 1.0, VIEW];
+                let tint = [adapted, share, number, VIEW];
                 let box_ = MeshInstance::new(house.place.to_cols_array_2d(), tint);
                 painter.mesh_textured(mesh, box_, self.plain, house.model.far.texture);
             }
@@ -477,31 +485,35 @@ impl Town {
         houses.filter_map(move |house| {
             let model = self.models.get(&house.lot.spec)?;
             let place = self.place(house.block) * house.lot.place();
-            let is_home = house.block == self.home.block && house.number == self.home.lot;
+            let address = Address {
+                block: house.block,
+                lot: house.number,
+            };
 
             Some(Standing {
                 model,
                 place,
+                number: self.city.number(address),
                 bounds: hidden::placed(model.bounds, &place),
                 distance: house.distance,
-                is_open: is_home && has_rooms,
+                is_open: address == self.home && has_rooms,
             })
         })
     }
 
-    /// Draw a house at `place` from its parts. `tint` is how used to the light indoors the eye is, and
-    /// the share of pixels to draw.
+    /// Draw a house at `place` from its parts. With them go how used to the light indoors the eye is, the
+    /// share of pixels to draw, and the number of the house.
     fn draw_parts(
         &self,
         painter: &mut Painter<'_>,
         copies: &[Copy],
         place: Mat4,
-        [adapted, share]: [f32; 2],
+        [adapted, share, number]: [f32; 3],
     ) {
         for copy in copies {
             let part = &self.parts[copy.part as usize];
             let model = (place * copy.place).to_cols_array_2d();
-            let copy = MeshInstance::new(model, [adapted, share, 1.0, 1.0])
+            let copy = MeshInstance::new(model, [adapted, share, number, f32::from(copy.lamp)])
                 .with_params(copy.colours.map(f32::from));
             if let Some(mesh) = part.solid {
                 painter.mesh_textured(mesh, copy, self.materials.solid, part.texture);

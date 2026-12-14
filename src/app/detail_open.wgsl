@@ -4,7 +4,7 @@
 fn vs_main(in: MeshVertexIn) -> VsOut {
     var out = mesh_vertex(in);
     // Not a colour: keep it from being converted.
-    out.color = carried(in.color, in.inst_color);
+    out.color = carried(in);
     out.color.x += 0.5 * in.inst_color.x;
     return out;
 }
@@ -36,8 +36,14 @@ fn bars(s: Spot) -> Surface {
 }
 
 // The room behind a window, seen along the gaze through the glass: an empty box with a floor,
-// a ceiling and papered walls. Nobody is in, so the light is what the window lets in.
+// a ceiling and papered walls. Its light is what the window lets in, or that of its lamp, which gets
+// everywhere but through the doorway.
 fn room_behind(s: Spot) -> vec3<f32> {
+    let is_lit = any(s.lamp > vec3<f32>(0.0));
+    if is_lit && s.details.y > 3.5 {
+        // A stairwell is whitewashed.
+        return vec3<f32>(0.40 + 0.12 * smoothstep(0.0, s.size.y, s.p.y));
+    }
     let dir = vec3<f32>(-s.eye.xy, max(s.eye.z, 0.08));
     let low = vec2<f32>(-0.7 - s.seed.x, -0.88);
     let high = vec2<f32>(s.size.x + 0.5 + s.seed.y, s.size.y + 0.32);
@@ -57,6 +63,7 @@ fn room_behind(s: Spot) -> vec3<f32> {
         let door = abs(hit.x - s.size.x * (0.2 + 0.6 * s.seed.y));
         light = select(0.26, 0.05, door < 0.42 && hit.y < 1.15);
     }
+    if is_lit { return color * (0.25 + 1.6 * light); }
     return color * light * exp(-hit.z * 0.38);
 }
 
@@ -113,6 +120,7 @@ fn glazed(s: Spot, low: vec2<f32>, high: vec2<f32>, pane: f32) -> Surface {
         out.slope *= frame;
         out.gloss *= frame;
         out.cover = max(frame, hung);
+        out.cloth = hung;
         out.glass = 0.0;
         return out;
     } else {
@@ -216,7 +224,7 @@ fn street_door(s: Spot) -> Surface {
     let pane = below(0.0, edge.x, s.px);
     out.color *= 1.0 - 0.5 * band(edge.x, -0.012, 0.0, s.px);
     out.glass = pane;
-    out.behind = vec3<f32>(0.018, 0.024, 0.022);
+    out.behind = select(vec3<f32>(0.018, 0.024, 0.022), vec3<f32>(0.45), any(s.lamp > vec3<f32>(0.0)));
     return out;
 }
 
