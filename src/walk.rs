@@ -68,13 +68,15 @@ impl Walker {
     /// A cabin waits at every storey, so a ride only changes the height.
     pub fn ride(&mut self, building: &Building, storeys: i32) -> bool {
         let here = building.bend.to_local(self.feet);
-        let from = building.lift_at(here).and_then(|lift| lift.storey);
-        let goal = from.map(|storey| storey + storeys);
-        if !goal.is_some_and(|storey| (0..building.design.storeys).contains(&storey)) {
+        let Some((block, lift)) = building.lift_at(here) else {
+            return false;
+        };
+        let goal = lift.storey.map(|storey| storey + storeys);
+        if !goal.is_some_and(|storey| (0..block.design.storeys).contains(&storey)) {
             return false;
         }
 
-        self.feet.y += metres(storeys * building.design.storey_height);
+        self.feet.y += metres(storeys * block.design.storey_height);
         true
     }
 
@@ -157,23 +159,28 @@ impl Body<'_> {
             let feet = feet + Vec3::X * lap * length;
             let low = feet - Vec3::new(HALF_WIDTH, -SLACK, HALF_WIDTH);
             let high = feet + Vec3::new(HALF_WIDTH, height - SLACK, HALF_WIDTH);
-            self.solids_between(low, high)
+            let blocks = self.building.blocks();
+            blocks.flat_map(move |(place, block)| {
+                // Only quarter turns: the same box, though maybe with other corners first.
+                let [a, b] = [low, high].map(|p| place.point_inwards(p));
+                solids_between(block, a.min(b), a.max(b))
+            })
         })
     }
+}
 
-    /// The tops of all boxes overlapping the space between two corners.
-    fn solids_between(&self, low: Vec3, high: Vec3) -> impl Iterator<Item = f32> {
-        let reach = IBox {
-            min: low.floor().as_ivec3(),
-            max: high.ceil().as_ivec3(),
-        };
-        let solids = &self.building.solids;
-        let near = self.building.index.touching(&reach).into_iter();
-        let hit = near.map(|i| &solids[i as usize]).filter(move |solid| {
-            let [min, max] = solid.bounds.corners();
-            !solid.material.passable() && low.cmplt(max).all() && high.cmpgt(min).all()
-        });
+/// The tops of all boxes of `building` overlapping the space between two corners.
+fn solids_between(building: &Building, low: Vec3, high: Vec3) -> impl Iterator<Item = f32> {
+    let reach = IBox {
+        min: low.floor().as_ivec3(),
+        max: high.ceil().as_ivec3(),
+    };
+    let solids = &building.solids;
+    let near = building.index.touching(&reach).into_iter();
+    let hit = near.map(|i| &solids[i as usize]).filter(move |solid| {
+        let [min, max] = solid.bounds.corners();
+        !solid.material.passable() && low.cmplt(max).all() && high.cmpgt(min).all()
+    });
 
-        hit.map(|solid| float(solid.bounds.max.y))
-    }
+    hit.map(|solid| float(solid.bounds.max.y))
 }

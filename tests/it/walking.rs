@@ -15,7 +15,7 @@ use crate::{samples, with_and_without_pillars};
 /// # Panics
 ///
 /// If something is in the way.
-fn go(walker: &mut Walker, building: &Building, goal: Vec2) -> f32 {
+pub fn go(walker: &mut Walker, building: &Building, goal: Vec2) -> f32 {
     const STEP: f32 = 0.04;
     for _ in 0..2000 {
         let here = building.bend.to_local(walker.feet);

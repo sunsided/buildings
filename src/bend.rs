@@ -8,6 +8,7 @@
 use glam::{IVec3, Mat4, Vec2, Vec3, Vec4};
 
 use crate::units::{PER_METRE, cell, float};
+use crate::wing::Place;
 
 /// A place where the centre line turns.
 #[derive(Copy, Clone, Debug)]
@@ -82,6 +83,38 @@ impl Bend {
         let offset = (low.unwrap_or_default() + high.unwrap_or_default()) * 0.5;
         for joint in &mut self.joints {
             joint.centre -= offset;
+        }
+    }
+
+    /// The same for a block of this length and depth that stands beside this one, see [`Place`].
+    #[must_use]
+    pub fn beside(&self, place: Place, length: i32, depth: i32) -> Self {
+        let middle = float(depth) * 0.5;
+        let at = |x: i32, z: f32| {
+            let p = self.to_world(place.point_outwards(Vec3::new(float(x), 0.0, z)));
+            Vec2::new(p.x, p.z)
+        };
+        let joints = [0, length].map(|x| {
+            let centre = at(x, middle);
+            Joint {
+                x: float(x),
+                centre,
+                across: at(x, middle + float(PER_METRE)) - centre,
+            }
+        });
+
+        Self {
+            joints: joints.into(),
+            middle,
+            closed: false,
+        }
+    }
+
+    /// Move the middle of `outline`, two opposite corners in units, to the world origin.
+    pub fn centre_on(&mut self, outline: [Vec3; 2]) {
+        let middle = self.to_world((outline[0] + outline[1]) * 0.5);
+        for joint in &mut self.joints {
+            joint.centre -= Vec2::new(middle.x, middle.z);
         }
     }
 

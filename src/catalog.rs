@@ -8,7 +8,8 @@ use crate::plan::{self, RoomKind, SectionPlan};
 use crate::solids::Material;
 use crate::solids::add_ons::AddOns;
 use crate::spec::{Kind, Spec};
-use crate::units::{PER_METRE, float, id};
+use crate::units::{IBox, PER_METRE, float, id};
+use crate::wing::Wing;
 
 mod asia;
 mod gdr;
@@ -145,6 +146,8 @@ pub struct Design {
     pub shared_flats: bool,
     /// The line the building follows.
     pub shape: Shape,
+    /// More blocks that stand at right angles to this one, or beside it. Only next to a straight one.
+    pub wings: Vec<Wing>,
 }
 
 impl Design {
@@ -203,6 +206,7 @@ impl Design {
             mouldings: false,
             shared_flats: false,
             shape: Shape::Straight,
+            wings: Vec::new(),
         }
     }
 
@@ -253,14 +257,39 @@ impl Design {
         [x, [front - self.stair_bay, back]]
     }
 
-    /// Place `sections` sections in the world.
+    /// What the panels of the house with that `seed` are painted with: one of [`walls`](Self::walls).
+    #[must_use]
+    pub fn wall_paint(&self, seed: u32) -> &'static Ramp {
+        &self.walls[noise::mix(seed, 30) as usize % self.walls.len()]
+    }
+
+    /// The box around the ground that `sections` sections and all wings stand on, a unit high.
+    #[must_use]
+    pub fn outline(&self, sections: i32) -> IBox {
+        let ground = |design: &Self, sections| {
+            let length = design.section.length() * sections;
+            IBox::new([0, length], [0, 1], [0, design.section.depth()])
+        };
+        let wings = self.wings.iter();
+        let wings = wings.map(|w| w.place.outwards(&ground(&w.design, w.sections)));
+
+        wings.fold(ground(self, sections), |a, b| a.union(&b))
+    }
+
+    /// Place `sections` sections in the world, with the middle of the house at its origin.
     #[must_use]
     pub fn bend(&self, sections: i32) -> Bend {
         let length = self.section.length();
         let depth = self.section.depth();
         let whole = length * sections;
         match self.shape {
-            Shape::Straight => Bend::straight(whole, depth),
+            Shape::Straight => {
+                let mut bend = Bend::straight(whole, depth);
+                if !self.wings.is_empty() {
+                    bend.centre_on(self.outline(sections).corners());
+                }
+                bend
+            }
             Shape::Ring => {
                 let lines = self.section.bends.iter();
                 let count = id(lines.len()).cast_signed() * sections;

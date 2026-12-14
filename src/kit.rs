@@ -141,6 +141,19 @@ impl Kit {
     pub fn assemble(&mut self, building: &Building) -> (Vec<Copy>, Vec<Chunk>) {
         let mut copies = Vec::new();
         let mut baked = Vec::new();
+        for (_, block) in building.blocks() {
+            self.assemble_block(block, (&mut copies, &mut baked));
+        }
+
+        (copies, baked)
+    }
+
+    /// The same for the first block of `building` alone.
+    fn assemble_block(
+        &mut self,
+        building: &Building,
+        (copies, baked): (&mut Vec<Copy>, &mut Vec<Chunk>),
+    ) {
         for (group, content) in groups(building) {
             let (anchor, part) = painting(building, group);
             let key = key((building, self.look), group, &content, (anchor, part));
@@ -161,8 +174,6 @@ impl Kit {
                 lamp,
             });
         }
-
-        (copies, baked)
     }
 }
 

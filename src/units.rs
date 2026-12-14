@@ -120,6 +120,26 @@ impl IBox {
         }
     }
 
+    /// What is left of the box outside of `hole`: at most six boxes that do not overlap.
+    #[must_use]
+    pub fn without(self, hole: &Self) -> Vec<Self> {
+        let Some(hole) = self.intersect(hole) else {
+            return vec![self];
+        };
+
+        let mut rest = self;
+        let mut pieces = Vec::new();
+        for axis in 0..3 {
+            let [mut before, mut after] = [rest; 2];
+            before.max[axis] = hole.min[axis];
+            after.min[axis] = hole.max[axis];
+            pieces.extend([before, after].into_iter().filter(|b| !b.is_empty()));
+            (rest.min[axis], rest.max[axis]) = (hole.min[axis], hole.max[axis]);
+        }
+
+        pieces
+    }
+
     /// The box grown by `by` units on every side.
     #[must_use]
     pub fn grown(&self, by: i32) -> Self {

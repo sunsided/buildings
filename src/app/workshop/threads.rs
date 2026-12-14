@@ -6,8 +6,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
-use super::Job;
-use crate::mesh::Zone;
+use super::{Job, Spot};
 use crate::mesh::bake::{Chunk, Grade, Making};
 
 /// More threads than this hardly make it faster: they wait for memory.
@@ -27,11 +26,11 @@ pub(in crate::app) struct Workshop {
     /// To the threads. They end when this is dropped.
     jobs: Sender<Numbered<Job>>,
     /// From the threads.
-    chunks: Receiver<Numbered<(Zone, Grade, Chunk)>>,
+    chunks: Receiver<Numbered<(Spot, Grade, Chunk)>>,
     /// The batch that is wanted; all before have been cancelled.
     batch: Arc<AtomicU32>,
     /// What of this batch has begun and was not handed over yet.
-    making: HashSet<Zone>,
+    making: HashSet<Spot>,
     /// How many threads there are.
     threads: usize,
     /// What may still be handed over in this frame, in bytes.
@@ -85,9 +84,9 @@ impl Workshop {
         self.making.len() < most
     }
 
-    /// Whether `zone` is being made.
-    pub fn is_making(&self, zone: Zone) -> bool {
-        self.making.contains(&zone)
+    /// Whether `spot` is being made.
+    pub fn is_making(&self, spot: Spot) -> bool {
+        self.making.contains(&spot)
     }
 
     /// Make a chunk. Waits for a free thread if there [is no room](Self::has_room).
@@ -96,20 +95,20 @@ impl Workshop {
     ///
     /// If all threads have panicked.
     pub fn begin(&mut self, job: Job) {
-        self.making.insert(job.zone);
+        self.making.insert(job.spot);
         self.jobs
             .send((self.batch.load(Ordering::Relaxed), job))
             .expect("threads that make meshes");
     }
 
     /// The next finished chunk, if there is one and this frame has time to upload it.
-    pub fn finished(&mut self) -> Option<(Zone, Grade, Chunk)> {
+    pub fn finished(&mut self) -> Option<(Spot, Grade, Chunk)> {
         while self.uploads > 0 {
-            let (batch, (zone, grade, chunk)) = self.chunks.try_recv().ok()?;
+            let (batch, (spot, grade, chunk)) = self.chunks.try_recv().ok()?;
             if batch == self.batch.load(Ordering::Relaxed) {
-                self.making.remove(&zone);
+                self.making.remove(&spot);
                 self.uploads = self.uploads.saturating_sub(chunk.texels.len());
-                return Some((zone, grade, chunk));
+                return Some((spot, grade, chunk));
             }
         }
 
@@ -126,7 +125,7 @@ impl Workshop {
 /// What a thread does: one job after the other, until the workshop closes.
 fn work(
     inbox: &Mutex<Receiver<Numbered<Job>>>,
-    outbox: &Sender<Numbered<(Zone, Grade, Chunk)>>,
+    outbox: &Sender<Numbered<(Spot, Grade, Chunk)>>,
     wanted: &AtomicU32,
 ) {
     loop {
@@ -139,7 +138,7 @@ fn work(
             continue;
         };
 
-        if outbox.send((batch, (job.zone, job.grade, chunk))).is_err() {
+        if outbox.send((batch, (job.spot, job.grade, chunk))).is_err() {
             return;
         }
     }
@@ -151,7 +150,7 @@ fn make(job: &Job, is_wanted: impl Fn() -> bool) -> Option<Chunk> {
         return None;
     }
 
-    let mut making = Making::new(&job.building, job.zone, job.look, job.grade);
+    let mut making = Making::new(&job.building, job.spot.1, job.look, job.grade);
     while is_wanted() {
         let mut budget = PORTION;
         if making.work(&job.building, &mut budget) {

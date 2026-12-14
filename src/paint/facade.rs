@@ -62,7 +62,7 @@ pub(super) fn wall_paint(t: &Texel) -> palette::Ramp {
 
 /// The same, whatever is being painted.
 pub(super) fn own_wall_paint(building: &Building) -> palette::Ramp {
-    noise::pick(noise::mix(building.spec.seed, 30), building.design.walls)
+    *building.design.wall_paint(building.spec.seed)
 }
 
 /// The panel `t` is on, from joint to joint.

@@ -25,13 +25,16 @@ pub(super) use frames::Workshop;
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) use threads::Workshop;
 
+/// A zone and the number of its block, of those of a house.
+pub(super) type Spot = (usize, Zone);
+
 /// A chunk to make.
 #[derive(Clone, Debug)]
 pub(super) struct Job {
-    /// Of which building.
+    /// Of which block.
     pub building: Arc<Building>,
     /// The part of it.
-    pub zone: Zone,
+    pub spot: Spot,
     /// How it is built.
     pub look: Look,
     /// How well.
@@ -54,7 +57,7 @@ mod tests {
             let zones = Zone::outside(&building);
             let job = |zone, look| Job {
                 building: building.clone(),
-                zone,
+                spot: (0, zone),
                 look,
                 grade: Grade::Fine,
             };
@@ -68,16 +71,16 @@ mod tests {
             while done.len() < zones.len() {
                 assert!(start.elapsed() < Duration::from_mins(1), "nothing comes");
                 workshop.next_frame();
-                if let Some((zone, grade, chunk)) = workshop.finished() {
+                if let Some(((_, zone), grade, chunk)) = workshop.finished() {
                     let alone = Chunk::new(&building, zone, Look::Detailed);
-                    assert!(!workshop.is_making(zone));
+                    assert!(!workshop.is_making((0, zone)));
                     assert_eq!((grade, chunk.size), (Grade::Fine, alone.size));
                     assert!(chunk.texels == alone.texels, "{zone:?} differs");
                     done.push(zone);
                 }
                 if let Some(zone) = left.pop_if(|_| workshop.has_room(Grade::Fine)) {
                     workshop.begin(job(zone, Look::Detailed));
-                    assert!(workshop.is_making(zone));
+                    assert!(workshop.is_making((0, zone)));
                 }
             }
 
