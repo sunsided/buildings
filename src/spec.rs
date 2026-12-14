@@ -43,11 +43,13 @@ pub enum Kind {
     BeijingType2,
     /// Long block of the Housing and Development Board, its flats in a row along open corridors.
     HdbSlab,
+    /// Nine-storey panel block designed in Moscow for Ulaanbaatar.
+    Ugsarmal,
 }
 
 impl Kind {
     /// Every type, in catalogue order.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::Kt,
         Self::Khrushchivka,
         Self::Khrushchyovka,
@@ -67,6 +69,7 @@ impl Kind {
         Self::Danchi,
         Self::BeijingType2,
         Self::HdbSlab,
+        Self::Ugsarmal,
     ];
 
     /// The name people use for it.
@@ -92,6 +95,7 @@ impl Kind {
             Self::Danchi => "Danchi",
             Self::BeijingType2 => "Beijing Type 2",
             Self::HdbSlab => "HDB slab",
+            Self::Ugsarmal => "Ugsarmal",
         }
     }
 
@@ -118,6 +122,7 @@ impl Kind {
             Self::Danchi => "Kodan type 67, Japan, from 1967",
             Self::BeijingType2 => "Five equal bays, Beijing, 1955",
             Self::HdbSlab => "Flats along a corridor, Singapore, from 1966",
+            Self::Ugsarmal => "Type 92-07C-UB, Ulaanbaatar, 1973",
         }
     }
 

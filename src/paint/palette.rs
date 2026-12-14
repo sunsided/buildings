@@ -203,6 +203,9 @@ pub const WHITEWASH: [Ramp; 2] = [
     WALLS[1],
 ];
 
+/// Pale panels of Ulaanbaatar: off-white and grey.
+pub const ULAANBAATAR: [Ramp; 2] = [WHITEWASH[0], WALLS[0]];
+
 /// Sprayed coats of Japanese estates: off-white, cream, pale grey.
 pub const DANCHI: [Ramp; 3] = [
     Ramp::new([0x93_9490, 0xae_aea8, 0xc7_c6be, 0xd9_d7cd, 0xe8_e5da]),
