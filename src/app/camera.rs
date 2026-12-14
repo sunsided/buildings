@@ -450,8 +450,11 @@ mod tests {
                 assert!(area.1 <= weather.crisp(), "{kind:?}: {area:?}");
                 let light = weather.lights(turn, area, None).directional;
                 let sun = light.map_or(Vec3::Y, |l| Vec3::from(l.direction).normalize());
-                for corner in building.solids.iter().flat_map(|s| s.bounds.corners()) {
-                    let p = building.bend.to_world(corner);
+                let corners = building.blocks().flat_map(|(_, block)| {
+                    let corners = block.solids.iter().flat_map(|s| s.bounds.corners());
+                    corners.map(|corner| block.bend.to_world(corner))
+                });
+                for p in corners {
                     let shadow = p - sun * (p.y / sun.y);
 
                     assert!(is_mapped(p, sun, area), "{kind:?}: {p} of {area:?}");

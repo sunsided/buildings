@@ -246,14 +246,13 @@ mod tests {
     #[test]
     fn dust_stays_indoors() {
         for kind in Kind::ALL {
-            let building = Building::generate(Spec::usual(kind, 17));
-            for volume in building
-                .rooms
-                .iter()
-                .flat_map(|room| &room.volumes)
-                .flat_map(slices)
-            {
-                let air = Air::new(&building, &volume);
+            let house = Building::generate(Spec::usual(kind, 17));
+            let volumes = house.blocks().flat_map(|(_, block)| {
+                let volumes = block.rooms.iter().flat_map(|room| &room.volumes);
+                volumes.flat_map(slices).map(move |slice| (block, slice))
+            });
+            for (building, volume) in volumes {
+                let air = Air::new(building, &volume);
                 let share = air.share;
                 assert!(share > 0.0 && share <= 1.0, "{kind:?}: {share}");
                 // It is unseen within 6 cm of the walls, and sways by 5 cm.
