@@ -2,6 +2,7 @@
 
 use glam::{IVec3, Mat4, Vec3};
 
+use super::daylight::Daylight;
 use super::space::Space;
 use super::{Face, Zone, detailed};
 use crate::building::Building;
@@ -63,7 +64,10 @@ pub struct Chunk {
     pub size: [u32; 2],
     /// The texture: sRGB rows, see [`paint`] for the meaning of alpha. In the detailed look it
     /// starts with one record per face, saying what it is made of; the rest holds in alpha how
-    /// much of the sky each place sees.
+    /// much of the sky each place sees, and in red how much daylight gets there in a room.
+    ///
+    /// In the other looks [`Making::finish`] adds that light to what is solid and faces a room: alpha then
+    /// runs from 192, where none gets, to 255.
     pub texels: Vec<u8>,
 }
 
@@ -77,6 +81,9 @@ const THIN_OVERLAP: f32 = 0.0005;
 
 /// How far from a surface the painter looks for what casts soft shadows on it, in units.
 const SHADOWS: i32 = 6;
+
+/// Alpha of solid texels that face a room and get no daylight at all. `own.wgsl` has the same number.
+const DARK: u8 = 192;
 
 /// Work per face besides its texels, counted in texels.
 const PER_FACE: i32 = 12;
@@ -171,6 +178,11 @@ pub struct Making {
     corners: Vec<[i32; 2]>,
     /// What casts soft shadows on them, unless there are to be none.
     space: Option<Space>,
+    /// The daylight in the rooms, if it shows any.
+    daylight: Option<Daylight>,
+    /// How it adds to alpha in the looks made of texels, one entry each: 255 where it does not. It only goes there
+    /// in [`Self::finish`], as it is none of the paint.
+    light: Vec<u8>,
     /// Edge length of a texel, in units.
     texel: i32,
     /// Set if this becomes a part that many buildings share.
@@ -191,14 +203,18 @@ impl Making {
             Look::Painted | Look::Detailed => zone.sheets(building),
         };
 
-        Self {
-            // Not indoors: the sky is not behind those faces, and one gets closest to them.
-            overlap: match zone {
-                Zone::Outside { .. } => THIN_OVERLAP,
-                Zone::Flats { .. } | Zone::Stairwell { .. } => 0.0,
-            },
-            ..Self::of(building, (faces, sheets), (look, grade), None)
+        let mut making = Self::of(building, (faces, sheets), (look, grade), None);
+        // Not indoors: the sky is not behind those faces, and one gets closest to them.
+        making.overlap = match zone {
+            Zone::Outside { .. } => THIN_OVERLAP,
+            Zone::Flats { .. } | Zone::Stairwell { .. } => 0.0,
+        };
+        making.daylight = Daylight::new(building, zone);
+        if making.daylight.is_some() && making.finishes.is_none() {
+            making.light = vec![255; making.chunk.texels.len() / 4];
         }
+
+        making
     }
 
     /// Lay out the texture for `faces` and `sheets`. If they are a `part` that others share, they
@@ -233,6 +249,8 @@ impl Making {
             sizes,
             corners: atlas.corners,
             space: Some(Space::around(building, &faces, SHADOWS)),
+            daylight: None,
+            light: Vec::new(),
             texel,
             overlap: part.map_or(0.0, |_| OVERLAP),
             part,
@@ -252,9 +270,17 @@ impl Making {
         let (faces, finishes) = detailed::prepare(building, faces, part);
         let texel = Look::Detailed.texel();
         let fine = grade == Grade::Fine;
-        // A rim around each face lets the shader blend neighbouring texels.
-        let size = |f: &Face| texels(&f.rect, texel).map(|s| s + 2);
-        let mut sizes: Vec<_> = faces.iter().filter(|_| fine).map(size).collect();
+        // A rim around each face lets the shader blend neighbouring texels. Rough ones are evenly lit.
+        let size = |f: &Face| match grade {
+            Grade::Fine => texels(&f.rect, texel).map(|s| s + 2),
+            Grade::Rough => [2; 2],
+        };
+        let is_inside = |f: &&Face| f.room.is_some();
+        let mut sizes: Vec<_> = faces
+            .iter()
+            .filter(|f| fine || is_inside(f))
+            .map(size)
+            .collect();
         // The last one is for everything without shadows.
         sizes.push([2; 2]);
         let atlas = Atlas::pack(&sizes);
@@ -268,6 +294,8 @@ impl Making {
             sizes,
             corners: atlas.corners.into_iter().map(corner).collect(),
             space: fine.then(|| Space::around(building, &faces, detailed::REACH)),
+            daylight: None,
+            light: Vec::new(),
             texel,
             overlap: part.map_or(0.0, |_| OVERLAP),
             part,
@@ -318,6 +346,12 @@ impl Making {
     #[must_use]
     pub fn finish(self) -> Chunk {
         let mut chunk = self.chunk;
+        let (texels, _) = chunk.texels.as_chunks_mut::<4>();
+        for ([.., alpha], light) in texels.iter_mut().zip(self.light) {
+            if *alpha == 255 {
+                *alpha = light;
+            }
+        }
         if self.overlap > 0.0 {
             for geometry in [&mut chunk.solid, &mut chunk.open, &mut chunk.glazing] {
                 let (faces, _) = geometry.vertices.as_chunks_mut::<4>();
@@ -353,6 +387,26 @@ impl Making {
                 self.texel,
             );
         }
+        self.light_painted(building);
+    }
+
+    /// Note the daylight on every texel of the next face, if it faces a room.
+    fn light_painted(&mut self, building: &Building) {
+        let (face, corner) = (&self.faces[self.next], self.corners[self.next]);
+        let Some(daylight) = daylight_on(self.daylight.as_ref(), building, face) else {
+            return;
+        };
+
+        let [w, h] = self.sizes[self.next];
+        let width = self.chunk.size[0].cast_signed();
+        for row in 0..h {
+            let start = index((corner[1] + row) * width + corner[0]);
+            let texels = &mut self.light[start..start + index(w)];
+            for (texel, light) in texels.iter_mut().zip(daylight.on(face, self.texel, row)) {
+                // Steps are finer in the dark, where one would see them.
+                *texel = DARK + detailed::byte(light.sqrt()) / 4;
+            }
+        }
     }
 
     /// Add the next face with its record and soft shadows.
@@ -361,10 +415,15 @@ impl Making {
         let face = &self.faces[i];
         let shadows = match &self.space {
             Some(space) => Ok((space, self.corners[i], self.sizes[i])),
+            None if face.room.is_some() => Err(self.corners[i].map(|c| float(c + 1))),
             None => Err(self.open_place()),
         };
 
         detailed::add(&mut self.chunk, building, (face, finish), id(i), shadows);
+        if let Some(daylight) = daylight_on(self.daylight.as_ref(), building, face) {
+            let place = (self.corners[i], self.sizes[i]);
+            detailed::add_daylight(&mut self.chunk, daylight, face, place);
+        }
     }
 
     /// Where the texture says that a place lies open.
@@ -498,6 +557,17 @@ pub(crate) fn split_at_kinks(building: &Building, faces: Vec<Face>) -> Vec<Face>
     }
 
     out
+}
+
+/// What says how much `daylight` there is on `face`: nothing outside, nor in a tower, which has windows all around.
+fn daylight_on<'a>(
+    daylight: Option<&'a Daylight>,
+    building: &Building,
+    face: &Face,
+) -> Option<&'a Daylight> {
+    let room = &building.rooms[face.room? as usize];
+
+    daylight.filter(|_| room.kind != RoomKind::Tower)
 }
 
 /// Where each face's texels go.
@@ -692,6 +762,29 @@ mod tests {
         let sides = faces.map(|f| [1, 3].map(|i| f[i].position.distance(f[0].position)));
 
         sides.map(|[a, b]| a * b).sum()
+    }
+
+    #[test]
+    fn rooms_get_daylight_and_the_outside_does_not() {
+        let shader = include_str!("../app/own.wgsl");
+        assert!(shader.contains(&format!("alpha * 255.0 - {DARK}.0")));
+
+        let building = Building::generate(Spec::usual(Kind::Wbs70, 17));
+        let [section, storey, band] = [0, 2, 0];
+        for (zone, is_lit) in [
+            (Zone::Outside { section, band }, false),
+            (Zone::Flats { section, storey }, true),
+        ] {
+            let mut making = Making::new(&building, zone, Look::Painted, Grade::Rough);
+            let mut unlimited = i32::MAX;
+            making.work(&building, &mut unlimited);
+            let chunk = making.finish();
+            let alphas = chunk.texels.iter().skip(3).step_by(4);
+            let between = alphas.filter(|a| (DARK..255).contains(a)).count();
+
+            assert_eq!(between > 1000, is_lit, "{zone:?}: {between}");
+            assert!(is_lit || between == 0, "{zone:?}: {between}");
+        }
     }
 
     #[test]

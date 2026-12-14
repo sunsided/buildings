@@ -14,3 +14,8 @@ fn paint(texel: vec4<f32>, in: VsOut) -> vec3<f32> {
     let ramp = i32(round(in.params[code / 5]));
     return RAMPS[ramp * 5 + code % 5] * texel.rgb;
 }
+
+// None of them faces a room.
+fn reached(alpha: f32) -> f32 {
+    return 1.0;
+}

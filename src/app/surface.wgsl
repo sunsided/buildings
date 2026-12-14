@@ -47,15 +47,15 @@ fn passed(texel: vec4<f32>, color: vec3<f32>) -> vec3<f32> {
 }
 
 // Light inside: daylight bounced around, a bit darker towards the floor, plus patches of sun or
-// moonlight.
-fn room_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+// moonlight. `level` is how much of the former gets there.
+fn room_light(world: vec3<f32>, n: vec3<f32>, level: f32) -> vec3<f32> {
     let bounced = 0.70 + 0.10 * n.y + 0.07 * abs(n.x);
     let facing = max(dot(n, scene.dir_direction.xyz), 0.0);
     var sun = 0.0;
     if facing > 0.0 {
         sun = facing * scene_dir_lit(world, n);
     }
-    return vec3<f32>(1.0, 0.95, 0.86) * indoors() * bounced + scene.dir_color.rgb * sun;
+    return vec3<f32>(1.0, 0.95, 0.86) * indoors_at(level) * bounced + scene.dir_color.rgb * sun;
 }
 
 @fragment
@@ -68,6 +68,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     var sum = vec3<f32>(0.0);
     var covered = 0.0;
+    var level = 0.0;
     var passing = vec3<f32>(0.0);
     let is_lit = abs(in.color.z) > 0.05;
     // The same at all corners, but not exactly once it has been interpolated.
@@ -82,6 +83,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 let color = paint(texel, in);
                 sum += color;
                 covered += 1.0;
+                level += reached(texel.a);
                 if is_lit && in.color.x < 0.5 && is_pane(floor(at) - area.xy, area.zw - area.xy, i32(in.color.w + 0.5)) {
                     passing += passed(texel, color);
                 }
@@ -97,7 +99,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let n = normalize(in.normal);
     var light: vec3<f32>;
     if in.color.x > 0.5 {
-        light = room_light(in.world, n) + lamp_light(in.color.z) * lamp_reach(n);
+        light = room_light(in.world, n, level / covered) + lamp_light(in.color.z) * lamp_reach(n);
     } else {
         // Less sky from below, so ledges and balconies stand out.
         light = scene_light(in.world, n) - scene.ambient.rgb * (0.25 - 0.25 * n.y);
