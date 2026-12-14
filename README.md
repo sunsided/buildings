@@ -22,7 +22,7 @@ There are 20 types so far:
 | Poland, Latvia, Armenia | Falowiec, Series 119, tuff house, Series 111 |
 | Asia | Danchi (Japan), Type 2 of 1955 (Beijing), HDB slab (Singapore), Ugsarmal (Ulaanbaatar) |
 
-Every building comes new, worn or grimy, and in one of three finishes: painted pixels, detailed surfaces computed per pixel, and voxels, which are an experiment. The flats are empty, but at night someone has left a few lamps and televisions on.
+Every building comes new, worn or grimy, and in one of three finishes: painted pixels, detailed surfaces computed per pixel, and voxels, which are an experiment. The flats are empty, but at night someone has left a few lamps and televisions on. Every street door has a plate with the house number, lit from inside at night.
 
 ## How true is it?
 
@@ -88,7 +88,7 @@ cargo run --release -- type=wbs70 seed=114 time=night look=detailed
 - The browser build uses WebGPU where it can and falls back to WebGL2. The detailed finish takes a while to compile with the latter.
 - At night only the six nearest street lanterns light up walls; on the ground all of them do.
 - Lit windows and stairwells give no real light: a lamp lights its own room evenly, but nothing beyond the open door or in front of the house.
-- Televisions flicker softly. They hold steady if the system asks for reduced motion, but only in the browser.
+- Televisions flicker softly, and a few house numbers have a failing tube. They hold steady if the system asks for reduced motion, but only in the browser.
 
 Plans for these and for more types are in the [issues](https://github.com/sunsided/buildings/issues).
 
