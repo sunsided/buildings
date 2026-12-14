@@ -9,10 +9,14 @@ use crate::units::{IBox, Rect};
 /// What the stairwell of `section` leaves open in the facade behind it; `None` if it does not stand
 /// out.
 pub(super) fn hole(parts: &Parts, section: i32) -> Option<Rect> {
+    if parts.design.stair_bay == 0 {
+        return None;
+    }
+
     let [from, to] = clear(parts, section);
     let ceiling = parts.floor(parts.design.storeys) - INNER;
 
-    (parts.design.stair_bay > 0).then_some(Rect {
+    Some(Rect {
         min: [from, 0],
         max: [to, ceiling],
     })

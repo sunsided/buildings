@@ -201,6 +201,10 @@ impl Building {
     #[must_use]
     pub fn in_stairwell(&self, bounds: &IBox) -> bool {
         let design = &self.design;
+        if !design.has_stairs() {
+            return false;
+        }
+
         let [x, z] = design.stairwell();
         let length = design.section.length();
         let start = (bounds.min.x + bounds.size().x / 2).div_euclid(length) * length;
@@ -339,7 +343,11 @@ pub struct Parts {
 impl Parts {
     /// An empty site for `spec`.
     pub(crate) fn new(spec: Spec, design: Design) -> Self {
-        let landing = stairs::landing(&design);
+        let landing = if design.has_stairs() {
+            stairs::landing(&design)
+        } else {
+            [0; 2]
+        };
         let plans = std::iter::once(&design.section).chain(&design.ground);
         let layouts = plans.map(|p| Layout::new(p, landing, design.gallery.is_some()));
         let layouts = layouts.collect();
@@ -610,8 +618,9 @@ impl Parts {
     #[must_use]
     pub fn ways_in(&self, section: i32) -> Vec<Rect> {
         let start = self.section_start(section);
-        let [[from, to], depth] = self.stairwell();
-        let way = (depth[0] > 0).then_some(Rect {
+        let well = self.design.has_stairs().then(|| self.stairwell());
+        let inside = well.filter(|[_, depth]| depth[0] > 0);
+        let way = inside.map(|[[from, to], depth]| Rect {
             min: [start + from + INNER, OUTER],
             max: [start + to, stairs::front(depth)],
         });
@@ -656,7 +665,7 @@ impl Parts {
         self.passages.extend(spaces);
     }
 
-    /// Where the stairwell lies within a section, `[x, z]` from grid line to grid line.
+    /// Where the stairwell lies within a section, see [`Design::stairwell`].
     #[must_use]
     pub fn stairwell(&self) -> [[i32; 2]; 2] {
         self.design.stairwell()

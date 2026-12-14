@@ -66,6 +66,10 @@ pub fn build(parts: &mut Parts) {
 /// The street door of a section and its stairwell windows, one per half landing, or behind a
 /// gallery one door per storey.
 fn add_stair_openings(parts: &mut Parts, section: i32) {
+    if !parts.design.has_stairs() {
+        return;
+    }
+
     let has_gallery = parts.design.gallery.is_some();
     let street = if has_gallery {
         parts.design.plinth
@@ -412,7 +416,7 @@ fn open_ends(parts: &Parts, far: bool) -> impl Iterator<Item = Rect> {
 
 /// The canopy over a street door, and the bench next to it.
 fn add_entrance(parts: &mut Parts, section: i32) {
-    if parts.design.gallery.is_some() {
+    if parts.design.gallery.is_some() || !parts.design.has_stairs() {
         return;
     }
 

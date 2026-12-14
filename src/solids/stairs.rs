@@ -131,8 +131,12 @@ impl Well {
     }
 }
 
-/// Build the stairwells of all sections.
+/// Build the stairwells of all sections, if they have any.
 pub fn build(parts: &mut Parts) {
+    if !parts.design.has_stairs() {
+        return;
+    }
+
     for section in 0..parts.spec.sections {
         let well = Well::new(parts, parts.section_start(section));
         if well.turned {

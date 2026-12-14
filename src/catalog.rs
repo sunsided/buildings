@@ -250,8 +250,21 @@ impl Design {
             .unwrap_or(&self.section)
     }
 
+    /// Whether there is a stairwell in every section. A wing may have none where its galleries lead to
+    /// those of another block.
+    #[must_use]
+    pub fn has_stairs(&self) -> bool {
+        let mut legend = self.section.legend.iter();
+
+        legend.any(|(.., kind)| *kind == RoomKind::Stair)
+    }
+
     /// Where the stairwell lies within a section, `[x, z]` from grid line to grid line. If it stands
     /// out, its depth starts below 0.
+    ///
+    /// # Panics
+    ///
+    /// If it [has none](Self::has_stairs).
     #[must_use]
     pub fn stairwell(&self) -> [[i32; 2]; 2] {
         let [x, [front, back]] = plan::stairwell(&self.section);
