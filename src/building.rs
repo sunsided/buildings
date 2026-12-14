@@ -8,7 +8,7 @@ use crate::bend::Bend;
 use crate::catalog::{Design, Roof, Shape};
 use crate::index::Index;
 use crate::noise;
-use crate::plan::{INNER, Layout, OUTER, RoomKind};
+use crate::plan::{self, INNER, Layout, OUTER, RoomKind};
 use crate::solids::sheet::Sheet;
 use crate::solids::{Material, Solid, facade, inside, pillars, playground, roof, stairs};
 use crate::spec::Spec;
@@ -179,6 +179,17 @@ impl Building {
         let well = IBox::new(x.map(|x| start + x), [0, self.top()], [front, z[1]]);
 
         well.intersect(&bounds.grown(1)).is_some()
+    }
+
+    /// Whether the window `bounds` belongs to nobody, so that no curtains hang there: it is that of a
+    /// stairwell, or at the end of a corridor.
+    #[must_use]
+    pub fn is_shared_window(&self, bounds: &IBox) -> bool {
+        let is_end = bounds.size().x < bounds.size().z;
+        let corridor = || plan::extent(&self.design.section, RoomKind::Corridor);
+        let is_within = |[_, z]: [[i32; 2]; 2]| z[0] <= bounds.min.z && bounds.max.z <= z[1];
+
+        self.in_stairwell(bounds) || is_end && corridor().is_some_and(is_within)
     }
 
     /// The layer of cells right behind the wall that `opening` is in.
@@ -487,13 +498,14 @@ impl Parts {
     fn volumes(&self, key: char, section: i32, storey: i32, y: [i32; 2]) -> Vec<IBox> {
         let inside = [OUTER - 1, self.depth() - OUTER + 1];
         let start = self.section_start(section);
+        let (_, kind) = self.design.section.room(key);
         let areas = &self.layout(section, storey).areas;
         let own = areas.iter().filter(|(k, ..)| *k == key);
 
         own.map(|(_, x, z)| {
             let z = [z[0].max(inside[0]), z[1].min(inside[1])];
             let mut x = [start + x[0], start + x[1]];
-            if self.design.end_windows {
+            if self.design.end_windows || kind == RoomKind::Corridor {
                 x = [x[0].max(OUTER - 1), x[1].min(self.length() - OUTER + 1)];
             }
 

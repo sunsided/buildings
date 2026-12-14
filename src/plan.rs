@@ -43,6 +43,9 @@ pub enum RoomKind {
     Undercroft,
     /// A part of the landing beside the stairwell, shared by the flats around it.
     Landing,
+    /// A corridor in the middle of the house, shared by the flats on both sides of it. Where it reaches
+    /// both ends of a section it goes on through all of them, with a window at each end of the house.
+    Corridor,
 }
 
 impl RoomKind {
@@ -111,8 +114,8 @@ impl SectionPlan {
         (flat, kind)
     }
 
-    /// Whether one steps from the gallery of a house into the room drawn as `key`: the hall of a flat,
-    /// its living room if it has none, or its kitchen if it has neither.
+    /// Whether one steps from a gallery or corridor into the room drawn as `key`: the hall of a flat, its
+    /// living room if it has none, or its kitchen if it has neither.
     #[must_use]
     pub fn is_entered(&self, key: char) -> bool {
         let (flat, kind) = self.room(key);
@@ -132,12 +135,20 @@ impl SectionPlan {
         row.chars().nth(usize::try_from(col).ok()?)
     }
 
-    /// Whether it has a part without outer walls.
+    /// Whether it has a room of this `kind`.
     #[must_use]
-    pub fn is_open(&self) -> bool {
+    pub fn has(&self, kind: RoomKind) -> bool {
         let mut keys = self.map.iter().flat_map(|row| row.chars());
 
-        keys.any(|key| self.room(key).1 == RoomKind::Undercroft)
+        keys.any(|key| self.room(key).1 == kind)
+    }
+
+    /// Whether the space at one end of `row` is open to that at the other end, which is where the next
+    /// section starts.
+    fn goes_on(&self, row: &str) -> bool {
+        let kinds = [row.chars().next(), row.chars().last()].map(|key| key.map(|k| self.room(k).1));
+
+        kinds == [Some(RoomKind::Undercroft); 2] || kinds == [Some(RoomKind::Corridor); 2]
     }
 
     /// The grid lines before, between and after `widths`.
@@ -235,10 +246,11 @@ fn partitions(plan: &SectionPlan, across: bool) -> Vec<Partition> {
     let first = usize::from(!across);
     for (i, &line) in lines.iter().enumerate().take(lines.len() - 1).skip(first) {
         let at = crate::units::id(i).cast_signed();
-        for (step, span) in (0..).zip(steps.windows(2)) {
-            let sides = [key(at - 1, step), key(at, step)];
-            let is_open = |key| plan.room(key).1 == RoomKind::Undercroft;
-            if sides[0] == sides[1] || sides[0].is_none() && sides[1].is_some_and(is_open) {
+        for (step, span) in steps.windows(2).enumerate() {
+            let cell = crate::units::id(step).cast_signed();
+            let sides = [key(at - 1, cell), key(at, cell)];
+            let is_open = || plan.goes_on(&plan.map[step]);
+            if sides[0] == sides[1] || sides[0].is_none() && is_open() {
                 continue;
             }
 
@@ -309,9 +321,12 @@ fn door_rank(plan: &SectionPlan, from: char, to: char) -> Option<u8> {
     let (from_flat, from_kind) = plan.room(from);
     let (to_flat, to_kind) = plan.room(to);
     match from_kind {
-        RoomKind::Stair => {
-            matches!(to_kind, RoomKind::Hall | RoomKind::Lift | RoomKind::Landing).then_some(0)
-        }
+        RoomKind::Stair => matches!(
+            to_kind,
+            RoomKind::Hall | RoomKind::Lift | RoomKind::Landing | RoomKind::Corridor
+        )
+        .then_some(0),
+        RoomKind::Corridor => plan.is_entered(to).then_some(0),
         RoomKind::Landing => (to_kind == RoomKind::Hall).then_some(0),
         _ if from_flat != to_flat || !from_kind.leads_on() => None,
         RoomKind::Hall => Some(1),
@@ -411,11 +426,16 @@ fn runs(row: &str, cols: &[i32]) -> Vec<(char, [i32; 2])> {
 /// If the plan has none.
 #[must_use]
 pub fn stairwell(plan: &SectionPlan) -> [[i32; 2]; 2] {
+    extent(plan, RoomKind::Stair).expect("a section has a stairwell")
+}
+
+/// The extent `[x, z]` of all rooms of this `kind` in `plan`, from grid line to grid line.
+#[must_use]
+pub fn extent(plan: &SectionPlan, kind: RoomKind) -> Option<[[i32; 2]; 2]> {
     let areas = areas(plan).into_iter();
-    let own = areas.filter(|(key, ..)| plan.room(*key).1 == RoomKind::Stair);
+    let own = areas.filter(|(key, ..)| plan.room(*key).1 == kind);
     let around = |a: [i32; 2], b: [i32; 2]| [a[0].min(b[0]), a[1].max(b[1])];
 
     own.map(|(_, x, z)| [x, z])
         .reduce(|a, b| [around(a[0], b[0]), around(a[1], b[1])])
-        .expect("a section has a stairwell")
 }

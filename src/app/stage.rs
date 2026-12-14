@@ -15,6 +15,7 @@ use crate::building::Building;
 use crate::city::Lot;
 use crate::mesh::Zone;
 use crate::mesh::bake::{Chunk, Geometry, Grade};
+use crate::plan::RoomKind;
 use crate::spec::{Kind, Look};
 use crate::units::{Dir, float, metres};
 use crate::walk::Walker;
@@ -569,11 +570,15 @@ fn rooms_around(building: &Building, walker: &Walker) -> Option<Open> {
     let height = p.y + 2.0 - float(design.plinth);
     let storey = at(height, design.storey_height).clamp(0, design.storeys - 1);
 
+    let last = building.spec.sections - 1;
+
     Some(Open {
-        sections: [
-            (section - 1).max(0),
-            (section + 1).min(building.spec.sections - 1),
-        ],
+        // Along a corridor one sees the whole house.
+        sections: if design.section.has(RoomKind::Corridor) {
+            [0, last]
+        } else {
+            [(section - 1).max(0), (section + 1).min(last)]
+        },
         storeys: [(storey - 1).max(0), (storey + 1).min(design.storeys - 1)],
     })
 }
