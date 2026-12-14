@@ -74,7 +74,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     for (var i = 0; i < taps; i++) {
         for (var j = 0; j < taps; j++) {
             let off = (vec2<f32>(f32(i), f32(j)) + 0.5) / f32(taps) - 0.5;
-            let at = clamp(in.uv + dx * off.x + dy * off.y, in.data.xy, in.data.zw - 0.01);
+            // Not `in.data`: a little less would be a texel of another face, perhaps a hole.
+            let at = clamp(in.uv + dx * off.x + dy * off.y, area.xy, area.zw - 0.01);
             let texel = textureLoad(mesh_texture, vec2<i32>(at), 0);
             if !is_hole(texel, in) {
                 let color = paint(texel, in);

@@ -71,6 +71,10 @@ pub struct Chunk {
 /// tenth of a painted texel.
 pub const OVERLAP: f32 = 0.006;
 
+/// The same for what is seen from the street of buildings with meshes of their own. One comes closer to
+/// them, and more than this would stick out at the corners of windows.
+const THIN_OVERLAP: f32 = 0.0005;
+
 /// How far from a surface the painter looks for what casts soft shadows on it, in units.
 const SHADOWS: i32 = 6;
 
@@ -80,7 +84,8 @@ const PER_FACE: i32 = 12;
 const PER_SHADOW: i32 = 4;
 
 impl Chunk {
-    /// Build the chunk of `zone`.
+    /// Build the chunk of `zone`, with faces exactly as large as they are. What is drawn comes from
+    /// [`Making::finish`], which lets them overlap.
     #[must_use]
     pub fn new(building: &Building, zone: Zone, look: Look) -> Self {
         let mut making = Making::new(building, zone, look, Grade::Fine);
@@ -121,21 +126,19 @@ pub(crate) fn part(
             vertex.position = back.transform_point3(vertex.position);
             vertex.normal = back.transform_vector3(vertex.normal);
         }
-        let (faces, _) = geometry.vertices.as_chunks_mut::<4>();
-        faces.iter_mut().for_each(overlap);
     }
 
     chunk
 }
 
-/// Grow a face a little. Parts meet where others have no corners, and rounding would leave gaps of
-/// single pixels there, through which the sky shines.
-fn overlap(face: &mut [Vertex; 4]) {
+/// Make a face larger by `by` metres on each side. Faces meet where others have no corners, and
+/// rounding would leave gaps of single pixels there, through which the sky shines.
+fn grow(face: &mut [Vertex; 4], by: f32) {
     let corners = face.map(|v| v.position);
     for (i, vertex) in face.iter_mut().enumerate() {
         for next in [1, 3] {
             let away = corners[i] - corners[(i + next) % 4];
-            vertex.position += away.normalize_or_zero() * OVERLAP;
+            vertex.position += away.normalize_or_zero() * by;
         }
     }
 }
@@ -172,6 +175,8 @@ pub struct Making {
     texel: i32,
     /// Set if this becomes a part that many buildings share.
     part: Option<Part>,
+    /// By how much its faces grow on each side in the end, in metres.
+    overlap: f32,
     /// The next face to add.
     next: usize,
 }
@@ -186,7 +191,14 @@ impl Making {
             Look::Painted | Look::Detailed => zone.sheets(building),
         };
 
-        Self::of(building, (faces, sheets), (look, grade), None)
+        Self {
+            // Not indoors: the sky is not behind those faces, and one gets closest to them.
+            overlap: match zone {
+                Zone::Outside { .. } => THIN_OVERLAP,
+                Zone::Flats { .. } | Zone::Stairwell { .. } => 0.0,
+            },
+            ..Self::of(building, (faces, sheets), (look, grade), None)
+        }
     }
 
     /// Lay out the texture for `faces` and `sheets`. If they are a `part` that others share, they
@@ -222,6 +234,7 @@ impl Making {
             corners: atlas.corners,
             space: Some(Space::around(building, &faces, SHADOWS)),
             texel,
+            overlap: part.map_or(0.0, |_| OVERLAP),
             part,
             next: 0,
             faces,
@@ -256,6 +269,7 @@ impl Making {
             corners: atlas.corners.into_iter().map(corner).collect(),
             space: fine.then(|| Space::around(building, &faces, detailed::REACH)),
             texel,
+            overlap: part.map_or(0.0, |_| OVERLAP),
             part,
             next: 0,
             faces,
@@ -303,7 +317,17 @@ impl Making {
     /// The chunk as far as it got: all of it, once [`Self::work`] says so.
     #[must_use]
     pub fn finish(self) -> Chunk {
-        self.chunk
+        let mut chunk = self.chunk;
+        if self.overlap > 0.0 {
+            for geometry in [&mut chunk.solid, &mut chunk.open, &mut chunk.glazing] {
+                let (faces, _) = geometry.vertices.as_chunks_mut::<4>();
+                for face in faces {
+                    grow(face, self.overlap);
+                }
+            }
+        }
+
+        chunk
     }
 
     /// Add the next face and paint its texels.
@@ -653,6 +677,44 @@ fn paint_face(
             let Rgba(color) = paint::texel(&place, |p| space.is_opaque(p));
             let at = index((corner[1] + b) * width + corner[0] + a) * 4;
             chunk.texels[at..at + 4].copy_from_slice(&color);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::spec::{Kind, Spec};
+
+    /// The area of all faces of a chunk, in square metres.
+    fn area(chunk: &Chunk) -> f32 {
+        let faces = chunk.solid.vertices.as_chunks::<4>().0.iter();
+        let sides = faces.map(|f| [1, 3].map(|i| f[i].position.distance(f[0].position)));
+
+        sides.map(|[a, b]| a * b).sum()
+    }
+
+    #[test]
+    fn only_faces_outside_overlap() {
+        let building = Building::generate(Spec::usual(Kind::HdbSlab, 3));
+        let outside = Zone::Outside {
+            section: 0,
+            band: 0,
+        };
+        let flats = Zone::Flats {
+            section: 0,
+            storey: 2,
+        };
+        for look in [Look::Painted, Look::Detailed] {
+            for (zone, grows) in [(outside, true), (flats, false)] {
+                let mut making = Making::new(&building, zone, look, Grade::Rough);
+                let mut unlimited = i32::MAX;
+                making.work(&building, &mut unlimited);
+                let exact = area(&Chunk::new(&building, zone, look));
+                let drawn = area(&making.finish());
+
+                assert_eq!(drawn > exact * 1.00005, grows, "{zone:?}: {exact}, {drawn}");
+            }
         }
     }
 }
