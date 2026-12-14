@@ -6,17 +6,23 @@
 //! `lamps.wgsl`. So a window stays lit or dark however its house is drawn: from meshes of its own,
 //! from shared parts or as a plain box.
 
+use glam::Vec3;
+
 use crate::building::{Building, Room};
 use crate::noise;
-use crate::plan::RoomKind;
+use crate::plan::{OUTER, RoomKind};
 use crate::solids::{Material, Solid};
-use crate::units::IBox;
+use crate::units::{IBox, metres};
 
 /// The number of no lamp at all.
 pub const NONE: u8 = 0;
 
 /// The lowest number of a stairwell; below are those of rooms. `lamps.wgsl` has the same number.
 pub const STAIRS: u8 = 200;
+
+/// From here on the number of a house says that all of it is dark, but for the lamp with the number that
+/// comes on top. `lamps.wgsl` has the same number.
+pub const QUIET: i32 = 8192;
 
 /// Stairwells with different numbers. The far picture of a house needs 255 for what is no window.
 const STAIRWELLS: i32 = 55;
@@ -78,6 +84,43 @@ pub fn behind(building: &Building, solid: &Solid) -> u8 {
         .map_or(NONE, |(_, number)| in_room(building, number))
 }
 
+/// A window that can be lit alone.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct LoneWindow {
+    /// The lamp behind it, which shines through no other one.
+    pub lamp: u8,
+    /// Its middle, in metres in the world of the building.
+    pub middle: Vec3,
+    /// A place a metre in front of that.
+    pub front: Vec3,
+}
+
+/// One of the windows on the entrance side of `building` that can be lit alone. `None` if there is none,
+/// as in very large ones.
+#[must_use]
+pub fn lone_window(building: &Building, seed: u32) -> Option<LoneWindow> {
+    let solids = building.solids.iter();
+    let lamps = solids.map(|solid| (solid, behind(building, solid)));
+    let lamps: Vec<_> = lamps.filter(|(_, lamp)| *lamp != NONE).collect();
+    let is_alone = |lamp: u8| lamps.iter().filter(|(_, other)| *other == lamp).count() == 1;
+    let is_fit = |(solid, lamp): &&(&Solid, u8)| {
+        solid.material == Material::Window
+            && solid.bounds.max.z <= OUTER
+            && *lamp < STAIRS
+            && is_alone(*lamp)
+    };
+    let fit: Vec<_> = lamps.iter().filter(is_fit).collect();
+    let (solid, lamp) = fit.get(seed as usize % fit.len().max(1))?;
+    let [low, high] = solid.bounds.corners();
+    let middle = (low + high) * 0.5;
+
+    Some(LoneWindow {
+        lamp: *lamp,
+        middle: building.bend.to_world(middle),
+        front: building.bend.to_world(middle - Vec3::Z / metres(1)),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,8 +153,29 @@ mod tests {
     }
 
     #[test]
+    fn lone_windows_share_their_lamp_with_no_other() {
+        let mut found = 0;
+        for kind in Kind::ALL {
+            let building = Building::generate(Spec::usual(kind, 17));
+            for window in (0..5).filter_map(|seed| lone_window(&building, seed)) {
+                let solids = building.solids.iter();
+                let lit = solids.filter(|s| behind(&building, s) == window.lamp);
+                assert_eq!(lit.count(), 1, "{kind:?}");
+                assert!((window.front.distance(window.middle) - 1.0).abs() < 0.2);
+                let front = building.bend.to_local(window.front);
+                assert!(!building.is_indoors(front), "{kind:?}: {front}");
+                found += 1;
+            }
+        }
+
+        // The largest ones have none.
+        assert!(found >= 5 * (Kind::ALL.len() - 3), "{found}");
+    }
+
+    #[test]
     fn shaders_know_the_numbers() {
         let shader = include_str!("app/lamps.wgsl");
         assert!(shader.contains(&format!("const STAIRS: i32 = {STAIRS};")));
+        assert!(shader.contains(&format!("const QUIET: i32 = {QUIET};")));
     }
 }
