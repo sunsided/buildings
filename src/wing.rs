@@ -203,11 +203,33 @@ fn walks(parts: &Parts) -> Vec<IBox> {
         .collect()
 }
 
+/// The way from the gallery `a` to `b` at the same height, if they meet with nothing but their parapets in
+/// between: what has to be open there.
+fn way(a: &IBox, b: &IBox) -> Option<IBox> {
+    let (low, high) = (a.min.max(b.min), a.max.min(b.max));
+    let gap = low - high;
+    let across = [0, 2]
+        .into_iter()
+        .find(|axis| (0..=2 * SIDE).contains(&gap[*axis]))?;
+    let mut way = IBox {
+        min: low,
+        max: high,
+    };
+    // Each has a parapet on its side.
+    [way.min[across], way.max[across]] = [high[across] - SIDE, low[across] + SIDE];
+
+    (!way.is_empty()).then_some(way)
+}
+
 /// Cut off what reaches out of a block into another one or across its galleries. Where things outside of
-/// two blocks would overlap, the earlier one has them.
+/// two blocks would overlap, the earlier one has them. Where galleries meet, the parapets open.
 fn join(blocks: &mut [(Place, Parts)]) {
     for i in 0..blocks.len() {
         let mut holes: Vec<IBox> = seen_from(blocks, i, |p| [vec![body(p)], walks(p)].concat());
+        let others = seen_from(blocks, i, walks);
+        for own in walks(&blocks[i].1) {
+            holes.extend(others.iter().filter_map(|other| way(&own, other)));
+        }
         holes.extend(seen_from(&blocks[..=i], i, outside));
         let parts = &mut blocks[i].1;
         let own = body(parts);

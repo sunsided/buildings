@@ -34,13 +34,14 @@ pub fn build(parts: &mut Parts) {
 fn add_slab(parts: &mut Parts, section: i32, storey: i32) {
     let start = parts.section_start(section);
     let floor = parts.floor(storey);
-    let [[from, to], depth] = parts.stairwell();
     let slab = Rect {
         min: [start, OUTER],
         max: [parts.section_start(section + 1), parts.depth() - OUTER],
     };
     let mut holes = Vec::new();
-    if storey < parts.design.storeys || parts.design.roof == Roof::Dome {
+    let goes_up = storey < parts.design.storeys || parts.design.roof == Roof::Dome;
+    if goes_up && parts.design.has_stairs() {
+        let [[from, to], depth] = parts.stairwell();
         holes.push(Rect {
             min: [start + from + INNER, stairs::front(depth)],
             max: [start + to, depth[1]],
