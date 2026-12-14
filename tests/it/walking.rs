@@ -15,7 +15,7 @@ use crate::{samples, with_and_without_pillars};
 /// # Panics
 ///
 /// If something is in the way.
-fn go(walker: &mut Walker, building: &Building, goal: Vec2) -> f32 {
+pub fn go(walker: &mut Walker, building: &Building, goal: Vec2) -> f32 {
     const STEP: f32 = 0.04;
     for _ in 0..2000 {
         let here = building.bend.to_local(walker.feet);
@@ -140,12 +140,9 @@ fn doors_to(building: &Building, kind: RoomKind, level: f32) -> impl Iterator<It
     })
 }
 
-/// Whether the room is a stairwell or a lobby beside its landing.
+/// Whether the room is a stairwell, a lobby beside its landing or a corridor.
 fn is_shared(building: &Building, room: u32) -> bool {
-    matches!(
-        building.rooms[room as usize].kind,
-        RoomKind::Stair | RoomKind::Landing
-    )
+    building.rooms[room as usize].kind == RoomKind::Stair || is_lobby(building, Some(room))
 }
 
 /// From the landing at `level`, go through `door`; returns the height reached.
@@ -163,10 +160,12 @@ fn enter(building: &Building, guest: &mut Walker, door: &Door) -> f32 {
     go(guest, building, way + (way - turn).normalize() * 8.0)
 }
 
-/// The door at `level` from the stairwell to the lobby that `door` leads from, if it does.
+/// The door at `level` from the stairwell to the lobby or corridor that `door` leads from, if it does.
 fn door_to_lobby<'a>(building: &'a Building, door: &Door, level: f32) -> Option<&'a Door> {
     let is_open = |d: &Door| d.rooms.iter().flatten().all(|&r| is_shared(building, r));
-    let mut lobbies = doors_to(building, RoomKind::Landing, level).filter(|d| is_open(d));
+    let lobbies = doors_to(building, RoomKind::Landing, level);
+    let corridors = doors_to(building, RoomKind::Corridor, level);
+    let mut lobbies = lobbies.chain(corridors).filter(|d| is_open(d));
 
     lobbies.find(|d| {
         d.rooms
@@ -175,15 +174,18 @@ fn door_to_lobby<'a>(building: &'a Building, door: &Door, level: f32) -> Option<
     })
 }
 
-/// Whether the room is a lobby beside a landing.
+/// Whether the room is a lobby beside a landing, or a corridor.
 fn is_lobby(building: &Building, room: Option<u32>) -> bool {
-    room.is_some_and(|r| building.rooms[r as usize].kind == RoomKind::Landing)
+    let kind = room.map(|r| building.rooms[r as usize].kind);
+
+    matches!(kind, Some(RoomKind::Landing | RoomKind::Corridor))
 }
 
 /// From the landing at `level`, enter every flat there and come back.
 fn visit_flats(building: &Building, walker: Walker, level: f32) {
     let mut visited = 0;
-    for door in doors_to(building, RoomKind::Hall, level) {
+    let halls = doors_to(building, RoomKind::Hall, level);
+    for door in halls.chain(doors_to(building, RoomKind::Living, level)) {
         let mut guest = walker;
         if let Some(lobby) = door_to_lobby(building, door, level) {
             enter(building, &mut guest, lobby);

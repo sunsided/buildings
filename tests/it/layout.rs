@@ -5,13 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use buildings::building::OpeningKind;
 use buildings::plan::RoomKind;
 
-use crate::{add_ons, samples};
+use crate::samples;
 
 #[test]
 fn the_same_seed_gives_the_same_building() {
-    for building in samples() {
-        let again = add_ons::with(building.spec, building.design.add_ons);
-
+    for (building, again) in samples().zip(samples()) {
         assert_eq!(building.solids, again.solids);
         assert_eq!(building.rooms, again.rooms);
     }

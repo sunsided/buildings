@@ -2,6 +2,7 @@
 //! walk everywhere.
 
 mod add_ons;
+mod corridor;
 mod kit;
 mod layout;
 mod pinned;
@@ -23,7 +24,7 @@ fn with_and_without_pillars() -> [Building; 2] {
 }
 
 /// Every type with a few seeds and sizes; those that come in one size have that. Then a house with cages
-/// before its windows, which no type has.
+/// before its windows and one with a corridor, which no type has.
 fn samples() -> impl Iterator<Item = Building> {
     let caged = AddOns {
         cages: 0.5,
@@ -44,5 +45,5 @@ fn samples() -> impl Iterator<Item = Building> {
         })
     });
 
-    types.chain([caged])
+    types.chain([caged, corridor::house(3)])
 }

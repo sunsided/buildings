@@ -226,7 +226,9 @@ impl Design {
     /// Whether the house stands on pillars, with a ground floor one can walk through.
     #[must_use]
     pub fn is_on_pillars(&self) -> bool {
-        self.ground.as_ref().is_some_and(SectionPlan::is_open)
+        self.ground
+            .as_ref()
+            .is_some_and(|plan| plan.has(RoomKind::Undercroft))
     }
 
     /// Whether the ground floor of `section` has the layout [`Self::ground`].

@@ -149,12 +149,7 @@ fn add_door(parts: &mut Parts, wall: &Partition, door: [i32; 2], section: i32, s
         return;
     }
 
-    let opens_back = match kinds {
-        [RoomKind::Stair | RoomKind::Landing, _] => false,
-        [_, RoomKind::Stair | RoomKind::Landing] => true,
-        [RoomKind::Hall, _] => false,
-        _ => true,
-    };
+    let opens_back = !shared[0] && (shared[1] || kinds[0] != RoomKind::Hall);
     let leaf = DOOR_WIDTH - 2;
     let off = if opens_back {
         [-leaf, 0]

@@ -31,9 +31,16 @@ const STAIRWELLS: i32 = 55;
 /// television it is odd.
 #[must_use]
 pub fn in_room(building: &Building, room: u32) -> u8 {
-    let Room { kind, section, .. } = building.rooms[room as usize];
+    let Room {
+        kind,
+        section,
+        storey,
+        ..
+    } = building.rooms[room as usize];
     match kind {
         RoomKind::Stair | RoomKind::Lift | RoomKind::Landing => in_stairwell(section),
+        // The same from end to end, and not that of a stairwell: those are counted from the other side.
+        RoomKind::Corridor => in_stairwell(-1 - storey.unwrap_or(0)),
         RoomKind::Tower | RoomKind::Passage | RoomKind::Undercroft => NONE,
         _ => {
             let own = noise::mix(noise::mix(building.spec.seed, 80), room);

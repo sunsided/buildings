@@ -1,0 +1,116 @@
+//! A corridor in the middle of the house. No type has one yet.
+
+use std::collections::BTreeSet;
+
+use buildings::building::{Building, Room};
+use buildings::catalog::Design;
+use buildings::lamps;
+use buildings::paint::Pane;
+use buildings::plan::{OUTER, RoomKind, SectionPlan};
+use buildings::solids::Material;
+use buildings::spec::{Kind, Spec};
+use buildings::units::{Dir, float};
+use buildings::walk::Walker;
+use glam::{Vec2, Vec3};
+
+use crate::walking::go;
+
+/// Single rooms on both sides of a corridor, and one flat with a hall.
+fn plan() -> SectionPlan {
+    let room = |key, flat| (key, flat, RoomKind::Living);
+
+    SectionPlan {
+        cols: vec![54, 54, 52, 54, 54],
+        rows: vec![88, 28, 28, 52],
+        map: ["ABSCD", "-----", "EFHHG", "EFKLG"]
+            .map(str::to_owned)
+            .to_vec(),
+        legend: vec![
+            ('S', 0, RoomKind::Stair),
+            ('-', 0, RoomKind::Corridor),
+            room('A', 1),
+            room('B', 2),
+            room('C', 3),
+            room('D', 4),
+            room('E', 5),
+            room('F', 6),
+            room('G', 7),
+            ('H', 8, RoomKind::Hall),
+            ('K', 8, RoomKind::Kitchen),
+            room('L', 8),
+        ],
+        balconies: String::new(),
+        bends: Vec::new(),
+    }
+}
+
+/// A house with that plan.
+pub fn house(sections: i32) -> Building {
+    let spec = Spec {
+        sections,
+        ..Spec::usual(Kind::Khrushchyovka, 17)
+    };
+    let design = Design {
+        section: plan(),
+        ..Design::of(spec)
+    };
+
+    Building::with_design(spec, design)
+}
+
+/// The parts of the corridor on `storey`, one per section, with their numbers.
+fn corridor(building: &Building, storey: i32) -> Vec<(u32, &Room)> {
+    let rooms = (0..).zip(&building.rooms);
+
+    rooms
+        .filter(|(_, r)| r.kind == RoomKind::Corridor && r.storey == Some(storey))
+        .collect()
+}
+
+#[test]
+fn one_can_walk_a_corridor_from_end_to_end() {
+    let building = house(3);
+    let end = float(building.length());
+    for storey in 0..building.design.storeys {
+        let parts = corridor(&building, storey);
+        assert_eq!(parts.len(), 3);
+        let space = parts[0].1.volumes[0];
+        let [floor, z] = [float(space.min.y), float(space.min.z + space.max.z) * 0.5];
+        let mut walker = Walker::new(building.bend.to_world(Vec3::new(12.0, floor, z)));
+        let level = go(&mut walker, &building, Vec2::new(end - 12.0, z));
+
+        assert!((level - floor).abs() < 0.1, "from {floor} to {level}");
+    }
+}
+
+#[test]
+fn a_corridor_has_a_bare_window_at_both_ends_and_one_lamp() {
+    let building = house(3);
+    let storeys = building.design.storeys;
+    let mut lamps_of_storeys = BTreeSet::new();
+    for storey in 0..storeys {
+        let parts = corridor(&building, storey);
+        let lamps = parts.iter().map(|(i, _)| lamps::in_room(&building, *i));
+        let lamps: BTreeSet<u8> = lamps.collect();
+        assert_eq!(lamps.len(), 1);
+
+        let sill = parts[0].1.volumes[0].min.y + building.design.sill;
+        let panes = building.solids.iter().filter(|s| {
+            let is_end = s.bounds.size().x < s.bounds.size().z;
+            s.material == Material::Window && is_end && s.bounds.min.y == sill
+        });
+        let panes: Vec<_> = panes.collect();
+        // The rooms in the corners have none there.
+        assert_eq!(panes.len(), 2);
+        assert!(panes[0].bounds.max.x < OUTER);
+        assert!(panes[1].bounds.min.x > building.length() - OUTER);
+        for pane in panes {
+            let kind = Pane::of(&building, pane, Dir::XNeg);
+            assert_eq!(kind, Some(Pane::Stairwell));
+            assert!(lamps.contains(&lamps::behind(&building, pane)));
+        }
+        lamps_of_storeys.extend(lamps);
+    }
+
+    assert_eq!(lamps_of_storeys.len(), (0..storeys).count());
+}

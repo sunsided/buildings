@@ -379,7 +379,7 @@ fn add_face(key: &mut Key, (building, look): (&Building, Look), face: &Face, ori
         face.dir as i32,
         solid.material as i32,
         solid.seed.cast_signed(),
-        i32::from(building.in_stairwell(&solid.bounds)),
+        i32::from(building.is_shared_window(&solid.bounds)),
     ]);
     let around = around(building, face, look);
     key.push(id(around.len()).cast_signed());

@@ -27,6 +27,7 @@ pub(super) fn room(t: &Texel) -> Rgb {
                 room.kind,
                 RoomKind::Stair
                     | RoomKind::Landing
+                    | RoomKind::Corridor
                     | RoomKind::Bath
                     | RoomKind::Lift
                     | RoomKind::Tower
@@ -35,7 +36,9 @@ pub(super) fn room(t: &Texel) -> Rgb {
             palette::WOOD.at(1.2)
         }
         _ => match room.kind {
-            RoomKind::Stair | RoomKind::Landing => oil_paint(t, t.at()[1] - stair_level(t)),
+            RoomKind::Stair | RoomKind::Landing | RoomKind::Corridor => {
+                oil_paint(t, t.at()[1] - stair_level(t))
+            }
             RoomKind::Bath => tiles(t, 2.8, taste(room, 81)),
             RoomKind::Lift => cabin(t, up),
             RoomKind::Tower => CHALK.at(3.2 + t.grain(80, 20) * 0.6),
@@ -194,7 +197,7 @@ fn wallpaper(t: &Texel, room: &Room) -> Rgb {
 fn ground(t: &Texel, room: &Room) -> Rgb {
     let [x, z] = t.at();
     match room.kind {
-        RoomKind::Landing => stair(t),
+        RoomKind::Landing | RoomKind::Corridor => stair(t),
         RoomKind::Living | RoomKind::Bedroom | RoomKind::Tower => parquet(t, [x, z]),
         RoomKind::Bath | RoomKind::InnerKitchen => {
             let dark = (x.div_euclid(4) + z.div_euclid(4)).rem_euclid(2) == 0;

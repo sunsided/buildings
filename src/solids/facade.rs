@@ -34,7 +34,7 @@ pub fn build(parts: &mut Parts) {
         }
     }
 
-    if parts.design.end_windows {
+    if !parts.is_closed() {
         add_end_openings(parts);
     }
 
@@ -246,13 +246,16 @@ fn add_room_openings(parts: &mut Parts, front: &Front, section: i32, storey: i32
     }
 }
 
-/// The windows in the walls at both ends of the building.
+/// The windows in the walls at both ends of the building: those of corridors, and of rooms where the
+/// design has them.
 fn add_end_openings(parts: &mut Parts) {
     let last = parts.spec.sections - 1;
     for storey in 0..parts.design.storeys {
         for front in parts.layout(0, storey).ends.clone() {
             let section = if front.far { last } else { 0 };
-            if !parts.design.section.room(front.key).1.is_lit() {
+            let (_, kind) = parts.design.section.room(front.key);
+            let has_window = parts.design.end_windows && kind.is_lit();
+            if !has_window && kind != RoomKind::Corridor {
                 continue;
             }
 

@@ -33,7 +33,7 @@ pub enum Pane {
     Second = 2,
     /// The same with the third one.
     Third = 3,
-    /// A stairwell window, without any.
+    /// A window of a stairwell or corridor, without any.
     Stairwell = 4,
     /// A balcony door.
     BalconyDoor = 5,
@@ -55,7 +55,7 @@ impl Pane {
         match solid.material {
             Material::BalconyDoor => Some(Self::BalconyDoor),
             Material::StreetDoor => Some(Self::StreetDoor),
-            Material::Window if building.in_stairwell(&solid.bounds) => Some(Self::Stairwell),
+            Material::Window if building.is_shared_window(&solid.bounds) => Some(Self::Stairwell),
             Material::Window => Some(match vent(solid.seed, parts(size.x.max(size.z))) {
                 0 => Self::First,
                 1 => Self::Second,
@@ -72,7 +72,7 @@ pub(super) fn window(t: &Texel) -> Rgba {
         return frame(t, 2.0).into();
     };
     let [width, height] = t.extent();
-    let stairwell = t.building.in_stairwell(&t.solid.bounds);
+    let stairwell = t.building.is_shared_window(&t.solid.bounds);
     let (parts, vent) = casements(t);
     let [parts, vent] = [parts, vent].map(i32::from);
     let part = width / parts;
@@ -235,11 +235,11 @@ pub(super) fn frame_paint(t: &Texel) -> Ramp {
 }
 
 /// What hangs behind a window, and the colour of drapes. As a number: 0 nothing, 1 a net, 2
-/// drapes, 3 a short curtain, 4 nothing as in stairwells, whose windows have no airing pane
+/// drapes, 3 a short curtain, 4 nothing as in stairwells and corridors, whose windows have no airing pane
 /// either.
 pub(super) fn curtain(t: &Texel) -> (u8, Rgb) {
     let (curtain, cloth) = hangings(t);
-    if t.building.in_stairwell(&t.solid.bounds) {
+    if t.building.is_shared_window(&t.solid.bounds) {
         return (4, cloth);
     }
 
