@@ -98,14 +98,15 @@ impl Specks {
         self.rooms.clear();
     }
 
-    /// Draw the dust.
-    pub fn draw_dust(&self, painter: &mut Painter<'_>) {
+    /// Draw the dust. A pixel of the picture takes `block` of the canvas each way.
+    pub fn draw_dust(&self, painter: &mut Painter<'_>, block: u16) {
         let (mesh, material) = self.dust;
         for air in &self.rooms {
             let params = air.size.extend(air.share).to_array();
             for batch in 0..air.batches {
                 let place = air.place.to_cols_array_2d();
-                let instance = MeshInstance::new(place, [f32::from(batch), 0.0, 0.0, 1.0]);
+                let numbers = [f32::from(batch), f32::from(block), 0.0, 1.0];
+                let instance = MeshInstance::new(place, numbers);
                 painter.mesh_ex(mesh, instance.with_params(params), material);
             }
         }
@@ -120,15 +121,16 @@ impl Specks {
         }
     }
 
-    /// Draw insects around `lamps`, each with how bright it is.
-    pub fn draw_insects(&self, painter: &mut Painter<'_>, lamps: &[(Vec3, f32)]) {
+    /// Draw insects around `lamps`, each with how bright it is. A pixel of the picture takes `block` of
+    /// the canvas each way.
+    pub fn draw_insects(&self, painter: &mut Painter<'_>, lamps: &[(Vec3, f32)], block: u16) {
         let (mesh, material) = self.insects;
         for (lamp, share) in lamps {
             let own = (lamp.x * 0.37 + lamp.z * 0.73).rem_euclid(1.0);
             let instance = MeshInstance::new(transform::translation(lamp.to_array()), [1.0; 4]);
             painter.mesh_ex(
                 mesh,
-                instance.with_params([*share, own, 0.0, 0.0]),
+                instance.with_params([*share, own, f32::from(block), 0.0]),
                 material,
             );
         }
