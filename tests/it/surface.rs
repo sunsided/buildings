@@ -13,24 +13,29 @@ use buildings::units::{Dir, IBox};
 
 use glam::Vec3;
 
-use crate::{samples, with_and_without_pillars};
+use crate::{samples, shared, with_and_without_pillars};
 
 /// Two faces in the same place flicker, whichever way they look and whatever they are made of:
 /// back faces are drawn as well.
 #[test]
 fn no_two_faces_are_in_the_same_place() {
-    for (kind, seed, look) in each_kind_and_look() {
-        let building = Building::generate(Spec {
+    let types = each_kind_and_look().map(|(kind, seed, look)| {
+        let spec = Spec {
             sections: 1,
             ..Spec::usual(kind, seed)
-        });
+        };
+        (Building::generate(spec), look)
+    });
+    let furnished = shared::houses().into_iter();
+    let furnished = furnished.flat_map(|b| Look::ALL.map(|look| (b.clone(), look)));
+    for (building, look) in types.chain(furnished) {
         let mut faces: Vec<_> = zones(&building)
             .into_iter()
             .flat_map(|zone| mesh::faces(&building, zone, look))
             .collect();
         faces.sort_by_key(|f| (f.dir.axis(), f.plane));
         for plane in faces.chunk_by(|a, b| (a.dir.axis(), a.plane) == (b.dir.axis(), b.plane)) {
-            assert_disjoint(plane, (kind, look));
+            assert_disjoint(plane, (building.spec.kind, look));
         }
     }
 }

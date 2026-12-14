@@ -126,7 +126,7 @@ impl Finish {
                 .details([u8::from(add_ons::has_fan(t)), 0]),
             Material::Pole => Self::new(t, Pattern::Plain, palette::BAMBOO),
             Material::Laundry => Self::new(t, Pattern::Laundry, add_ons::laundry_paint(t)),
-            _ if t.room.is_some() => room(t),
+            _ if t.is_side_of_room() => room(t),
             Material::Facade | Material::Inner => wall(t),
             Material::Moulding => Self::new(t, Pattern::Concrete, cladding::moulding_paint(t)),
             Material::Plinth => Self::new(t, Pattern::Plinth, CONCRETE).endless(),
@@ -138,6 +138,7 @@ impl Finish {
             Material::Gold => Self::new(t, Pattern::Metal, ENAMELS[2]),
             Material::Sand => Self::new(t, Pattern::Concrete, palette::SAND).endless(),
             Material::Metal => Self::new(t, Pattern::Metal, palette::METAL),
+            Material::Enamel => Self::new(t, Pattern::Plain, CHALK),
             Material::Tin | Material::Copper => {
                 let copper = u8::from(t.solid.material == Material::Copper);
                 Self::new(t, Pattern::Seamed, cladding::seamed_paint(t))
@@ -358,11 +359,12 @@ fn room(t: &Texel) -> Finish {
         (Dir::Up, RoomKind::Living | RoomKind::Bedroom | RoomKind::Tower) => {
             Finish::new(t, Pattern::Parquet, WOOD).endless()
         }
-        (Dir::Up, RoomKind::Bath | RoomKind::InnerKitchen) => {
-            Finish::new(t, Pattern::TileFloor, CHALK)
-                .accents(ENAMELS[3], CHALK)
-                .endless()
-        }
+        (
+            Dir::Up,
+            RoomKind::Bath | RoomKind::InnerKitchen | RoomKind::Washroom | RoomKind::Toilets,
+        ) => Finish::new(t, Pattern::TileFloor, CHALK)
+            .accents(ENAMELS[3], CHALK)
+            .endless(),
         (Dir::Up, RoomKind::Landing | RoomKind::Corridor) => {
             Finish::new(t, Pattern::Stair, CONCRETE).endless()
         }
@@ -373,10 +375,12 @@ fn room(t: &Texel) -> Finish {
                 .accents(ENAMELS[3], CHALK)
                 .above(inside::stair_level(t))
         }
-        (_, RoomKind::Bath) => Finish::new(t, Pattern::Tiles, taste(81))
-            .accents(CHALK, CHALK)
-            .details([u8::MAX, 0])
-            .above(inside::floor(t, room)),
+        (_, RoomKind::Bath | RoomKind::Washroom | RoomKind::Toilets) => {
+            Finish::new(t, Pattern::Tiles, taste(81))
+                .accents(CHALK, CHALK)
+                .details([u8::MAX, 0])
+                .above(inside::floor(t, room))
+        }
         (_, RoomKind::Lift) => Finish::new(t, Pattern::Cabin, WOOD)
             .accents(palette::METAL, palette::METAL)
             .above(inside::floor(t, room)),

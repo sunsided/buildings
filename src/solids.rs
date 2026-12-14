@@ -8,6 +8,7 @@ pub mod add_ons;
 pub(crate) mod balcony;
 mod bay;
 pub mod facade;
+pub(crate) mod furniture;
 pub mod inside;
 pub mod pillars;
 pub mod playground;
@@ -82,6 +83,8 @@ pub enum Material {
     Pole,
     /// A piece of laundry.
     Laundry,
+    /// White enamel of sinks, stoves and toilets.
+    Enamel,
 }
 
 impl Material {

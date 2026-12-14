@@ -201,6 +201,13 @@ fn visit_flats(building: &Building, walker: Walker, level: f32) {
     assert_eq!(Some(visited), flats, "{:?}", building.spec);
 }
 
+/// Whether the door to the gallery is that of a flat.
+fn is_private(building: &Building, door: &Door) -> bool {
+    let mut rooms = door.rooms.iter().flatten();
+
+    rooms.all(|&r| building.rooms[r as usize].flat.is_some())
+}
+
 /// From the landing at `level`, enter every flat along the gallery.
 fn visit_along_gallery(building: &Building, stairs: &Stairs, mut walker: Walker, level: f32) {
     go(
@@ -216,6 +223,7 @@ fn visit_along_gallery(building: &Building, stairs: &Stairs, mut walker: Walker,
         .map(|kind| doors_to(building, kind, level))
         .into_iter()
         .flatten()
+        .filter(|door| is_private(building, door))
     {
         let x = middle(&door.bounds).x;
         let mut guest = walker;

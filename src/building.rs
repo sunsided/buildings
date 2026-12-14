@@ -9,9 +9,11 @@ use crate::bend::Bend;
 use crate::catalog::{Design, Roof, Shape};
 use crate::index::Index;
 use crate::noise;
-use crate::plan::{self, INNER, Layout, OUTER, RoomKind};
+use crate::plan::{INNER, Layout, OUTER, RoomKind};
 use crate::solids::sheet::Sheet;
-use crate::solids::{Material, Solid, facade, inside, pillars, playground, roof, stairs};
+use crate::solids::{
+    Material, Solid, facade, furniture, inside, pillars, playground, roof, stairs,
+};
 use crate::spec::Spec;
 use crate::units::{IBox, Rect, float, id};
 use crate::wing::{self, Neighbour, Place};
@@ -217,15 +219,17 @@ impl Building {
         well.intersect(&bounds.grown(1)).is_some()
     }
 
-    /// Whether the window `bounds` belongs to nobody, so that no curtains hang there: it is that of a
-    /// stairwell, or at the end of a corridor.
+    /// Whether `solid` is in a stairwell, or a window of another room that belongs to nobody, so that no
+    /// curtains hang there.
     #[must_use]
-    pub fn is_shared_window(&self, bounds: &IBox) -> bool {
-        let is_end = bounds.size().x < bounds.size().z;
-        let corridor = || plan::extent(&self.design.section, RoomKind::Corridor);
-        let is_within = |[_, z]: [[i32; 2]; 2]| z[0] <= bounds.min.z && bounds.max.z <= z[1];
+    pub fn is_shared(&self, solid: &Solid) -> bool {
+        let IBox { min, max } = solid.bounds;
+        let section = &self.design.section;
+        let middle = [i32::midpoint(min.x, max.x), i32::midpoint(min.z, max.z)];
+        let place = [middle[0].rem_euclid(section.length()), middle[1]];
+        let of_nobody = || section.flat_at(place) == Some(0);
 
-        self.in_stairwell(bounds) || is_end && corridor().is_some_and(is_within)
+        self.in_stairwell(&solid.bounds) || solid.material == Material::Window && of_nobody()
     }
 
     /// The layer of cells right behind the wall that `opening` is in.
@@ -374,6 +378,7 @@ impl Parts {
         pillars::build(self);
         inside::build(self);
         stairs::build(self);
+        furniture::build(self);
         roof::build(self);
         playground::build(self);
     }
@@ -551,7 +556,10 @@ impl Parts {
         let private = matches!(kind, RoomKind::Living | RoomKind::Bedroom);
         let household = match flat {
             Some(flat) if private && self.design.shared_flats => noise::mix(flat, u32::from(key)),
-            _ => flat.unwrap_or(0),
+            Some(flat) => flat,
+            // Nobody's taste, but not the same in every house.
+            None if kind.is_lit() => self.spec.seed,
+            None => 0,
         };
         let place = (key, section, storey);
         self.places.insert(place, id(self.rooms.len()));
