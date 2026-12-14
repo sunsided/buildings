@@ -6,7 +6,7 @@
 
 use super::palette::{self, CHALK, CONCRETE, ENAMELS, Ramp, Rgb, WOOD};
 use super::part::{self, Slot};
-use super::{Texel, cladding, facade, inside, window};
+use super::{Texel, add_ons, cladding, facade, inside, window};
 use crate::building::Building;
 use crate::catalog::Cladding;
 use crate::noise;
@@ -81,6 +81,10 @@ pub enum Pattern {
     Sash = 29,
     /// Large glazed tiles.
     Ceramic = 30,
+    /// The casing of an outdoor unit. Detail: 1 for the side with the fan.
+    Cooler = 31,
+    /// Cloth hanging from a pole.
+    Laundry = 32,
 }
 
 /// Everything the shader has to know about a surface.
@@ -117,6 +121,11 @@ impl Finish {
             Material::Wood => {
                 Self::new(t, Pattern::Slats, facade::slats_paint(t)).accents(WOOD, WOOD)
             }
+            Material::Cooler => Self::new(t, Pattern::Cooler, CHALK)
+                .accents(palette::METAL, palette::METAL)
+                .details([u8::from(add_ons::has_fan(t)), 0]),
+            Material::Pole => Self::new(t, Pattern::Plain, palette::BAMBOO),
+            Material::Laundry => Self::new(t, Pattern::Laundry, add_ons::laundry_paint(t)),
             _ if t.room.is_some() => room(t),
             Material::Facade | Material::Inner => wall(t),
             Material::Moulding => Self::new(t, Pattern::Concrete, cladding::moulding_paint(t)),

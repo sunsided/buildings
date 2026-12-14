@@ -2,7 +2,7 @@
 //!
 //! Its walls are flat where the real ones have balconies and bays, which from a few hundred metres
 //! away is less than a pixel. Below a house on pillars one can look through, so there the box starts
-//! at the first storey, and everything that stands under it is a box of its own.
+//! at the first storey, and everything that stands under it is a box of its own, as is all laundry.
 
 use glam::{IVec3, Vec3};
 
@@ -105,10 +105,14 @@ pub fn chunk(building: &Building) -> Chunk {
             add_side(&mut far, &mut atlas, building, (dir, bounds));
         }
     }
-    if foot > 0 {
-        let below = IBox::new([0, size.x], [0, foot], [0, size.z]);
-        add_boxes(&mut far, &mut atlas, building, &below);
-    }
+    let below = IBox::new([0, size.x], [0, foot], [0, size.z]);
+    let standing = below_house(building, below);
+    add_boxes(
+        &mut far,
+        &mut atlas,
+        building,
+        standing.chain(laundry(building)),
+    );
     add_sheets(&mut far, &mut atlas, building);
 
     Chunk {
@@ -158,15 +162,33 @@ fn add_side(
     }
 }
 
-/// Add every box within `space` that one cannot see through, as far as it is in there, each side in a
-/// single colour. Not the stairs, which are behind walls.
-fn add_boxes(far: &mut Geometry, atlas: &mut Atlas, building: &Building, space: &IBox) {
+/// Every box within `space` that one cannot see through, as far as it is in there. Not the stairs,
+/// which are behind walls.
+fn below_house(building: &Building, space: IBox) -> impl Iterator<Item = (&Solid, IBox)> {
     let is_seen = |solid: &&Solid| {
         solid.material.opacity() != Opacity::Cutout
             && !matches!(solid.material, Material::Stair | Material::Leaf)
     };
     let solids = building.solids.iter().filter(is_seen);
-    let boxes = solids.filter_map(|solid| Some((solid, solid.bounds.intersect(space)?)));
+
+    solids.filter_map(move |solid| Some((solid, solid.bounds.intersect(&space)?)))
+}
+
+/// All laundry, which hangs too far from the facade to be a part of its picture.
+fn laundry(building: &Building) -> impl Iterator<Item = (&Solid, IBox)> {
+    let solids = building.solids.iter();
+    let own = solids.filter(|solid| solid.material == Material::Laundry);
+
+    own.map(|solid| (solid, solid.bounds))
+}
+
+/// Add `boxes`, as large as given, each side in a single colour.
+fn add_boxes<'a>(
+    far: &mut Geometry,
+    atlas: &mut Atlas,
+    building: &Building,
+    boxes: impl Iterator<Item = (&'a Solid, IBox)>,
+) {
     let sides = boxes.flat_map(|(solid, bounds)| Dir::ALL.map(|dir| (solid, bounds, dir)));
     // The edges of doors are too thin to be seen.
     let sides = sides.filter(|(_, bounds, dir)| {
@@ -320,7 +342,7 @@ fn lamp(building: &Building, looks: [Seen<'_>; 4]) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spec::{Kind, Spec};
+    use crate::spec::{Kind, Spec, Wear};
 
     /// Whether a side of `far` that looks at the street or away from it covers the place `p`.
     fn is_covered(far: &Geometry, p: Vec3) -> bool {
@@ -350,6 +372,23 @@ mod tests {
             assert!(covered(97, 25), "a pillar, or a wall");
             assert!(covered(315, 25), "the stairs");
             assert!(covered(50, 60), "the first storey");
+        }
+    }
+
+    #[test]
+    fn laundry_hangs_before_the_facade_from_afar() {
+        for (wear, has_laundry) in [(Wear::Worn, true), (Wear::New, false)] {
+            let building = Building::generate(Spec {
+                wear,
+                ..Spec::usual(Kind::HdbSlab, 3)
+            });
+            let far = chunk(&building).solid;
+            let reach = far.vertices.iter().map(|v| {
+                let p = building.bend.to_local(v.position);
+                p.z - float(building.depth())
+            });
+
+            assert_eq!(reach.fold(0.0, f32::max) > 20.0, has_laundry, "{wear:?}");
         }
     }
 

@@ -6,6 +6,7 @@ use crate::noise;
 use crate::paint::palette::{Ramp, WALLS};
 use crate::plan::{self, RoomKind, SectionPlan};
 use crate::solids::Material;
+use crate::solids::add_ons::AddOns;
 use crate::spec::{Kind, Spec};
 use crate::units::{PER_METRE, float, id};
 
@@ -124,6 +125,8 @@ pub struct Design {
     pub balconies_from: i32,
     /// The share of balconies that tenants have glazed, 0 to 1.
     pub glazed: f32,
+    /// What tenants have added to their windows, and how many of them.
+    pub add_ons: AddOns,
     /// Width of the open galleries along the entrance side that lead to the flats, if there are
     /// any. The stairs then start at the facade.
     pub gallery: Option<i32>,
@@ -189,6 +192,7 @@ impl Design {
             balcony_depth: cm(88),
             balconies_from: 1,
             glazed: 0.0,
+            add_ons: AddOns::NONE,
             gallery: None,
             stair_bay: 0,
             cladding: Cladding::Panels,

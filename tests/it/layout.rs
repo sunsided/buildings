@@ -2,15 +2,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use buildings::building::{Building, OpeningKind};
+use buildings::building::OpeningKind;
 use buildings::plan::RoomKind;
 
-use crate::samples;
+use crate::{add_ons, samples};
 
 #[test]
 fn the_same_seed_gives_the_same_building() {
     for building in samples() {
-        let again = Building::generate(building.spec);
+        let again = add_ons::with(building.spec, building.design.add_ons);
 
         assert_eq!(building.solids, again.solids);
         assert_eq!(building.rooms, again.rooms);

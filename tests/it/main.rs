@@ -1,6 +1,7 @@
 //! Checks every building type over many seeds: layouts make sense, meshes agree, and one can
 //! walk everywhere.
 
+mod add_ons;
 mod kit;
 mod layout;
 mod pinned;
@@ -8,6 +9,7 @@ mod surface;
 mod walking;
 
 use buildings::building::Building;
+use buildings::solids::add_ons::AddOns;
 use buildings::spec::{Kind, Spec};
 
 /// A house on pillars, and one of the same type with a ground floor that is lived in.
@@ -20,9 +22,15 @@ fn with_and_without_pillars() -> [Building; 2] {
     })
 }
 
-/// Every type with a few seeds and sizes; those that come in one size have that.
+/// Every type with a few seeds and sizes; those that come in one size have that. Then a house with cages
+/// before its windows, which no type has.
 fn samples() -> impl Iterator<Item = Building> {
-    Kind::ALL.into_iter().flat_map(|kind| {
+    let caged = AddOns {
+        cages: 0.5,
+        ..AddOns::NONE
+    };
+    let caged = add_ons::with(Spec::usual(Kind::BeijingType2, 17), caged);
+    let types = Kind::ALL.into_iter().flat_map(|kind| {
         // The ring always has all of its 26 sections: one is as much work as many others.
         let seeds = if kind == Kind::RingHouse { 1 } else { 6 };
         (0..seeds).map(move |seed: u32| {
@@ -34,5 +42,7 @@ fn samples() -> impl Iterator<Item = Building> {
                 ..Spec::usual(kind, seed)
             })
         })
-    })
+    });
+
+    types.chain([caged])
 }
