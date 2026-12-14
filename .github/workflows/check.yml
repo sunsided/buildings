@@ -1,4 +1,4 @@
-# Runs the library tests, among them the one that has Chrome compile all shaders.
+# Runs all tests, among them the one that has Chrome compile all shaders.
 name: Check
 
 on:
@@ -23,4 +23,4 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
       - name: Test
-        run: cargo test --locked --lib -- --include-ignored
+        run: cargo test --locked -- --include-ignored
