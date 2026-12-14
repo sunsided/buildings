@@ -5,6 +5,9 @@
 // The lowest number of a stairwell. Those of living rooms are odd.
 const STAIRS: i32 = 200;
 
+// From here on the number of a house says that all of it is dark, but for the lamp that comes on top.
+const QUIET: i32 = 8192;
+
 // Seconds between two moments at which someone may switch the lamp of a room, and the share of
 // them that are on.
 const EVENING: f32 = 900.0;
@@ -51,6 +54,10 @@ fn television(own: u32) -> f32 {
 fn lamp_state(lamp: i32, house: f32) -> f32 {
     if lamp < 1 || scene.ambient.b >= 0.15 {
         return 0.0;
+    }
+    let left = i32(abs(house) + 0.5) - QUIET;
+    if left >= 0 {
+        return select(0.0, 0.6, lamp == left);
     }
     let own = mixed(u32(lamp), u32(abs(house) + 0.5));
     if lamp >= STAIRS {

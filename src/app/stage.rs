@@ -424,6 +424,14 @@ impl Stage {
         }
     }
 
+    /// At night, in the city: put out the windows that do not want to be seen from close by.
+    pub fn put_out_windows(&mut self, camera: &Camera3D) {
+        if let Some(town) = &mut self.town {
+            let frustum = Frustum::new(Mat4::from_cols_array_2d(&camera.view_proj()));
+            town.put_out(camera.eye.into(), &frustum);
+        }
+    }
+
     /// The light of the street lanterns nearest to `eye`.
     pub fn lantern_light(&self, eye: Vec3) -> Vec<PointLight> {
         self.lanterns.lights(eye)

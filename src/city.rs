@@ -278,6 +278,15 @@ impl City {
         (noise::mix(self.hash(3, block), id(lot)) % MOST).cast_signed() + 1
     }
 
+    /// Whether the house at `address` is one of the few that are dark but for one window, see
+    /// [`crate::lamps::lone_window`].
+    #[must_use]
+    pub fn is_quiet(self, address: Address) -> bool {
+        let Address { block, lot } = address;
+
+        noise::chance(noise::mix(self.hash(4, block), id(lot)), 0.005)
+    }
+
     /// The type that stands on a block.
     fn kind(self, block: [i32; 2], seed: u32) -> Kind {
         let district = block.map(|b| b.div_euclid(DISTRICT));
@@ -515,6 +524,22 @@ mod tests {
             .flat_map(|k| (0..12).map(move |s| (k, s)));
 
         ways.flat_map(move |(kind, seed)| areas.map(|area| (area, arrange(kind, seed, area))))
+    }
+
+    #[test]
+    fn few_houses_are_quiet() {
+        let city = City { seed: 1 };
+        let houses = (0..20).flat_map(ring).flat_map(|block| {
+            let lots = 0..city.block(block).len();
+            lots.map(move |lot| Address { block, lot })
+        });
+        let houses: Vec<_> = houses.collect();
+        let quiet = houses.iter().filter(|a| city.is_quiet(**a)).count();
+
+        assert!(quiet > 0 && quiet * 100 < houses.len(), "{quiet}");
+        // Their numbers are told apart from those of all others.
+        let is_usual = |a: &Address| city.number(*a) < crate::lamps::QUIET;
+        assert!(houses.iter().all(is_usual));
     }
 
     #[test]

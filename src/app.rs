@@ -156,6 +156,7 @@ impl Game for App {
         self.stage.put_up_lanterns(eye);
         if weather.has_lanterns() {
             lights.points.extend(self.stage.lantern_light(eye));
+            self.stage.put_out_windows(&ctx.gfx.camera3d);
         }
         ctx.gfx.lights = lights;
         if let Some(dither) = ctx.gfx.post_effect_mut::<ShaderEffect>(self.dither) {

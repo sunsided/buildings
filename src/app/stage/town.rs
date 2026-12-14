@@ -27,6 +27,7 @@ use crate::building::Building;
 use crate::catalog::Design;
 use crate::city::{self, Address, BLOCK, City, Lot, Plot, Road};
 use crate::kit::{self, Copy, Kit};
+use crate::lamps::{self, LoneWindow};
 use crate::mesh::bake::Chunk;
 use crate::mesh::far;
 use crate::spec::{Kind, Look, Spec};
@@ -52,6 +53,8 @@ const PLATES: [f32; 2] = [200.0, 60.0];
 const APART: f32 = BLOCK / 8.0;
 /// Another house must be this much nearer to become the home, in metres.
 const RELUCTANCE: f32 = 2.0;
+/// How close one gets to a lone window before it goes dark, in metres.
+const SHY: f32 = 45.0;
 /// Threads that make far houses.
 const THREADS: usize = 3;
 
@@ -137,14 +140,24 @@ struct House<'a> {
     distance: f32,
 }
 
+impl House<'_> {
+    /// Where it stands.
+    const fn address(&self) -> Address {
+        Address {
+            block: self.block,
+            lot: self.number,
+        }
+    }
+}
+
 /// A house to be drawn.
 struct Standing<'a> {
     /// Its meshes.
     model: &'a Model,
     /// From it to the world.
     place: Mat4,
-    /// See [`City::number`].
-    number: i32,
+    /// The house.
+    address: Address,
     /// The box around it in the world.
     bounds: Bounds,
     /// Metres from the viewer to its land.
@@ -167,6 +180,9 @@ pub(super) struct Town {
     models: HashMap<Spec, Model>,
     /// Models that have been ordered at least as boxes.
     ordered: HashSet<Spec>,
+    /// The windows of quiet houses, for those that have one that can be lit alone. Their lamps are
+    /// [`lamps::NONE`] once they went out.
+    lone: BTreeMap<Address, Option<LoneWindow>>,
     /// The parts, by number.
     parts: Vec<Loaded>,
     /// Bytes on the GPU: textures and meshes.
@@ -202,7 +218,10 @@ impl Town {
 
     /// The same place, drawn in another look.
     pub fn repainted(&self, gfx: &mut Graphics, paint: (Look, Parts, MaterialId)) -> Self {
-        Self::new(gfx, (self.city, self.home, self.middle), paint)
+        Self {
+            lone: self.lone.clone(),
+            ..Self::new(gfx, (self.city, self.home, self.middle), paint)
+        }
     }
 
     /// A city around a house that stands in its block at `middle`. `paint` is the look of parts, with
@@ -232,6 +251,7 @@ impl Town {
             blocks: BTreeMap::new(),
             models: HashMap::new(),
             ordered: HashSet::new(),
+            lone: BTreeMap::new(),
             parts: Vec::new(),
             bytes: [0; 2],
             far: (0..THREADS).map(far).collect(),
@@ -304,7 +324,75 @@ impl Town {
             }
         }
 
+        self.light_quiet_houses(eye);
+
         has_worked
+    }
+
+    /// Choose the windows of quiet houses whose models came in.
+    fn light_quiet_houses(&mut self, eye: Vec3) {
+        let is_new = |a: &Address| self.city.is_quiet(*a) && !self.lone.contains_key(a);
+        let quiet = self.houses(eye).filter(|h| is_new(&h.address()));
+        let found = quiet.filter_map(|house| {
+            let (model, address) = (self.models.get(&house.lot.spec)?, house.address());
+            let seed = self.city.number(address).cast_unsigned();
+
+            Some((address, lamps::lone_window(&model.building, seed)))
+        });
+        let found: Vec<_> = found.collect();
+        self.lone.extend(found);
+    }
+
+    /// At night: put out lone windows that someone at `eye` comes close to while they are in view. They
+    /// stay dark.
+    pub fn put_out(&mut self, eye: Vec3, frustum: &Frustum) {
+        let is_lit = |h: &Standing<'_>| self.lone_window(h.address).is_some();
+        if !self
+            .standing(eye, false)
+            .any(|h| h.distance < SHY && is_lit(&h))
+        {
+            return;
+        }
+
+        let houses: Vec<_> = self.standing(eye, false).collect();
+        let bodies = bodies(&houses);
+        let is_noticed = |house: &&Standing<'_>| {
+            self.lone_window(house.address).is_some_and(|window| {
+                let [middle, front] =
+                    [window.middle, window.front].map(|p| house.place.transform_point3(p));
+                let spot = [middle; 2];
+
+                middle.distance(eye) < SHY
+                    && (eye - middle).dot(front - middle) > 0.0
+                    && frustum.sees(spot)
+                    && !bodies.iter().any(|b| hidden::is_behind(spot, *b, eye))
+            })
+        };
+        let noticed: Vec<_> = houses
+            .iter()
+            .filter(is_noticed)
+            .map(|h| h.address)
+            .collect();
+        for address in noticed {
+            if let Some(Some(window)) = self.lone.get_mut(&address) {
+                window.lamp = lamps::NONE;
+            }
+        }
+    }
+
+    /// The lone window of a house, if that is still lit.
+    fn lone_window(&self, address: Address) -> Option<LoneWindow> {
+        let window = self.lone.get(&address).copied().flatten();
+
+        window.filter(|window| window.lamp != lamps::NONE)
+    }
+
+    /// The number of a house for its lamps: see [`City::number`] and [`lamps::QUIET`].
+    fn number(&self, address: Address) -> i32 {
+        match self.lone.get(&address) {
+            Some(Some(window)) => lamps::QUIET + i32::from(window.lamp),
+            _ => self.city.number(address),
+        }
     }
 
     /// The spec of the house closest to `eye` that is `wanted`, up to `reach` metres away.
@@ -382,7 +470,7 @@ impl Town {
     /// If another house is nearer to `place` than the home, make it the home. Returns that house and
     /// where its middle was in the world, which is now the origin.
     pub fn move_home(&mut self, place: Vec3) -> Option<(Building, Vec3)> {
-        let is_home = |h: &House<'_>| h.block == self.home.block && h.number == self.home.lot;
+        let is_home = |h: &House<'_>| h.address() == self.home;
         let now = self.houses(place).find(is_home);
         let now = now.map_or(f32::MAX, |h| h.distance);
         let nearest = self
@@ -396,13 +484,7 @@ impl Town {
         let model = self.models.get(&nearest.lot.spec)?;
         let mut building = Building::clone(&model.building);
         building.bend.turn(nearest.lot.turn);
-        let (middle, home) = (
-            nearest.lot.middle,
-            Address {
-                block: nearest.block,
-                lot: nearest.number,
-            },
-        );
+        let (middle, home) = (nearest.lot.middle, nearest.address());
         let moved = self.corner(home.block) + middle;
         self.home = home;
         self.middle = middle;
@@ -436,15 +518,16 @@ impl Town {
             |Standing {
                  model,
                  place,
-                 number,
+                 address,
                  ..
              }| {
+                let house = number_for_lamps(self.city.number(address));
                 model.plates.iter().map(move |plate| {
                     let place = place * plate.place;
                     let away = place.w_axis.truncate().distance(eye);
                     Plate {
                         place,
-                        house: number_for_lamps(number),
+                        house,
                         share: ((reach - away) / fading).min(1.0),
                         ..*plate
                     }
@@ -455,9 +538,9 @@ impl Town {
         plates.filter(|plate| plate.share > 0.0).collect()
     }
 
-    /// The number of the home, see [`City::number`].
+    /// The number of the home for its lamps, see [`Self::number`].
     pub fn home_number(&self) -> i32 {
-        self.city.number(self.home)
+        self.number(self.home)
     }
 
     /// From a block to the world.
@@ -496,7 +579,7 @@ impl Town {
             }
 
             drawn += 1;
-            let number = number_for_lamps(house.number);
+            let number = number_for_lamps(self.number(house.address));
             let share = house.parts(is_seen).map_or(0.0, |(parts, share)| {
                 copies += parts.len();
                 self.draw_parts(painter, parts, house.place, [adapted, share, number]);
@@ -519,15 +602,12 @@ impl Town {
         houses.filter_map(move |house| {
             let model = self.models.get(&house.lot.spec)?;
             let place = self.place(house.block) * house.lot.place();
-            let address = Address {
-                block: house.block,
-                lot: house.number,
-            };
+            let address = house.address();
 
             Some(Standing {
                 model,
                 place,
-                number: self.city.number(address),
+                address,
                 bounds: hidden::placed(model.bounds, &place),
                 distance: house.distance,
                 is_open: address == self.home && has_rooms,
