@@ -12,6 +12,7 @@ mod camera;
 mod options;
 mod panel;
 mod stage;
+mod steady;
 mod theme;
 mod weather;
 mod worker;
@@ -21,6 +22,7 @@ use camera::View;
 use options::Options;
 use panel::Panel;
 use stage::Stage;
+use steady::Steady;
 
 /// Window height in canvas rows when the picture is coarse.
 const COARSE_ROWS: u32 = 300;
@@ -81,6 +83,8 @@ struct App {
     view: View,
     /// The control panel.
     panel: Panel,
+    /// Evens out the edges of the fine picture.
+    steady: Steady,
     /// Reduces the colours of the coarse picture.
     dither: PostEffectId,
     /// Index into [`SMOOTHING`].
@@ -110,6 +114,7 @@ impl Game for App {
             stage,
             view: View::new(&options, &building),
             panel: Panel::new(&ctx.gfx)?,
+            steady: Steady::new(),
             dither: ctx.gfx.add_post_effect(PostStage::Canvas, effect),
             smoothing: 0,
             slow: 0.0,
@@ -147,6 +152,7 @@ impl Game for App {
     fn render(&mut self, ctx: &mut Context, frame: &mut Frame) {
         let aside = self.hidden_share(&ctx.gfx);
         self.view.aim(&mut ctx.gfx.camera3d, aside);
+        self.nudge(&mut ctx.gfx);
         let weather = self.options.weather.at(self.options.time);
         let toward = weather.toward(self.options.sun);
         let in_city = self.options.city > 0;
@@ -163,13 +169,18 @@ impl Game for App {
             dither.set_params(&weather.dither());
         }
 
-        {
-            let camera = ctx.gfx.camera3d;
-            let mut painter = frame.painter(&mut ctx.gfx);
-            painter.clear(weather.haze());
-            self.stage
-                .draw(&mut painter, &camera, weather.horizon(), focus);
+        let camera = ctx.gfx.camera3d;
+        let mut painter = frame.painter(&mut ctx.gfx);
+        painter.clear(weather.haze());
+        self.stage
+            .draw(&mut painter, &camera, weather.horizon(), focus);
+        if !self.options.coarse {
+            drop(painter);
+            frame.custom(&mut ctx.gfx, |pass| self.steady.draw(pass));
+            painter = frame.painter(&mut ctx.gfx);
         }
+        self.stage.draw_specks(&mut painter, eye);
+        drop(painter);
 
         let before = self.options;
         let lift = self.view.lift_storey(&self.building);
@@ -257,6 +268,18 @@ impl App {
             self.options.spec = building.spec;
             self.building = Arc::new(building);
             self.view.shift(-moved, &self.building);
+            self.steady.shift(-moved);
+        }
+    }
+
+    /// Look at slightly different places within the pixels of a fine picture in every frame. The
+    /// coarse one is about its pixels: evened out, they would turn soft.
+    fn nudge(&mut self, gfx: &mut Graphics) {
+        gfx.camera3d.shift = [0.0; 2];
+        if self.options.coarse {
+            self.steady.forget();
+        } else if let Some((_, rows)) = gfx.virtual_resolution() {
+            self.steady.nudge(&mut gfx.camera3d, rows);
         }
     }
 
@@ -319,11 +342,12 @@ impl App {
         let scale = (height / COARSE_ROWS).max(1);
         let small = (width.div_ceil(scale), height.div_ceil(scale));
         let size = if coarse {
-            Some(small)
+            small
         } else {
-            (smoothing != 4).then_some((width * smoothing / 4, height * smoothing / 4))
+            // Also when it is that of the window: `Steady` can only read a canvas.
+            (width * smoothing / 4, height * smoothing / 4)
         };
-        gfx.set_virtual_resolution(size);
+        gfx.set_virtual_resolution(Some(size));
         gfx.set_scale_filter(if coarse {
             ScaleFilter::Nearest
         } else {

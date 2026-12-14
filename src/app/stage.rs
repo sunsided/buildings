@@ -516,9 +516,6 @@ impl Stage {
         self.lanterns.draw(painter);
         self.plates.draw(painter);
         self.specks.draw_halos(painter, self.lanterns.all_lamps());
-        self.specks.draw_dust(painter);
-        self.specks
-            .draw_insects(painter, &self.lanterns.lamps(eye.into()));
 
         if self.town.is_none() {
             // A touch below the floors at street level, which would flicker with it otherwise.
@@ -531,6 +528,12 @@ impl Stage {
         let sky = MeshInstance::new(transform::translation(eye), [1.0; 4])
             .with_params([adapted, 0.0, 0.0, 0.0]);
         painter.mesh_ex(self.sky, sky, materials.sky);
+    }
+
+    /// Draw what is so small and quick that the mean of several frames would lose it.
+    pub fn draw_specks(&self, painter: &mut Painter<'_>, eye: Vec3) {
+        self.specks.draw_dust(painter);
+        self.specks.draw_insects(painter, &self.lanterns.lamps(eye));
     }
 }
 
