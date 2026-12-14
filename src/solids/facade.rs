@@ -332,7 +332,10 @@ pub(super) fn cut(parts: &Parts, wall: (bool, bool)) -> impl Iterator<Item = Rec
 /// The openings and passages in a facade that touch the stretch `x`.
 pub(super) fn holes(parts: &Parts, far: bool, x: [i32; 2]) -> Vec<Rect> {
     let openings = cut(parts, (false, far));
-    let passages = parts.passages.iter().map(|p| Rect {
+    let passages = parts.passages.iter();
+    let depth = parts.depth();
+    let open = passages.filter(move |p| if far { p.max.z == depth } else { p.min.z == 0 });
+    let passages = open.map(|p| Rect {
         min: [p.min.x, 0],
         max: [p.max.x, p.max.y],
     });
@@ -349,19 +352,36 @@ fn add_gables(parts: &mut Parts) {
     let top = wall_top(parts);
     let z = [OUTER, parts.depth() - OUTER];
     for far in [false, true] {
-        let plinth = parts.beyond(far, z, [0, base], [-OUTER, 0]);
-        parts.add(Material::Plinth, plinth, 0);
-        let holes: Vec<Rect> = cut(parts, (true, far)).collect();
-        let wall = Rect {
-            min: [z[0], base],
-            max: [z[1], top],
-        };
-        for piece in wall.without(&holes) {
-            let [z, y] = [0, 1].map(|axis| [piece.min[axis], piece.max[axis]]);
-            let bounds = parts.beyond(far, z, y, [-OUTER, 0]);
-            parts.add(Material::Facade, bounds, 0);
+        let holes: Vec<Rect> = cut(parts, (true, far))
+            .chain(open_ends(parts, far))
+            .collect();
+        for (material, y) in [
+            (Material::Plinth, [0, base]),
+            (Material::Facade, [base, top]),
+        ] {
+            let wall = Rect {
+                min: [z[0], y[0]],
+                max: [z[1], y[1]],
+            };
+            for piece in wall.without(&holes) {
+                let [z, y] = [0, 1].map(|axis| [piece.min[axis], piece.max[axis]]);
+                let bounds = parts.beyond(far, z, y, [-OUTER, 0]);
+                parts.add(material, bounds, 0);
+            }
         }
     }
+}
+
+/// Where the space between the pillars reaches an end of the house.
+fn open_ends(parts: &Parts, far: bool) -> impl Iterator<Item = Rect> {
+    let length = parts.length();
+    let spaces = parts.passages.iter();
+    let open = spaces.filter(move |p| if far { p.max.x == length } else { p.min.x == 0 });
+
+    open.map(|p| Rect {
+        min: [p.min.z, 0],
+        max: [p.max.z, p.max.y],
+    })
 }
 
 /// The canopy over a street door, and the bench next to it.

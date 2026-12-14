@@ -28,7 +28,7 @@ pub fn in_room(building: &Building, room: u32) -> u8 {
     let Room { kind, section, .. } = building.rooms[room as usize];
     match kind {
         RoomKind::Stair | RoomKind::Lift => in_stairwell(section),
-        RoomKind::Tower | RoomKind::Passage => NONE,
+        RoomKind::Tower | RoomKind::Passage | RoomKind::Undercroft => NONE,
         _ => {
             let own = noise::mix(noise::mix(building.spec.seed, 80), room);
             let pair = u8::try_from(own % u32::from(STAIRS / 2 - 1)).unwrap_or_default();

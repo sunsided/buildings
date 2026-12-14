@@ -7,20 +7,20 @@ use buildings::mesh::bake::Chunk;
 use buildings::mesh::{self, Face, Zone};
 use buildings::paint::finish::Pattern;
 use buildings::spec::{Kind, Look, Spec, Wear};
-use buildings::units::IBox;
+use buildings::units::{Dir, IBox};
 
 use glam::Vec3;
 
-use crate::samples;
+use crate::{samples, with_and_without_pillars};
 
 /// Two faces in the same place flicker, whichever way they look and whatever they are made of:
 /// back faces are drawn as well.
 #[test]
 fn no_two_faces_are_in_the_same_place() {
-    for (kind, look) in each_kind_and_look() {
+    for (kind, seed, look) in each_kind_and_look() {
         let building = Building::generate(Spec {
             sections: 1,
-            ..Spec::usual(kind, 3)
+            ..Spec::usual(kind, seed)
         });
         let mut faces: Vec<_> = zones(&building)
             .into_iter()
@@ -33,6 +33,50 @@ fn no_two_faces_are_in_the_same_place() {
     }
 }
 
+/// Below a house on pillars one sees its underside, the floor and all sides of what stands there: the
+/// faces around each open cell are all there.
+#[test]
+fn nothing_is_missing_between_pillars() {
+    let [building, _] = with_and_without_pillars();
+    let faces: Vec<_> = Zone::outside(&building)
+        .into_iter()
+        .flat_map(|zone| mesh::faces(&building, zone, Look::Painted))
+        .collect();
+    let space = |x, y, z| building.is_opaque(glam::IVec3::new(x, y, z));
+    let has_face = |p: glam::IVec3, dir: Dir| {
+        faces.iter().any(|f| {
+            let axis = dir.axis();
+            let [u, v] = dir.tangents();
+            let cell = [p[u], p[v]];
+            f.dir == dir
+                && f.plane == p[axis] + i32::from(!dir.positive())
+                && (0..2).all(|i| f.rect.min[i] <= cell[i] && cell[i] < f.rect.max[i])
+        })
+    };
+
+    let mut seen = 0;
+    for passage in &building.passages {
+        for x in (passage.min.x..passage.max.x).step_by(3) {
+            for y in [4, 20, 45] {
+                for z in (passage.min.z..passage.max.z).step_by(3) {
+                    if space(x, y, z) {
+                        continue;
+                    }
+                    for dir in Dir::ALL {
+                        let p = glam::IVec3::new(x, y, z);
+                        let behind = p - dir.step();
+                        if space(behind.x, behind.y, behind.z) {
+                            assert!(has_face(p, dir), "{dir:?} at {p} is missing");
+                            seen += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(seen > 10_000, "only {seen} places");
+}
+
 /// Fails if two of `faces`, all in one plane, share a cell.
 fn assert_disjoint(faces: &[Face], case: (Kind, Look)) {
     for (i, a) in faces.iter().enumerate() {
@@ -42,11 +86,13 @@ fn assert_disjoint(faces: &[Face], case: (Kind, Look)) {
     }
 }
 
-/// Every type in every look.
-fn each_kind_and_look() -> impl Iterator<Item = (Kind, Look)> {
-    Kind::ALL
-        .into_iter()
-        .flat_map(|kind| Look::ALL.map(|look| (kind, look)))
+/// Every type with a seed, in every look. One of them comes with and without pillars.
+fn each_kind_and_look() -> impl Iterator<Item = (Kind, u32, Look)> {
+    let seeds = Kind::ALL.map(|kind| (kind, 3)).into_iter();
+
+    seeds
+        .chain([(Kind::HdbSlab, 5)])
+        .flat_map(|(kind, seed)| Look::ALL.map(|look| (kind, seed, look)))
 }
 
 /// All zones of the first section.
@@ -54,7 +100,7 @@ fn zones(building: &Building) -> Vec<Zone> {
     let flats = (0..building.design.storeys).map(|storey| Zone::Flats { section: 0, storey });
     let mut zones = Zone::outside(building);
     zones.retain(|z| z.section() == 0);
-    zones.extend(flats);
+    zones.extend(flats.filter(|zone| zone.has_rooms(building)));
     zones.push(Zone::Stairwell { section: 0 });
     zones
 }
@@ -105,8 +151,8 @@ fn outline(building: &Building, look: Look) -> IBox {
 
 #[test]
 fn chunks_fit_webgl2_textures() {
-    for (kind, look) in each_kind_and_look() {
-        let building = Building::generate(Spec::usual(kind, 3));
+    for (kind, seed, look) in each_kind_and_look() {
+        let building = Building::generate(Spec::usual(kind, seed));
         for zone in zones(&building) {
             let chunk = Chunk::new(&building, zone, look);
 
@@ -168,10 +214,11 @@ fn drawn_patterns(shader: &str) -> BTreeSet<u8> {
 fn detailed_vertices_have_records() {
     let solid = drawn_patterns(include_str!("../../src/app/detail_solid.wgsl"));
     let open = drawn_patterns(include_str!("../../src/app/detail_open.wgsl"));
-    for kind in Kind::ALL {
-        let building = Building::generate(Spec::usual(kind, 3));
+    let detailed = each_kind_and_look().filter(|(.., look)| *look == Look::Detailed);
+    for (kind, seed, look) in detailed {
+        let building = Building::generate(Spec::usual(kind, seed));
         for zone in zones(&building) {
-            let chunk = Chunk::new(&building, zone, Look::Detailed);
+            let chunk = Chunk::new(&building, zone, look);
             for (geometry, drawn) in [(&chunk.solid, &solid), (&chunk.open, &open)] {
                 for vertex in &geometry.vertices {
                     // Eight texels each, the first with the number of a pattern in alpha.

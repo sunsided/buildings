@@ -79,6 +79,12 @@ impl Zone {
         }
     }
 
+    /// Whether it shows any rooms: there are no flats between the pillars of a house.
+    #[must_use]
+    pub fn has_rooms(self, building: &Building) -> bool {
+        !self.rooms(building).is_empty()
+    }
+
     /// Indices of the rooms it shows; none for the outside.
     fn rooms(self, building: &Building) -> Vec<u32> {
         let wanted = match self {
@@ -180,7 +186,7 @@ pub fn faces(building: &Building, zone: Zone, look: Look) -> Vec<Face> {
 }
 
 /// The closed inside of the building, where faces that see no room are never visible, except in
-/// passages.
+/// passages and between pillars.
 fn hollow(building: &Building) -> IBox {
     let outer = crate::plan::OUTER;
     // Beyond the ends of a ring is the inside of its other end.

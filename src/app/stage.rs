@@ -318,7 +318,8 @@ impl Stage {
         }
 
         let wanted = walker.and_then(|w| rooms_around(building, w));
-        let zones = wanted.map(|open| inside_zones(&open)).unwrap_or_default();
+        let mut zones = wanted.map(|open| inside_zones(&open)).unwrap_or_default();
+        zones.retain(|zone| zone.has_rooms(building));
         let mut missing = zones.iter().filter(|z| !self.shown.contains_key(z));
         if let Some(zone) = missing.clone().find(|z| !self.workshop.is_making(**z)) {
             // Doors stay shut until the rooms behind them are there, so be quick.
