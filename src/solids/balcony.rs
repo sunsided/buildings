@@ -4,7 +4,7 @@ use crate::building::Parts;
 use crate::catalog::Balcony;
 use crate::noise;
 use crate::plan::{Front, INNER};
-use crate::solids::Material;
+use crate::solids::{Material, add_ons};
 use crate::spec::Wear;
 use crate::units::IBox;
 
@@ -38,7 +38,8 @@ pub(super) fn add(parts: &mut Parts, far: bool, x: [i32; 2], storey: i32, seed: 
 }
 
 /// The stretch of a balcony in front of the room at `front`, with a front of `material`. It goes on
-/// before the next room of the same flat if that has a balcony, too; elsewhere it ends at a wall.
+/// before the next room of the same flat if that has a balcony, too; elsewhere it ends at a wall. Tenants
+/// with cages have closed it up to the next one.
 pub(super) fn add_shared(
     parts: &mut Parts,
     front: &Front,
@@ -77,6 +78,17 @@ pub(super) fn add_shared(
     }
     let railing = parts.outside(front.far, x, [floor, floor + PARAPET], [depth - 1, depth]);
     parts.add(material, railing, 0);
+
+    if add_ons::has_cages(parts, front, (section, storey)) {
+        let top = next - 2;
+        let bars = parts.outside(front.far, x, [floor + PARAPET, top], [depth - 1, depth]);
+        parts.add(Material::Bars, bars, 0);
+        // There is no balcony above the last one.
+        if storey + 1 == parts.design.storeys {
+            let cover = parts.outside(front.far, x, [top - 1, top], [0, depth - 1]);
+            parts.add(Material::Bars, cover, 0);
+        }
+    }
 }
 
 /// Front and sides of a balcony that hangs free, and the box tenants made of it if it is glazed.

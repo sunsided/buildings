@@ -1,8 +1,9 @@
 //! What tenants hang out of their windows over the years: cages of steel bars, poles with laundry, and
 //! the outdoor units of air conditioners.
 //!
-//! A flat has a kind of them or not, see [`AddOns`], at all of its windows that suit it. None of it
-//! goes before a balcony or a gallery. There is no room for them between the dressed stone of
+//! A flat has a kind of them or not, see [`AddOns`], at all of its windows that suit it. Cages also close
+//! the balconies of a flat that lie between walls; nothing else goes before a balcony, and nothing at all
+//! before a gallery. There is no room for them between the dressed stone of
 //! [`Cladding::Ceramic`](crate::catalog::Cladding::Ceramic).
 
 use crate::building::Parts;
@@ -26,7 +27,8 @@ const APART: i32 = 5;
 /// The share of flats with each kind of add-on, 0 to 1. Houses as good as new have none.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct AddOns {
-    /// Cages of steel bars around all windows.
+    /// Cages of steel bars around all windows and before [shared](crate::catalog::Balcony::Shared)
+    /// balconies.
     pub cages: f32,
     /// Poles with laundry before the kitchen, from the first storey up. Not through a cage.
     pub poles: f32,
@@ -41,6 +43,22 @@ impl AddOns {
         poles: 0.0,
         coolers: 0.0,
     };
+}
+
+/// Whether the tenants of the flat of the room at `front` have put up cages.
+pub(super) fn has_cages(parts: &Parts, front: &Front, (section, storey): (i32, i32)) -> bool {
+    let (flat, _) = parts.design.section.room(front.key);
+    let flat = parts.flat(flat, section, storey);
+    let is_used = parts.spec.wear != Wear::New;
+
+    is_used && flat.is_some_and(|flat| has(parts, flat, 1, parts.design.add_ons.cages))
+}
+
+/// Whether `flat` has what is told apart by `key`, as `share` of all flats do.
+fn has(parts: &Parts, flat: u32, key: u32, share: f32) -> bool {
+    let household = noise::mix(noise::mix(parts.spec.seed, 90), flat);
+
+    noise::chance(noise::mix(household, key), share)
 }
 
 /// Add what the tenants of a flat have at the window `x` of the room at `front`.
@@ -58,24 +76,18 @@ pub(super) fn add(
         return;
     }
 
-    let household = noise::mix(noise::mix(parts.spec.seed, 90), flat);
-    let has = |key, share| noise::chance(noise::mix(household, key), share);
-    let AddOns {
-        cages,
-        poles,
-        coolers,
-    } = parts.design.add_ons;
-    let is_caged = has(1, cages);
+    let AddOns { poles, coolers, .. } = parts.design.add_ons;
+    let is_caged = has_cages(parts, front, (section, storey));
     let sill = parts.floor(storey) + parts.design.sill;
 
     if is_caged {
         let head = parts.floor(storey) + parts.design.head;
         add_cage(parts, front.far, x, [sill, head]);
     }
-    if kind == RoomKind::Kitchen && storey > 0 && !is_caged && has(2, poles) {
+    if kind == RoomKind::Kitchen && storey > 0 && !is_caged && has(parts, flat, 2, poles) {
         add_poles(parts, front.far, (x, sill - 2), seed);
     }
-    if matches!(kind, RoomKind::Living | RoomKind::Bedroom) && has(3, coolers) {
+    if matches!(kind, RoomKind::Living | RoomKind::Bedroom) && has(parts, flat, 3, coolers) {
         add_cooler(parts, front.far, (x, sill), seed);
     }
 }

@@ -2,11 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use buildings::building::Building;
+use buildings::building::{Building, OpeningKind};
 use buildings::catalog::Design;
 use buildings::solids::add_ons::AddOns;
 use buildings::solids::{Material, Solid};
 use buildings::spec::{Kind, Spec, Wear};
+use glam::IVec3;
 
 /// Every flat has everything.
 const ALL: AddOns = AddOns {
@@ -127,4 +128,40 @@ fn flats_of_one_facade_differ() {
         ..spec
     });
     assert_eq!(self::added(&new), [], "nobody has moved in yet");
+}
+
+/// One cannot climb from one caged balcony to the next, nor into the last one from the roof.
+#[test]
+fn cages_close_balconies() {
+    let spec = Spec::usual(Kind::KhuTapThe, 17);
+    let building = with(
+        spec,
+        AddOns {
+            cages: 1.0,
+            ..AddOns::NONE
+        },
+    );
+    let design = &building.design;
+    let added = added(&building);
+    let doors = building.openings.iter();
+    let doors = doors.filter(|o| o.kind == OpeningKind::BalconyDoor);
+    for door in doors {
+        let storey = (door.y[0] - design.plinth) / design.storey_height;
+        let x = i32::midpoint(door.x[0], door.x[1]);
+        let edge = building.depth() + design.balcony_depth;
+        let is_filled = |p: IVec3| added.iter().any(|s| s.bounds.contains(p));
+        let floor = design.plinth + storey * design.storey_height;
+        let top = floor + design.storey_height - 2;
+        let height = (floor..top).find(|y| is_filled(IVec3::new(x, *y, edge - 1)));
+        let height = height.expect("a cage");
+        assert!((height..top).all(|y| is_filled(IVec3::new(x, y, edge - 1))));
+        assert!(
+            building.is_opaque(IVec3::new(x, height - 1, edge - 1)),
+            "{door:?}"
+        );
+
+        let is_last = storey + 1 == design.storeys;
+        let above = IVec3::new(x, top - 1, edge - 2);
+        assert_eq!(is_filled(above), is_last, "{door:?}");
+    }
 }
