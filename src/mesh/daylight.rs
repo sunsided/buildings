@@ -402,6 +402,17 @@ mod tests {
     use super::*;
     use crate::spec::{Kind, Spec};
 
+    /// All blocks of a house of each type.
+    fn blocks() -> impl Iterator<Item = Building> {
+        let houses = Kind::ALL.into_iter();
+        let houses = houses.map(|kind| Building::generate(Spec::usual(kind, 17)));
+
+        houses.flat_map(|house| {
+            let blocks = house.blocks().map(|(_, block)| block.clone());
+            blocks.collect::<Vec<_>>()
+        })
+    }
+
     /// The light at the middle of `bounds`.
     fn at(light: &Daylight, bounds: &IBox) -> f32 {
         let [low, high] = bounds.corners();
@@ -412,8 +423,8 @@ mod tests {
 
     #[test]
     fn rooms_are_bright_at_windows_and_dim_without() {
-        for kind in Kind::ALL {
-            let building = Building::generate(Spec::usual(kind, 17));
+        for building in blocks() {
+            let kind = building.spec.kind;
             let [section, storey] = [0, 1];
             let zone = Zone::Flats { section, storey };
             let light = Daylight::new(&building, zone).expect("rooms upstairs");
@@ -437,8 +448,8 @@ mod tests {
     /// The stairwell is another zone than the flats around it.
     #[test]
     fn zones_agree_in_the_doors_between_them() {
-        for kind in Kind::ALL {
-            let building = Building::generate(Spec::usual(kind, 17));
+        for building in blocks().filter(|block| block.design.has_stairs()) {
+            let kind = building.spec.kind;
             let stairs = Daylight::new(&building, Zone::Stairwell { section: 0 });
             let stairs = stairs.expect("a stairwell");
             for storey in 0..building.design.storeys {
