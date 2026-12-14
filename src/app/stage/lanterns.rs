@@ -18,11 +18,8 @@ use super::materials::LANTERN;
 const OFF: f32 = 12.6;
 /// Where the lamp hangs from the foot of its post: up, and back over the road. In metres.
 const LAMP: [f32; 2] = [5.6, 1.5];
-/// How many give light to what is around them: the scene has room for eight, and the flashlight
-/// needs two.
-///
-/// shortcut: all others only light the ground of the city, by `glow.rs`, and nothing else; needs
-/// clustered lights.
+/// How many light walls where only few lights are fast enough: eight, and the flashlight needs two. The
+/// ground of the city gets the light of all by `glow.rs`.
 const LIT: usize = 6;
 /// Over how many metres a lamp fades out before another one takes its place.
 const FADING: f32 = 12.0;
@@ -86,9 +83,15 @@ impl Lanterns {
         nearest(lamps.collect(), eye)
     }
 
-    /// The light of those nearest to `eye`.
-    pub fn lights(&self, eye: Vec3) -> Vec<PointLight> {
-        self.lamps(eye)
+    /// The light of `all` of them, which fade in like the lanterns, or only of those nearest to `eye`.
+    pub fn lights(&self, eye: Vec3, all: bool) -> Vec<PointLight> {
+        let lamps = if all {
+            self.all_lamps().collect()
+        } else {
+            self.lamps(eye)
+        };
+
+        lamps
             .into_iter()
             .map(|(lamp, share)| PointLight {
                 position: lamp.to_array(),

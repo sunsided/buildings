@@ -1,7 +1,7 @@
 //! The light of all street lanterns on the ground of a city block, as a picture.
 //!
-//! The scene has room for a few lights only, so those would go on and off around the viewer. On the
-//! ground each lantern always shines the same, which can be worked out once.
+//! On the ground each lantern always shines the same, which can be worked out once. So the ground looks at
+//! one picture rather than at each lamp, and gets the light of all even where the scene has only a few.
 
 use game_toolkit::prelude::{Graphics, TextureId};
 use glam::{Vec2, Vec3};
@@ -60,7 +60,7 @@ fn middle(x: i32, z: i32) -> Vec2 {
     Vec2::from([x, z].map(float)) - 0.5
 }
 
-/// The light of `lamp` on the ground at `place`, as `scene_light` of the toolkit has it.
+/// The light of `lamp` on the ground at `place`, as `scene_points_light` of the toolkit has it.
 fn shine(lamp: Vec3, place: Vec2) -> f32 {
     let far = lamp.distance(Vec3::new(place.x, 0.0, place.y));
     let window = (1.0 - far / RANGE).max(0.0);

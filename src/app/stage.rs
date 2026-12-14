@@ -440,9 +440,9 @@ impl Stage {
         }
     }
 
-    /// The light of the street lanterns nearest to `eye`.
-    pub fn lantern_light(&self, eye: Vec3) -> Vec<PointLight> {
-        self.lanterns.lights(eye)
+    /// The light of `all` street lanterns, or only of those nearest to `eye`.
+    pub fn lantern_light(&self, eye: Vec3, all: bool) -> Vec<PointLight> {
+        self.lanterns.lights(eye, all)
     }
 
     /// Stir up the dust around a `walker` whose eye is at `eye`. There is none where no rooms are.

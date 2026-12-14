@@ -89,7 +89,7 @@ cargo run --release -- type=wbs70 seed=114 time=night look=detailed
 - Screen readers cannot read the panel in the browser, as it is painted into a canvas. The options [above](#start-options) work there, too.
 - A computer that is too slow for it draws the large pixels of the painted finish from fewer places each, and at worst from one. Distant railings and window bars flicker then while you walk.
 - With large pixels, television aerials turn pale from afar and cannot be seen any more from about 80 m.
-- At night only the six nearest street lanterns light up walls; on the ground all of them do.
+- At night, in browsers without WebGPU, only the six nearest street lanterns light up walls; on the ground all of them do.
 - Lit windows and stairwells give no real light: a lamp lights its own room evenly, but nothing beyond the open door or in front of the house.
 - Televisions flicker softly, and a few house numbers have a failing tube. They hold steady if the system asks for reduced motion, but only in the browser.
 
