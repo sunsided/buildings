@@ -12,7 +12,7 @@ use crate::building::{Building, OpeningKind};
 use crate::noise;
 use crate::units::float;
 
-/// The length of a dot of the number, in metres. `plate.wgsl` has the same number.
+/// The length of a dot of the number, in metres. `plate.wgsl` has the same number, and those of [`SIZE`].
 const DOT: f32 = 0.034;
 /// Half the width and height of a plate, and how far it stands out, in metres.
 const SIZE: [f32; 3] = [9.0 * DOT, 4.5 * DOT, 0.07];
@@ -160,9 +160,17 @@ mod tests {
     }
 
     #[test]
-    fn the_shader_knows_the_size_of_a_dot() {
+    fn the_shader_knows_the_size_of_a_plate() {
         let shader = include_str!("../plate.wgsl");
-        assert!(shader.contains(&format!("const DOT: f32 = {DOT};")));
+        let [width, height, depth] = SIZE;
+        let dots = [width, height].map(|half| half * 2.0 / DOT);
+        for line in [
+            format!("const DOT: f32 = {DOT};"),
+            format!("vec2<f32>({:.1}, {:.1});", dots[0], dots[1]),
+            format!("const DEPTH: f32 = {depth};"),
+        ] {
+            assert!(shader.contains(&line), "{line}");
+        }
     }
 
     /// The light of a tube only changes from one step of time to the next. A flash takes two changes, so
