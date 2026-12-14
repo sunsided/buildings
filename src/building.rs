@@ -481,12 +481,21 @@ impl Parts {
         }
     }
 
+    /// What other blocks of the house leave free of `bounds`.
+    #[must_use]
+    pub fn clear(&self, bounds: IBox) -> Vec<IBox> {
+        Neighbour::clear(&self.neighbours, bounds)
+    }
+
     /// The part of `run`, a stretch of a wall as in [`Self::against`], that no other block stands before
     /// at `storey`.
     #[must_use]
     pub fn free(&self, wall: (bool, bool), run: [i32; 2], storey: i32) -> Option<[i32; 2]> {
-        // The edge of a lower roof is in nobody's way.
-        let y = [self.floor(storey) + 4, self.floor(storey + 1)];
+        // Windows look over the edge of a lower roof.
+        let y = [
+            self.floor(storey) + self.design.sill,
+            self.floor(storey + 1),
+        ];
         let layer = self.against(wall, run, y, [0, 1]);
 
         Neighbour::leaves(&self.neighbours, layer, if wall.0 { 2 } else { 0 })

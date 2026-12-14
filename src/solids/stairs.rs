@@ -94,7 +94,11 @@ impl Well {
     /// The well of the section starting at `start`.
     fn new(parts: &Parts, start: i32) -> Self {
         let [[from, to], depth] = parts.stairwell();
-        let x = [start + from + INNER, start + to];
+        // At an end of the house the wall is an outer one.
+        let x = [
+            (start + from + INNER).max(OUTER),
+            (start + to).min(parts.length() - OUTER),
+        ];
         let lane = (x[1] - x[0] - GAP) / 2;
         let front = front(depth);
         let first = front + HALF_LANDING;

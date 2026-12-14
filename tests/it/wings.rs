@@ -1,11 +1,11 @@
 //! Houses of several blocks: four around a court, and an H.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use buildings::building::Building;
 use buildings::catalog::{Design, Roof};
 use buildings::kit::Kit;
-use buildings::plan::{RoomKind, SectionPlan};
+use buildings::plan::{OUTER, RoomKind, SectionPlan};
 use buildings::solids::Material;
 use buildings::spec::{Kind, Look, Spec};
 use buildings::units::{IBox, float};
@@ -155,6 +155,16 @@ fn capital_h() -> Building {
     house(link, &places)
 }
 
+/// The Twin Tower of the catalogue.
+fn twin_tower() -> Building {
+    Building::generate(Spec::usual(Kind::TwinTower, 17))
+}
+
+/// All houses of several blocks: those above, and the type that is one.
+fn houses() -> [Building; 4] {
+    [hollow_square(), twin_squares(), capital_h(), twin_tower()]
+}
+
 /// All solids of all blocks in the space of the first one, with the number of the block.
 fn solids(house: &Building) -> Vec<(usize, IBox)> {
     let blocks = house.blocks().enumerate();
@@ -169,7 +179,7 @@ fn solids(house: &Building) -> Vec<(usize, IBox)> {
 
 #[test]
 fn blocks_do_not_overlap() {
-    for house in [hollow_square(), twin_squares(), capital_h()] {
+    for house in houses() {
         let solids = solids(&house);
         for (number, (place, block)) in house.blocks().enumerate() {
             let others = solids.iter().filter(|(n, _)| *n > number);
@@ -186,7 +196,7 @@ fn blocks_do_not_overlap() {
 
 #[test]
 fn no_window_is_walled_up() {
-    for house in [hollow_square(), twin_squares(), capital_h()] {
+    for house in houses() {
         for (place, block) in house.blocks() {
             let windows = block.solids.iter();
             let windows = windows.filter(|s| s.material == Material::Window);
@@ -202,6 +212,20 @@ fn no_window_is_walled_up() {
             }
         }
     }
+}
+
+/// The back of one block of the higher square stands at the lower one.
+#[test]
+fn windows_look_over_lower_roofs() {
+    let house = twin_squares();
+    let (_, block) = house.blocks().last().expect("a wing");
+    let windows = |storey| {
+        let own = block.openings.iter().filter(|o| o.far && !o.end);
+        own.filter(|o| (o.y[0] - block.design.plinth) / block.design.storey_height == storey)
+            .count()
+    };
+    assert!(windows(3) < windows(4));
+    assert_eq!(windows(4), windows(5));
 }
 
 /// Wherever a house stands, its blocks stay together, around its middle.
@@ -300,11 +324,72 @@ fn walls_have_no_gaps() {
             assert_closed(&house, storey);
         }
     }
+
+    let tower = twin_tower();
+    for storey in different_storeys(&tower) {
+        assert_closed(&tower, storey);
+    }
+}
+
+/// The first storey above the ground, the last ones of all blocks, and those right above lower blocks.
+fn different_storeys(house: &Building) -> BTreeSet<i32> {
+    let tops: BTreeSet<i32> = house.blocks().map(|(_, b)| b.design.storeys).collect();
+    let around = tops.iter().flat_map(|top| [top - 1, *top]);
+
+    around
+        .filter(|storey| Some(storey) < tops.last())
+        .chain([1])
+        .collect()
+}
+
+/// Stairs at the end of a block stay within the wall there.
+#[test]
+fn stairs_stay_inside_the_end_walls() {
+    for (_, block) in twin_tower().blocks() {
+        let stairs = block
+            .solids
+            .iter()
+            .filter(|s| s.material == Material::Stair);
+        for bounds in stairs.map(|s| s.bounds) {
+            let is_inside = bounds.min.x >= OUTER && bounds.max.x <= block.length() - OUTER;
+            assert!(is_inside, "{bounds:?}");
+        }
+    }
+}
+
+/// Wherever one gets to on the galleries of a storey there is a floor, and a parapet before it ends.
+#[test]
+fn nobody_falls_off_the_galleries() {
+    for house in houses() {
+        for storey in different_storeys(&house) {
+            let floor = house.design.plinth + storey * house.design.storey_height;
+            let galleries = house.blocks().filter(|(_, block)| {
+                let has_gallery = block.design.gallery.is_some_and(|depth| depth > 0);
+                has_gallery && block.design.storeys > storey
+            });
+            let mut next: Vec<IVec3> = galleries
+                .map(|(place, _)| {
+                    let min = IVec3::new(40, floor + 10, -8);
+                    place.outwards(&IBox { min, max: min + 1 }).min
+                })
+                .collect();
+            let mut seen: HashSet<IVec3> = next.iter().copied().collect();
+            while let Some(p) = next.pop() {
+                assert!(is_solid(&house, p.with_y(floor - 1)), "no floor at {p}");
+                for step in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+                    let p = p + step;
+                    if !is_solid(&house, p) && !is_room(&house, p) && seen.insert(p) {
+                        next.push(p);
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]
 fn the_roof_has_no_gaps() {
-    for house in [hollow_square(), twin_squares(), capital_h()] {
+    for house in houses() {
         for (place, block) in house.blocks() {
             for x in 0..block.length() {
                 for z in 0..block.depth() {
@@ -390,4 +475,56 @@ fn one_can_walk_across_the_h() {
 
         go(at(97, 20));
     }
+}
+
+/// From the stairs at the far corner of one tower around its court, through the lobby, past all lifts, and
+/// around the court of the other tower, on the highest storey of that.
+#[test]
+fn one_can_walk_from_tower_to_tower() {
+    let house = twin_tower();
+    let blocks: Vec<_> = house.blocks().collect();
+    let storey = blocks.last().map_or(0, |(_, block)| block.design.storeys) - 1;
+    let floor = float(house.design.plinth + storey * house.design.storey_height);
+    let stairs = house.rooms.iter().find(|r| r.kind == RoomKind::Stair);
+    let [low, high] = stairs.expect("stairs").volumes[0].corners();
+    let start = Vec3::new(f32::midpoint(low.x, high.x), floor, low.z + 14.0);
+    let mut walker = Walker::new(house.bend.to_world(start));
+    let walk = |walker: &mut Walker, block: usize, x: i32, z: i32| {
+        let to = blocks[block]
+            .0
+            .point_outwards(Vec3::new(float(x), 0.0, float(z)));
+        go(walker, &house, Vec2::new(to.x, to.z))
+    };
+    let mut go = |block: usize, x: i32, z: i32| {
+        let reached = walk(&mut walker, block, x, z);
+        assert!((reached - floor).abs() < 0.1, "fell to {reached}");
+        walker
+    };
+
+    // Along the first row, then down the one that leads to the lobby.
+    let gallery = -GALLERY / 2;
+    go(0, 450, gallery);
+    go(0, 108, gallery);
+    go(1, 100, gallery);
+    // Through the lobby, with a ride to the ground in each lift.
+    let lobby = -24;
+    go(1, -62, gallery);
+    for (block, x) in [(5, 79), (5, 111), (4, 107), (4, 67)] {
+        go(block, x, lobby);
+        let mut guest = go(block, x, 20);
+        assert!(guest.ride(&house, -storey), "no lift in block {block}");
+        let ground = walk(&mut guest, block, x, lobby);
+        let plinth = float(house.design.plinth);
+        assert!((ground - plinth).abs() < 0.1, "at {ground}");
+        go(block, x, lobby);
+    }
+    let (near, across, behind, last) = (6, 7, 8, 9);
+    go(near, -120, gallery);
+    go(near, 100, gallery);
+    go(last, 108, gallery);
+    go(last, 372, gallery);
+    go(across, 100, gallery);
+    go(behind, 108, gallery);
+    go(behind, 348, gallery);
+    go(near, 0, gallery);
 }

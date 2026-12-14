@@ -132,6 +132,7 @@ mod tests {
     use glam::Vec3;
 
     use super::*;
+    use crate::plan::RoomKind;
     use crate::spec::{Kind, Spec};
     use crate::units::id;
 
@@ -139,19 +140,22 @@ mod tests {
     fn plates_hang_on_the_wall_of_every_building() {
         for kind in Kind::ALL {
             let building = Building::generate(Spec::usual(kind, 17));
-            let plates = of(&building);
-            assert_eq!(
-                id(plates.len()).cast_signed(),
-                building.spec.sections,
-                "{kind:?}"
-            );
-            for plate in plates {
+            let blocks: Vec<_> = building.blocks().map(|(_, block)| block).collect();
+            let with_stairs = blocks
+                .iter()
+                .filter(|block| block.design.section.has(RoomKind::Stair));
+            let entrances: i32 = with_stairs.map(|block| block.spec.sections).sum();
+            assert_eq!(id(of(&building).len()).cast_signed(), entrances, "{kind:?}");
+            let plates = blocks
+                .iter()
+                .flat_map(|block| of_block(block).into_iter().map(move |plate| (block, plate)));
+            for (block, plate) in plates {
                 let [width, height, _] = SIZE;
                 for [x, y] in [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]] {
                     let is_wall = |z: f32| {
                         let corner = Vec3::new(x * width, y * height, z);
-                        let p = building.bend.to_local(plate.place.transform_point3(corner));
-                        building.is_opaque(p.floor().as_ivec3())
+                        let p = block.bend.to_local(plate.place.transform_point3(corner));
+                        block.is_opaque(p.floor().as_ivec3())
                     };
                     assert!(is_wall(0.02) && !is_wall(-0.02), "{kind:?}: {plate:?}");
                 }

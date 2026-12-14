@@ -12,7 +12,7 @@ A generator for socialist-era mass housing, and some of its relatives elsewhere,
 
 ## What's in it
 
-There are 21 types so far:
+There are 22 types so far:
 
 | Region | Types |
 |---|---|
@@ -20,13 +20,13 @@ There are 21 types so far:
 | Soviet Union | Khrushchyovka (1-464), Brezhnevka (1-515/9), Stalinka, Kommunalka, P-44, the ring house of Moscow |
 | East Germany | WBS 70, P2, QP 64, Frankfurter Tor |
 | Poland, Latvia, Armenia | Falowiec, Series 119, tuff house, Series 111 |
-| Asia | Danchi (Japan), Type 2 of 1955 (Beijing), HDB slab (Singapore), Ugsarmal (Ulaanbaatar), Khu tap the (Hanoi) |
+| Asia | Danchi (Japan), Type 2 of 1955 (Beijing), HDB slab (Singapore), Ugsarmal (Ulaanbaatar), Khu tap the (Hanoi), Twin Tower (Hong Kong) |
 
 Every building comes new, worn or grimy, and in one of three finishes: painted pixels, detailed surfaces computed per pixel, and voxels, which are an experiment. Unless it is new, tenants have left their mark on it: some glazed their balconies, and those of the HDB slab hang out laundry on bamboo poles and have air conditioners. In Hanoi, they have put cages around their windows and balconies. The flats are empty, but at night someone has left a few lamps and televisions on. Every street door has a plate with the house number, lit from inside at night.
 
 ## How true is it?
 
-It depends on the type. Some layouts follow dimensioned drawings, such as those of both Kyiv types, the danchi, the Beijing house, the HDB slab and the one from Ulaanbaatar. The one from Hanoi follows a drawing, too, but that is a reconstruction that contradicts itself. For many others I only found storeys, years or the size of a panel, so their rooms follow what the type is known for and not a plan. The comments at the top of each file in [`src/catalog`](src/catalog) say which numbers have a source, with links, and which ones are estimated. If you have a real plan of one of these, an issue with a link to it is very welcome.
+It depends on the type. Some layouts follow dimensioned drawings, such as those of both Kyiv types, the danchi, the Beijing house, the HDB slab and the one from Ulaanbaatar. The one from Hanoi follows a drawing, too, but that is a reconstruction that contradicts itself. The Twin Tower follows a floor plan without numbers, measured with its scale bar. For many others I only found storeys, years or the size of a panel, so their rooms follow what the type is known for and not a plan. The comments at the top of each file in [`src/catalog`](src/catalog) say which numbers have a source, with links, and which ones are estimated. If you have a real plan of one of these, an issue with a link to it is very welcome.
 
 The city itself is made up.
 

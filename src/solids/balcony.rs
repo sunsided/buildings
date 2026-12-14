@@ -1,5 +1,7 @@
 //! What sticks out of the facade to stand on: balconies, loggias and galleries.
 
+use glam::IVec3;
+
 use crate::building::Parts;
 use crate::catalog::Balcony;
 use crate::noise;
@@ -154,7 +156,8 @@ fn add_loggia(
 /// The open galleries of all storeys along the entrance side, `depth` deep. The lowest is a step
 /// above the street, the last has a cover.
 pub(super) fn add_galleries(parts: &mut Parts, depth: i32) {
-    let x = [0, parts.length()];
+    let [before, after] = parts.design.gallery_beyond;
+    let x = [-before, parts.length() + after];
     let storeys = parts.design.storeys;
     let ground = IBox::new(x, [0, parts.floor(0)], [-depth, 0]);
     parts.add(Material::Concrete, ground, 0);
@@ -168,8 +171,12 @@ pub(super) fn add_galleries(parts: &mut Parts, depth: i32) {
     }
 
     for section in 0..=parts.spec.sections {
-        let edge = parts.section_start(section);
-        let post = edge.clamp(SIDE, x[1] - SIDE);
+        let edge = match section {
+            0 => x[0],
+            last if last == parts.spec.sections => x[1],
+            _ => parts.section_start(section),
+        };
+        let post = edge.clamp(x[0] + SIDE, x[1] - SIDE);
         for storey in 0..storeys {
             let y = [parts.floor(storey), parts.floor(storey + 1) - 2];
             let post = IBox::new([post - SIDE, post + SIDE], y, [-depth, 4 - depth]);
@@ -178,13 +185,33 @@ pub(super) fn add_galleries(parts: &mut Parts, depth: i32) {
     }
 }
 
-/// The closed front and ends of a gallery at `floor`.
+/// The closed sides of a gallery from `x[0]` to `x[1]` at `floor`: its front, its ends, and its back where it
+/// goes on beyond the house. None goes where the wall of another block closes it.
 fn add_parapet(parts: &mut Parts, x: [i32; 2], floor: i32, depth: i32) {
     let y = [floor, floor + PARAPET + 2];
-    let front = IBox::new(x, y, [-depth, SIDE - depth]);
-    parts.add(Material::Concrete, front, 0);
-    for end in [[x[0], x[0] + SIDE], [x[1] - SIDE, x[1]]] {
-        let bounds = IBox::new(end, y, [SIDE - depth, 0]);
-        parts.add(Material::Concrete, bounds, 0);
+    let length = parts.length();
+    let sides = [
+        (x, [-depth, SIDE - depth], IVec3::NEG_Z),
+        ([x[0], x[0] + SIDE], [SIDE - depth, 0], IVec3::NEG_X),
+        ([x[1] - SIDE, x[1]], [SIDE - depth, 0], IVec3::X),
+        ([x[0] + SIDE, 0], [-SIDE, 0], IVec3::Z),
+        ([length, x[1] - SIDE], [-SIDE, 0], IVec3::Z),
+    ];
+    for (x, z, out) in sides {
+        if x[0] >= x[1] {
+            continue;
+        }
+
+        // A lower house closes nothing.
+        let before = IBox::new(x, [y[1], y[1] + 1], z);
+        let before = IBox {
+            min: before.min + out * SIDE,
+            max: before.max + out * SIDE,
+        };
+        for open in parts.clear(before) {
+            let min = (open.min - out * SIDE).with_y(y[0]);
+            let max = (open.max - out * SIDE).with_y(y[1]);
+            parts.add(Material::Concrete, IBox { min, max }, 0);
+        }
     }
 }

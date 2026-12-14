@@ -95,6 +95,12 @@ pub struct Neighbour {
 }
 
 impl Neighbour {
+    /// What `neighbours` leave free of `bounds`.
+    #[must_use]
+    pub fn clear(neighbours: &[Self], bounds: IBox) -> Vec<IBox> {
+        without(bounds, neighbours.iter().map(|n| &n.body))
+    }
+
     /// The largest stretch along `axis` that `neighbours` leave of `layer`, a thin box before a wall. All
     /// of it if none stands there; `None` if what is left is too short for anything.
     #[must_use]
@@ -153,6 +159,12 @@ pub fn build(spec: Spec, design: Design) -> Vec<(Place, Parts)> {
         let is_flat = matches!(design.roof, Roof::Eaves | Roof::Parapet(_) | Roof::Cornice);
         assert!(is_flat && !blocks[i].1.is_closed(), "wings have flat roofs");
 
+        let is_reached = design.has_stairs() || design.gallery.is_some() && design.stair_bay == 0;
+        assert!(
+            is_reached,
+            "blocks without stairs have galleries and no stair bays"
+        );
+
         let neighbours = seen_from(&blocks, i, |other| vec![body(other)]);
         blocks[i].1.neighbours = neighbours
             .into_iter()
@@ -187,18 +199,25 @@ fn body(parts: &Parts) -> IBox {
 /// Where one walks on the galleries of a block: between its facade and the parapet, as far as no other
 /// block stands there.
 fn walks(parts: &Parts) -> Vec<IBox> {
-    let Some(depth) = parts.design.gallery else {
+    let Some(depth) = parts.design.gallery.filter(|depth| *depth > 0) else {
         return Vec::new();
     };
-    let bodies: Vec<IBox> = parts.neighbours.iter().map(|n| n.body).collect();
+    let [before, after] = parts.design.gallery_beyond;
+    let length = parts.length();
+    // Beyond the house there are parapets at the end and at the back, too.
+    let stretches = [
+        ([0, length], 0),
+        ([SIDE - before, 0], -SIDE),
+        ([length, length + after - SIDE], -SIDE),
+    ];
 
     (0..parts.design.storeys)
         .flat_map(|storey| {
             let y = [parts.floor(storey), parts.floor(storey + 1) - 2];
-            without(
-                IBox::new([0, parts.length()], y, [SIDE - depth, 0]),
-                &bodies,
-            )
+            let boxes = stretches.map(|(x, back)| IBox::new(x, y, [SIDE - depth, back]));
+            let boxes = boxes.into_iter().filter(|b| !b.is_empty());
+
+            boxes.flat_map(|b| parts.clear(b))
         })
         .collect()
 }
