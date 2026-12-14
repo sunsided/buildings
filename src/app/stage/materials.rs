@@ -154,7 +154,7 @@ const DETAILED: Sources = Sources {
             let dir = normalize(in.world - scene.eye_time.xyz);
             // At night there are too few shades for an even glow: grains hide the steps.
             let grain = (hash_cell(in.clip.xy).x - 0.5) * 0.0016 * night();
-            let color = sky_fine(dir, 6, length(fwidth(dir)) * 0.6) + grain;
+            let color = sky_fine(dir, 6, length(fwidth(dir)) * in.params.y * 0.6) + grain;
             return vec4<f32>(color * daylight(in.params.x), 1.0);
         }"
     ),

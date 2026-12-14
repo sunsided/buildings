@@ -1,7 +1,8 @@
 // Dust in the air of a room. `pos` is where a speck starts, 0 to 1 along each side of the room;
 // `data` are its number among all, 0 to 1, a random number and its radius in metres. `params` are the
 // size of the room in metres, and the share of these specks in it. A large one gets several batches of
-// them, whose number is the first of `inst_color`.
+// them, whose number is the first of `inst_color`. The second is how many pixels of the canvas one of
+// the picture takes each way.
 
 @vertex
 fn vs_main(in: MeshVertexIn) -> VsOut {
@@ -15,7 +16,7 @@ fn vs_main(in: MeshVertexIn) -> VsOut {
     let sway = 0.05 * sin(time * vec3<f32>(0.23, 0.17, 0.29) + turn * vec3<f32>(1.0, 3.0, 5.0));
     let world = mesh_model(in) * vec4<f32>((at - 0.5) * size + sway, 1.0);
 
-    var out = speck(in, world.xyz, in.data.z);
+    var out = speck(in, world.xyz, in.data.z, in.inst_color.y);
     // Unseen near the walls, where it would jump from one side to the other, or stick out.
     let wall = min(at, 1.0 - at) * size;
     out.data.x = smoothstep(0.06, 0.30, min(wall.x, min(wall.y, wall.z)));

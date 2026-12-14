@@ -166,9 +166,10 @@ impl Conditions {
         self.sun_height
     }
 
-    /// Parameters of the shader that reduces the colours of the coarse picture.
-    pub const fn dither(&self) -> [f32; 4] {
-        [self.shades, 0.0, 0.0, 0.0]
+    /// Parameters of the shader that makes the large pixels of the coarse picture, with few colours.
+    /// Each takes `block` pixels of the canvas each way.
+    pub fn dither(&self, block: u16) -> [f32; 4] {
+        [self.shades, f32::from(block), 0.0, 0.0]
     }
 
     /// The direction towards the sun or moon at `turn`, 0 to 1 once around the sky in plan.

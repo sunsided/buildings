@@ -1308,7 +1308,7 @@ dependencies = [
 [[package]]
 name = "game-toolkit"
 version = "0.16.0"
-source = "git+https://github.com/sunsided/game-toolkit?branch=main#59123f29f5eefa80b61f762db3de7b0113bf11d4"
+source = "git+https://github.com/sunsided/game-toolkit?branch=main#43f20f98b3f1a333d67c88b8e6a81da479edb29b"
 dependencies = [
  "anyhow",
  "game-toolkit-assets",
@@ -1322,7 +1322,7 @@ dependencies = [
 [[package]]
 name = "game-toolkit-assets"
 version = "0.16.0"
-source = "git+https://github.com/sunsided/game-toolkit?branch=main#59123f29f5eefa80b61f762db3de7b0113bf11d4"
+source = "git+https://github.com/sunsided/game-toolkit?branch=main#43f20f98b3f1a333d67c88b8e6a81da479edb29b"
 dependencies = [
  "anyhow",
  "js-sys",
@@ -1336,7 +1336,7 @@ dependencies = [
 [[package]]
 name = "game-toolkit-core"
 version = "0.16.0"
-source = "git+https://github.com/sunsided/game-toolkit?branch=main#59123f29f5eefa80b61f762db3de7b0113bf11d4"
+source = "git+https://github.com/sunsided/game-toolkit?branch=main#43f20f98b3f1a333d67c88b8e6a81da479edb29b"
 dependencies = [
  "anyhow",
  "game-toolkit-assets",
@@ -1356,7 +1356,7 @@ dependencies = [
 [[package]]
 name = "game-toolkit-gfx"
 version = "0.16.0"
-source = "git+https://github.com/sunsided/game-toolkit?branch=main#59123f29f5eefa80b61f762db3de7b0113bf11d4"
+source = "git+https://github.com/sunsided/game-toolkit?branch=main#43f20f98b3f1a333d67c88b8e6a81da479edb29b"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -1374,7 +1374,7 @@ dependencies = [
 [[package]]
 name = "game-toolkit-input"
 version = "0.16.0"
-source = "git+https://github.com/sunsided/game-toolkit?branch=main#59123f29f5eefa80b61f762db3de7b0113bf11d4"
+source = "git+https://github.com/sunsided/game-toolkit?branch=main#43f20f98b3f1a333d67c88b8e6a81da479edb29b"
 dependencies = [
  "log",
  "winit",
@@ -1383,7 +1383,7 @@ dependencies = [
 [[package]]
 name = "game-toolkit-ui"
 version = "0.16.0"
-source = "git+https://github.com/sunsided/game-toolkit?branch=main#59123f29f5eefa80b61f762db3de7b0113bf11d4"
+source = "git+https://github.com/sunsided/game-toolkit?branch=main#43f20f98b3f1a333d67c88b8e6a81da479edb29b"
 dependencies = [
  "anyhow",
  "egui",

@@ -10,6 +10,7 @@ use crate::spec::Look;
 
 mod camera;
 mod options;
+mod pace;
 mod panel;
 mod stage;
 mod steady;
@@ -20,6 +21,7 @@ mod workshop;
 
 use camera::View;
 use options::Options;
+use pace::Pace;
 use panel::Panel;
 use stage::Stage;
 use steady::Steady;
@@ -33,12 +35,11 @@ const COARSE_ROWS: u32 = 300;
 /// more, the smoother its edges. It starts with the first that [`MANY_PIXELS`] allows, and goes on
 /// to the next when that is too slow.
 const SMOOTHING: [u32; 4] = [8, 6, 4, 3];
-/// More pixels than this are only drawn if the window itself has that many.
+/// The same per pixel of the coarse picture, only whole ones. With the last, it looks at a single
+/// place per pixel, and whatever is thinner than one comes and goes while walking.
+const CALMING: [u32; 3] = [12, 8, 4];
+/// More pixels than this are only drawn if the picture itself has that many.
 const MANY_PIXELS: u32 = 4_200_000;
-/// Frames longer than this, in seconds, are slow: below 45 per second.
-const SLOW: f32 = 1.0 / 45.0;
-/// Slow frames for this long in total, in seconds, are no coincidence.
-const PATIENCE: f32 = 0.8;
 
 /// Run the viewer until its window closes.
 ///
@@ -69,8 +70,58 @@ struct Canvas {
     height: u32,
     /// Coarse pixels.
     coarse: bool,
-    /// Pixels drawn per pixel of the window each way, in quarters.
+    /// Pixels drawn per pixel of the picture each way, in quarters.
     smoothing: u32,
+}
+
+impl Canvas {
+    /// How many pixels of the canvas a large one of the coarse picture takes each way; 1 for a fine
+    /// picture.
+    fn block(self) -> u16 {
+        let block = if self.coarse { self.smoothing / 4 } else { 1 };
+
+        block.try_into().unwrap_or(1)
+    }
+
+    /// Whether the picture is the mean of the last frames. With a single place per large pixel it
+    /// would turn soft.
+    fn is_steady(self) -> bool {
+        !self.coarse || self.block() > 1
+    }
+
+    /// Its size in pixels.
+    fn size(self) -> (u32, u32) {
+        let (width, height) = picture(self.width, self.height, self.coarse);
+
+        (width * self.smoothing / 4, height * self.smoothing / 4)
+    }
+}
+
+/// How many pixels the picture has in a window of this size: all of them, or fewer, large ones.
+fn picture(width: u32, height: u32, coarse: bool) -> (u32, u32) {
+    let scale = if coarse {
+        (height / COARSE_ROWS).max(1)
+    } else {
+        1
+    };
+
+    (width.div_ceil(scale), height.div_ceil(scale))
+}
+
+/// What may be drawn per pixel of the picture each way, in quarters, the best first.
+const fn choices(look: Look, coarse: bool) -> &'static [u32] {
+    match look {
+        _ if coarse => &CALMING,
+        Look::Detailed => &SMOOTHING,
+        Look::Painted | Look::Voxel => &[4],
+    }
+}
+
+/// The first of `choices` that is not too much for a picture of this size.
+fn affordable(choices: &[u32], (width, height): (u32, u32)) -> usize {
+    let fits = |s: &u32| *s <= 4 || width * height / 16 * s * s <= MANY_PIXELS;
+
+    choices.iter().position(fits).unwrap_or_default()
 }
 
 /// The running viewer.
@@ -85,14 +136,12 @@ struct App {
     view: View,
     /// The control panel.
     panel: Panel,
-    /// Evens out the edges of the fine picture.
+    /// Evens out edges and whatever is thinner than a pixel.
     steady: Steady,
-    /// Reduces the colours of the coarse picture.
+    /// Makes the large pixels of the coarse picture, with few colours.
     dither: PostEffectId,
-    /// Index into [`SMOOTHING`].
-    smoothing: usize,
-    /// For how long frames have been slow, in seconds. Runs down while they are not.
-    slow: f32,
+    /// Which of the [`choices`] this computer can keep up with.
+    pace: Pace,
     /// The last frame worked on meshes, so how long it took says nothing about drawing.
     has_loaded: bool,
     /// What the canvas was last set up for.
@@ -107,8 +156,9 @@ impl Game for App {
             &ctx.gfx,
             "dither",
             include_str!("app/dither.wgsl"),
-            &options.weather.at(options.time).dither(),
-        );
+            &options.weather.at(options.time).dither(1),
+        )
+        .with_history();
         ctx.gfx.set_scale_mode(ScaleMode::Stretch);
 
         let stage = Stage::new(&mut ctx.gfx, &building, options.look);
@@ -118,8 +168,7 @@ impl Game for App {
             panel: Panel::new(&ctx.gfx)?,
             steady: Steady::new(),
             dither: ctx.gfx.add_post_effect(PostStage::Canvas, effect),
-            smoothing: 0,
-            slow: 0.0,
+            pace: Pace::default(),
             has_loaded: false,
             canvas: None,
             options,
@@ -137,7 +186,7 @@ impl Game for App {
     fn update(&mut self, ctx: &mut Context, dt: f32) {
         // `dt` is the time the last frame took.
         if !self.has_loaded {
-            self.watch_speed(dt);
+            self.watch_speed(dt, ctx.gfx.window_size());
         }
 
         self.read_keys(ctx);
@@ -161,6 +210,7 @@ impl Game for App {
         let mut shadows = self.view.shadow_areas(&weather, in_city).into_iter();
         let mut lights = weather.lights(self.options.sun, shadows.next(), self.view.lamp());
         ctx.gfx.outer_shadows = shadows.collect();
+        let block = self.canvas.map_or(1, Canvas::block);
         let eye = ctx.gfx.camera3d.eye.into();
         self.stage.put_up_lanterns(eye);
         if weather.has_lanterns() {
@@ -169,20 +219,20 @@ impl Game for App {
         }
         ctx.gfx.lights = lights;
         if let Some(dither) = ctx.gfx.post_effect_mut::<ShaderEffect>(self.dither) {
-            dither.set_params(&weather.dither());
+            dither.set_params(&weather.dither(block));
         }
 
         let camera = ctx.gfx.camera3d;
         let mut painter = frame.painter(&mut ctx.gfx);
         painter.clear(weather.haze());
         self.stage
-            .draw(&mut painter, &camera, weather.horizon(), toward);
-        if !self.options.coarse {
+            .draw(&mut painter, &camera, weather.horizon(), toward, block);
+        if self.canvas.is_some_and(Canvas::is_steady) {
             drop(painter);
             frame.custom(&mut ctx.gfx, |pass| self.steady.draw(pass));
             painter = frame.painter(&mut ctx.gfx);
         }
-        self.stage.draw_specks(&mut painter, eye);
+        self.stage.draw_specks(&mut painter, eye, block);
         drop(painter);
 
         let before = self.options;
@@ -226,6 +276,10 @@ impl App {
         let detailed = self.options.look == Look::Detailed;
         if detailed != (before.look == Look::Detailed) {
             self.options.coarse = !detailed;
+        }
+        if self.options.look != before.look || self.options.coarse != before.coarse {
+            // What was too slow for one picture may not be for another.
+            self.pace = Pace::default();
         }
         if self.options.spec != before.spec {
             // A building of one's own choice stands alone.
@@ -275,14 +329,14 @@ impl App {
         }
     }
 
-    /// Look at slightly different places within the pixels of a fine picture in every frame. The
-    /// coarse one is about its pixels: evened out, they would turn soft.
+    /// Look at slightly different places within the pixels of the canvas in every frame.
     fn nudge(&mut self, gfx: &mut Graphics) {
         gfx.camera3d.shift = [0.0; 2];
-        if self.options.coarse {
-            self.steady.forget();
-        } else if let Some((_, rows)) = gfx.virtual_resolution() {
-            self.steady.nudge(&mut gfx.camera3d, rows);
+        match self.canvas {
+            Some(canvas) if canvas.is_steady() => {
+                self.steady.nudge(&mut gfx.camera3d, canvas.size().1);
+            }
+            _ => self.steady.forget(),
         }
     }
 
@@ -298,64 +352,85 @@ impl App {
         covered * 0.5 / window.y
     }
 
-    /// Settle for rougher edges if this computer cannot keep up.
-    fn watch_speed(&mut self, dt: f32) {
-        // A single long one, as while compiling shaders, says little.
-        self.slow = if dt > SLOW {
-            self.slow + dt.min(0.2)
-        } else {
-            // Not back to nothing: every third frame being slow is a constant stutter, too.
-            (self.slow - dt * 0.3).max(0.0)
-        };
-        let detailed = self.options.look == Look::Detailed && !self.options.coarse;
-        if self.slow > PATIENCE && detailed && self.smoothing + 1 < SMOOTHING.len() {
-            self.smoothing += 1;
-            self.slow = 0.0;
-            log::info!("drawing {} / 4 pixels per pixel", SMOOTHING[self.smoothing]);
+    /// Settle for less work per pixel if this computer cannot keep up.
+    fn watch_speed(&mut self, dt: f32, (width, height): (u32, u32)) {
+        let Options { coarse, look, .. } = self.options;
+        let choices = choices(look, coarse);
+        let first = affordable(choices, picture(width, height, coarse));
+        let before = self.pace.step;
+        self.pace.watch(dt, &(first..choices.len()));
+        if self.pace.step != before {
+            log::info!("drawing {} / 4 pixels per pixel", choices[self.pace.step]);
         }
     }
 
-    /// Match the canvas to the window: full size, a fraction of it for coarse pixels, or more for
-    /// smooth edges.
+    /// Match the canvas to the window: as many pixels as the picture has, or more for smooth edges.
     fn fit_canvas(&mut self, gfx: &mut Graphics) {
         let (width, height) = gfx.window_size();
         let Options { coarse, look, .. } = self.options;
-        let detailed = look == Look::Detailed && !coarse;
-        if detailed {
-            let fits = |s: &u32| *s <= 4 || width * height / 16 * s * s <= MANY_PIXELS;
-            let first = SMOOTHING.iter().position(fits).unwrap_or_default();
-            self.smoothing = self.smoothing.max(first);
-        }
-        let smoothing = if detailed {
-            SMOOTHING[self.smoothing]
-        } else {
-            4
-        };
+        let choices = choices(look, coarse);
+        let first = affordable(choices, picture(width, height, coarse));
+        self.pace.step = self.pace.step.max(first);
         let wanted = Canvas {
             width,
             height,
             coarse,
-            smoothing,
+            smoothing: choices[self.pace.step],
         };
         if self.canvas == Some(wanted) {
             return;
         }
 
         self.canvas = Some(wanted);
-        let scale = (height / COARSE_ROWS).max(1);
-        let small = (width.div_ceil(scale), height.div_ceil(scale));
-        let size = if coarse {
-            small
-        } else {
-            // Also when it is that of the window: `Steady` can only read a canvas.
-            (width * smoothing / 4, height * smoothing / 4)
-        };
-        gfx.set_virtual_resolution(Some(size));
+        // Also when its size is that of the window: `Steady` can only read a canvas.
+        gfx.set_virtual_resolution(Some(wanted.size()));
         gfx.set_scale_filter(if coarse {
             ScaleFilter::Nearest
         } else {
             ScaleFilter::Linear
         });
         gfx.set_post_effect_enabled(self.dither, coarse);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the canvas of a coarse picture in a window of this size starts with.
+    fn coarse(width: u32, height: u32) -> Canvas {
+        let choices = choices(Look::Painted, true);
+        let first = affordable(choices, picture(width, height, true));
+
+        Canvas {
+            width,
+            height,
+            coarse: true,
+            smoothing: choices[first],
+        }
+    }
+
+    #[test]
+    fn the_coarse_picture_looks_at_several_places_per_pixel() {
+        for (width, height) in [(1280, 800), (1920, 1080), (2560, 1440), (3840, 2160)] {
+            let canvas = coarse(width, height);
+            assert_eq!(canvas.block(), 3, "{width} x {height}");
+            assert!(canvas.is_steady(), "{width} x {height}");
+
+            let (columns, rows) = canvas.size();
+            assert!(columns * rows <= MANY_PIXELS, "{columns} x {rows}");
+            assert_eq!((columns % 3, rows % 3), (0, 0), "a pixel is cut off");
+        }
+    }
+
+    #[test]
+    fn a_slow_computer_gets_the_plain_coarse_picture() {
+        let last = Canvas {
+            smoothing: CALMING[CALMING.len() - 1],
+            ..coarse(1280, 800)
+        };
+
+        assert_eq!(last.size(), (640, 400));
+        assert!(!last.is_steady());
     }
 }
