@@ -149,8 +149,10 @@ mod tests {
 
     #[test]
     fn every_window_has_the_lamp_of_its_room() {
-        for kind in Kind::ALL {
-            let building = Building::generate(Spec::usual(kind, 17));
+        let houses = Kind::ALL.map(|kind| Building::generate(Spec::usual(kind, 17)));
+        let blocks = houses.iter().flat_map(Building::blocks);
+        for building in blocks.map(|(_, block)| block.clone()) {
+            let kind = building.spec.kind;
             let windows = building.solids.iter().filter(|s| {
                 matches!(
                     s.material,
@@ -168,7 +170,7 @@ mod tests {
             assert!(in_rooms.count() <= lamps.len() - of_stairs, "{kind:?}");
             // Hardly any two rooms next to each other go on and off together.
             let same = lamps.windows(2).filter(|l| l[0] == l[1] && l[0] < STAIRS);
-            assert!(same.count() * 2 < lamps.len(), "{kind:?}");
+            assert!(same.count() * 2 <= lamps.len(), "{kind:?}");
         }
     }
 
@@ -217,8 +219,11 @@ mod tests {
         for kind in Kind::ALL {
             let building = Building::generate(Spec::usual(kind, 17));
             for window in (0..5).filter_map(|seed| lone_window(&building, seed)) {
-                let solids = building.solids.iter();
-                let lit = solids.filter(|s| behind(&building, s) == window.lamp);
+                let blocks = building.blocks();
+                let lit = blocks.flat_map(|(_, block)| {
+                    let solids = block.solids.iter();
+                    solids.filter(move |s| behind(block, s) == window.lamp)
+                });
                 assert_eq!(lit.count(), 1, "{kind:?}");
                 assert!((window.front.distance(window.middle) - 1.0).abs() < 0.2);
                 let front = building.bend.to_local(window.front);

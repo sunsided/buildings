@@ -586,8 +586,11 @@ mod tests {
         for lot in lots.values() {
             let building = lot.building();
             let [low, high] = lot.land().map(|p| p - lot.middle);
-            for corner in building.solids.iter().flat_map(|s| s.bounds.corners()) {
-                let p = building.bend.to_world(corner);
+            let corners = building.blocks().flat_map(|(_, block)| {
+                let corners = block.solids.iter().flat_map(|s| s.bounds.corners());
+                corners.map(|corner| block.bend.to_world(corner))
+            });
+            for p in corners {
                 let p = Vec2::new(p.x, p.z);
                 assert!((p.cmpge(low) & p.cmple(high)).all(), "{lot:?}: {p}");
             }

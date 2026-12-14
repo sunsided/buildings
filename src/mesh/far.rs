@@ -421,9 +421,13 @@ mod tests {
     fn it_covers_the_building() {
         // Of the slab also one without pillars.
         let seeds = Kind::ALL.map(|kind| (kind, 17)).into_iter();
-        for (kind, seed) in seeds.chain([(Kind::HdbSlab, 3)]) {
-            let building = Building::generate(Spec::usual(kind, seed));
-            let far = chunk(&building);
+        let houses = seeds.chain([(Kind::HdbSlab, 3)]);
+        let houses: Vec<_> = houses
+            .map(|(kind, seed)| Building::generate(Spec::usual(kind, seed)))
+            .collect();
+        for (_, building) in houses.iter().flat_map(Building::blocks) {
+            let kind = building.spec.kind;
+            let far = chunk(building);
             let high = far.solid.vertices.iter().map(|v| v.position.y);
             let high = high.fold(0.0, f32::max);
             let top = crate::units::metres(building.crown());
