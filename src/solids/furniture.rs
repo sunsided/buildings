@@ -1,9 +1,11 @@
-//! What stands in the rooms that a whole storey shares: rows of sinks, stoves and cubicles. Flats are
-//! empty.
+//! What stands in the rooms that a whole storey shares: rows of sinks, stoves and cubicles, and what
+//! tenants keep in the corridor before their doors. Flats are empty.
 
 use crate::building::{Parts, Room};
+use crate::noise;
 use crate::plan::{DOOR_WIDTH, INNER, OUTER, RoomKind};
-use crate::solids::Material;
+use crate::solids::{Material, add_ons};
+use crate::spec::Wear;
 use crate::units::IBox;
 
 /// Left free between two rows, or between a row and the wall, in units.
@@ -13,6 +15,7 @@ const ENTRANCE: i32 = DOOR_WIDTH + 2;
 
 /// Furnish all rooms that belong to no flat.
 pub fn build(parts: &mut Parts) {
+    fill_corridors(parts);
     for (number, room) in (0..).zip(parts.rooms.clone()) {
         let Some(piece) = Piece::of(&room) else {
             continue;
@@ -30,6 +33,51 @@ pub fn build(parts: &mut Parts) {
     }
 }
 
+/// Put the stoves and cupboards of tenants into the corridors beside their doors, unless the house is new.
+/// They stand on the far side only, which leaves a way past them.
+fn fill_corridors(parts: &mut Parts) {
+    /// Between a door and what stands beside it, in units.
+    const GAP: i32 = 2;
+    if parts.spec.wear == Wear::New {
+        return;
+    }
+
+    for door in parts.doors.clone() {
+        let [before, after] = door
+            .rooms
+            .map(|room| room.map(|room| &parts.rooms[room as usize]));
+        let is_corridor = before.is_some_and(|room| room.kind == RoomKind::Corridor);
+        let is_along = door.bounds.size().x > door.bounds.size().z;
+        let Some(flat) = after.and_then(|room| room.flat) else {
+            continue;
+        };
+        if !is_corridor || !is_along {
+            continue;
+        }
+
+        let mut start = door.bounds.max.x + GAP;
+        for (key, piece) in [(4, Piece::Stove), (5, Piece::Cupboard)] {
+            let [length, _] = piece.size();
+            let run = [start, start + length];
+            start += length;
+            if !add_ons::has(parts, flat, key, parts.design.corridor_things) {
+                continue;
+            }
+
+            let row = Row {
+                piece,
+                at_facade: true,
+                wall: door.bounds.min.z,
+                after: false,
+                floor: door.bounds.min.y,
+                run,
+                door_first: true,
+            };
+            row.add(parts, run[0]);
+        }
+    }
+}
+
 /// What a row consists of.
 #[derive(Copy, Clone, Debug)]
 enum Piece {
@@ -39,6 +87,8 @@ enum Piece {
     Stove,
     /// A cubicle with a toilet.
     Cubicle,
+    /// A wooden cupboard. Only in corridors.
+    Cupboard,
 }
 
 impl Piece {
@@ -60,6 +110,7 @@ impl Piece {
             Self::Sink => [12, 8],
             Self::Stove => [14, 10],
             Self::Cubicle => [16, 20],
+            Self::Cupboard => [14, 8],
         }
     }
 }
@@ -69,7 +120,7 @@ impl Piece {
 struct Row {
     /// What it consists of.
     piece: Piece,
-    /// The wall is a facade, rather than one that runs across the building.
+    /// The wall runs along the building, as a facade does, rather than across it.
     at_facade: bool,
     /// The inside of the wall.
     wall: i32,
@@ -148,6 +199,11 @@ impl Row {
             Piece::Sink => self.add_sink(parts, start),
             Piece::Stove => self.add_stove(parts, start),
             Piece::Cubicle => self.add_cubicle(parts, start),
+            Piece::Cupboard => {
+                let body = self.place(start, [0, 8], [0, 26], [0, 14]);
+                // Each household has painted its own.
+                parts.add(Material::Wood, body, noise::at(parts.spec.seed, body.min));
+            }
         }
     }
 

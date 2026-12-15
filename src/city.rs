@@ -44,7 +44,7 @@ const REGIONS: [&[Kind]; 12] = [
     &[Kind::Falowiec, Kind::Series119],
     &[Kind::TuffHouse, Kind::Series111],
     &[Kind::Danchi],
-    &[Kind::BeijingType2],
+    &[Kind::BeijingType2, Kind::Tongzilou, Kind::ChangshaDormitory],
     &[Kind::HdbSlab],
     &[Kind::Ugsarmal],
     &[Kind::KhuTapThe],

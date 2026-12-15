@@ -162,7 +162,12 @@ mod tests {
             let lamps: Vec<u8> = windows.map(|window| behind(&building, window)).collect();
             assert!(lamps.iter().all(|lamp| (1..255).contains(lamp)), "{kind:?}");
 
-            let of_stairs = lamps.iter().filter(|lamp| **lamp >= STAIRS).count();
+            // A hall that is open to a corridor has windows as rooms have, but the lamp of the corridor.
+            let rooms = (0..).zip(&building.rooms);
+            let corridors = rooms.filter(|(_, room)| room.kind == RoomKind::Corridor);
+            let corridors: HashSet<u8> = corridors.map(|(i, _)| in_room(&building, i)).collect();
+            let is_of_stairs = |lamp: &&u8| **lamp >= STAIRS && !corridors.contains(lamp);
+            let of_stairs = lamps.iter().filter(is_of_stairs).count();
             let in_rooms = building
                 .openings
                 .iter()
