@@ -1,4 +1,4 @@
-//! A corridor in the middle of the house. No type has one yet.
+//! A corridor in the middle of the house.
 
 use std::collections::BTreeSet;
 
@@ -10,7 +10,7 @@ use buildings::mesh::bake::{Chunk, Vertex};
 use buildings::paint::Pane;
 use buildings::plan::{OUTER, RoomKind, SectionPlan};
 use buildings::solids::Material;
-use buildings::spec::{Kind, Look, Spec};
+use buildings::spec::{Kind, Look, Spec, Wear};
 use buildings::units::{Dir, cell, float};
 use buildings::walk::Walker;
 use glam::{Vec2, Vec3};
@@ -158,4 +158,38 @@ fn a_corridor_is_dim_and_has_no_seams_between_sections() {
         assert!(before.abs_diff(after) <= 1, "{before} next to {after}");
         assert!((20..160).contains(&before), "{before}");
     }
+}
+
+/// Tenants keep stoves and cupboards in the corridors of the tongzilou, but not where one walks, and none
+/// stand there in a new house.
+#[test]
+fn things_in_a_corridor_leave_a_way_past_them() {
+    let houses = [Wear::New, Wear::Worn].map(|wear| {
+        Building::generate(Spec {
+            wear,
+            ..Spec::usual(Kind::Tongzilou, 17)
+        })
+    });
+    let found = houses.each_ref().map(|house| {
+        let parts = (0..house.design.storeys).flat_map(|storey| corridor(house, storey));
+        let spaces: Vec<_> = parts.map(|(_, part)| part.volumes[0]).collect();
+        let things = house.solids.iter().filter(|s| {
+            matches!(s.material, Material::Enamel | Material::Wood)
+                && spaces
+                    .iter()
+                    .any(|v| v.intersect(&s.bounds) == Some(s.bounds))
+        });
+
+        things.count()
+    });
+    assert_eq!(found[0], 0);
+    assert!(found[1] > 20, "{found:?}");
+
+    let house = &houses[1];
+    let space = corridor(house, 1)[0].1.volumes[0];
+    let [floor, z] = [float(space.min.y), float(space.min.z + space.max.z) * 0.5];
+    let mut walker = Walker::new(house.bend.to_world(Vec3::new(12.0, floor, z)));
+    let end = float(house.length()) - 12.0;
+    let level = go(&mut walker, house, Vec2::new(end, z));
+    assert!((level - floor).abs() < 0.1, "from {floor} to {level}");
 }

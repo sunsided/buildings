@@ -1,4 +1,4 @@
-//! Kitchens, washrooms and toilets for a whole storey. No type has any yet.
+//! Kitchens, washrooms and toilets for a whole storey.
 
 use buildings::building::{Building, Door, Room};
 use buildings::paint::Pane;

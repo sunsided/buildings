@@ -3,6 +3,9 @@
 use std::ops::RangeInclusive;
 
 /// A building type of the catalogue.
+///
+/// New ones go to the end: the houses of the city depend on the number of their type. [`Kind::ALL`] has the
+/// order for display.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     /// The tall panel block of Kyiv, with stairwells that stand out.
@@ -51,11 +54,15 @@ pub enum Kind {
     TwinTower,
     /// Resettlement block of Hong Kong: two wings of single rooms, with latrines in the link between them.
     MarkOne,
+    /// Dormitory of Beijing with a room per household on both sides of a corridor.
+    Tongzilou,
+    /// Dormitory of a transport fleet in Changsha, its rooms on one side of a corridor.
+    ChangshaDormitory,
 }
 
 impl Kind {
     /// Every type, in catalogue order.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 25] = [
         Self::Kt,
         Self::Khrushchivka,
         Self::Khrushchyovka,
@@ -74,6 +81,8 @@ impl Kind {
         Self::Series111,
         Self::Danchi,
         Self::BeijingType2,
+        Self::Tongzilou,
+        Self::ChangshaDormitory,
         Self::HdbSlab,
         Self::Ugsarmal,
         Self::KhuTapThe,
@@ -103,6 +112,8 @@ impl Kind {
             Self::Series111 => "Series 111",
             Self::Danchi => "Danchi",
             Self::BeijingType2 => "Beijing Type 2",
+            Self::Tongzilou => "Tongzilou",
+            Self::ChangshaDormitory => "Changsha dorm",
             Self::HdbSlab => "HDB slab",
             Self::Ugsarmal => "Ugsarmal",
             Self::KhuTapThe => "Khu tap the",
@@ -133,6 +144,8 @@ impl Kind {
             Self::Series111 => "Frame and panels, Armenia, from 1975",
             Self::Danchi => "Kodan type 67, Japan, from 1967",
             Self::BeijingType2 => "Five equal bays, Beijing, 1955",
+            Self::Tongzilou => "One room per household, Beijing, 1953",
+            Self::ChangshaDormitory => "Home of a transport fleet, Changsha, 1950s",
             Self::HdbSlab => "Flats along a corridor, Singapore, from 1966",
             Self::Ugsarmal => "Type 92-07C-UB, Ulaanbaatar, 1973",
             Self::KhuTapThe => "Thanh Cong estate, Hanoi, 1974",
@@ -159,7 +172,7 @@ impl Kind {
             Self::RingHouse => 26,
             Self::Falowiec => 5,
             Self::FrankfurterTor | Self::TwinTower | Self::MarkOne => 1,
-            Self::Kt | Self::HdbSlab => 2,
+            Self::Kt | Self::HdbSlab | Self::Tongzilou | Self::ChangshaDormitory => 2,
             Self::Stalinka
             | Self::Kommunalka
             | Self::P44

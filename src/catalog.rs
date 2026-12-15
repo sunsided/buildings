@@ -21,6 +21,7 @@ mod layouts;
 mod mark_one;
 mod regional;
 mod soviet;
+mod tongzilou;
 mod ulaanbaatar;
 
 /// What covers the outer walls.
@@ -131,6 +132,9 @@ pub struct Design {
     pub glazed: f32,
     /// What tenants have added to their windows, and how many of them.
     pub add_ons: AddOns,
+    /// The share of households on the far side of a corridor that keep a stove there, and of those that
+    /// keep a cupboard, 0 to 1. Only where it is wide enough.
+    pub corridor_things: f32,
     /// Width of the open galleries along the entrance side that lead to the flats, if there are
     /// any. The stairs then start at the facade.
     ///
@@ -185,6 +189,8 @@ impl Design {
             Kind::Series111 => regional::series111(),
             Kind::Danchi => asia::danchi(),
             Kind::BeijingType2 => asia::beijing_type2(),
+            Kind::Tongzilou => tongzilou::beijing(),
+            Kind::ChangshaDormitory => tongzilou::changsha(),
             Kind::HdbSlab => asia::hdb_slab(spec.seed),
             Kind::Ugsarmal => ulaanbaatar::ugsarmal(),
             Kind::KhuTapThe => hanoi::khu_tap_the(),
@@ -212,6 +218,7 @@ impl Design {
             balconies_from: 1,
             glazed: 0.0,
             add_ons: AddOns::NONE,
+            corridor_things: 0.0,
             gallery: None,
             gallery_beyond: [0; 2],
             gallery_ends: [false; 2],
