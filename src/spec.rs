@@ -77,7 +77,6 @@ impl Kind {
         Self::P2,
         Self::Qp64,
         Self::FrankfurterTor,
-        Self::Schlangenbader,
         Self::Falowiec,
         Self::Series119,
         Self::TuffHouse,
@@ -91,6 +90,7 @@ impl Kind {
         Self::KhuTapThe,
         Self::TwinTower,
         Self::MarkOne,
+        Self::Schlangenbader,
     ];
 
     /// The name people use for it.

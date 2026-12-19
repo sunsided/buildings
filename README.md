@@ -21,9 +21,9 @@ There are 26 types so far:
 | Ukraine | KT (111-161) and Khrushchivka (1-464), both as built in Kyiv |
 | Soviet Union | Khrushchyovka (1-464), Brezhnevka (1-515/9), Stalinka, Kommunalka, P-44, the ring house of Moscow |
 | East Germany | WBS 70, P2, QP 64, Frankfurter Tor |
-| West Germany | the terraced house over the motorway on Schlangenbader Straße (West Berlin) |
 | Poland, Latvia, Armenia | Falowiec, Series 119, tuff house, Series 111 |
 | Asia | Danchi (Japan), Type 2 of 1955 and a tongzilou (Beijing), a dormitory in Changsha, HDB slab (Singapore), Ugsarmal (Ulaanbaatar), Khu tap the (Hanoi), Mark I and Twin Tower (Hong Kong) |
+| The West | the terraced house over the motorway on Schlangenbader Straße (West Berlin) |
 
 Every building comes new, worn or grimy, and in one of three finishes: painted pixels, detailed surfaces computed per pixel, and voxels, which are an experiment. Unless it is new, tenants have left their mark on it: some glazed their balconies, and those of the HDB slab hang out laundry on bamboo poles and have air conditioners. In Hanoi, they have put cages around their windows and balconies, and in the tongzilou, their stoves and cupboards stand in the corridor. The flats are empty, but at night someone has left a few lamps and televisions on. Every street door has a plate with the house number, lit from inside at night.
 
