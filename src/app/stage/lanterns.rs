@@ -99,6 +99,7 @@ impl Lanterns {
                 intensity: POWER * share,
                 range: RANGE,
                 shadow: None,
+                cone: None,
             })
             .collect()
     }
