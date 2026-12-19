@@ -2,6 +2,7 @@
 //! walk everywhere.
 
 mod add_ons;
+mod balconies;
 mod corridor;
 mod kit;
 mod layout;

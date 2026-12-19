@@ -76,7 +76,10 @@ fn one_walks_from_the_living_room_out_on_every_terrace() {
         for height in [at_door, level, along] {
             assert!((height - floor).abs() < 0.1, "{height} on {floor}");
         }
-        assert!(!building.is_indoors(Vec3::new(way.x - 30.0, floor + 20.0, way.y + out)));
+        let terrace = Vec3::new(way.x - 30.0, floor, way.y + out);
+        // The feet, which decide how the eye adapts, and the eye.
+        assert!(!building.is_indoors(terrace), "{terrace}");
+        assert!(!building.is_indoors(terrace + Vec3::Y * 20.0), "{terrace}");
         visited += 1;
     }
 

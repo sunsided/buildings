@@ -278,18 +278,21 @@ impl Building {
         }
     }
 
-    /// Whether the place `p`, in units, is in a room or in a doorway between two.
+    /// Whether the place `p`, in units, is in a room or in a doorway between two. Not on the terrace
+    /// that is the roof of a room.
     #[must_use]
     pub fn is_indoors(&self, p: Vec3) -> bool {
         /// Less than the walls are thick.
         const WALL: f32 = 3.0;
+        // Sideways through walls and down through floors, but not up through a ceiling.
+        let above = Vec3::new(WALL, 0.0, WALL);
         self.blocks().any(|(place, block)| {
             let p = place.point_inwards(p);
             let mut volumes = block.rooms.iter().flat_map(|room| &room.volumes);
 
             volumes.any(|volume| {
                 let [min, max] = volume.corners();
-                p.cmpgt(min - WALL).all() && p.cmplt(max + WALL).all()
+                p.cmpgt(min - WALL).all() && p.cmplt(max + above).all()
             })
         })
     }
