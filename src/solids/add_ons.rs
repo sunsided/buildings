@@ -3,7 +3,7 @@
 //!
 //! A flat has a kind of them or not, see [`AddOns`], at all of its windows that suit it. Cages also close
 //! the balconies of a flat that lie between walls; nothing else goes before a balcony, and nothing at all
-//! before a gallery. There is no room for them between the dressed stone of
+//! before a gallery or a terrace. There is no room for them between the dressed stone of
 //! [`Cladding::Ceramic`](crate::catalog::Cladding::Ceramic).
 
 use crate::building::Parts;
@@ -82,18 +82,23 @@ pub(super) fn add(
 
     if is_caged {
         let head = parts.floor(storey) + parts.design.head;
-        add_cage(parts, front.far, x, [sill, head]);
+        add_cage(parts, (storey, front.far), x, [sill, head]);
     }
     if kind == RoomKind::Kitchen && storey > 0 && !is_caged && has(parts, flat, 2, poles) {
-        add_poles(parts, front.far, (x, sill - 2), seed);
+        add_poles(parts, (storey, front.far), (x, sill - 2), seed);
     }
     if matches!(kind, RoomKind::Living | RoomKind::Bedroom) && has(parts, flat, 3, coolers) {
-        add_cooler(parts, front.far, (x, sill), seed);
+        add_cooler(parts, (storey, front.far), (x, sill), seed);
     }
 }
 
 /// A cage around the window over `x` and `y`.
-fn add_cage(parts: &mut Parts, far: bool, [left, right]: [i32; 2], [sill, head]: [i32; 2]) {
+fn add_cage(
+    parts: &mut Parts,
+    (storey, far): (i32, bool),
+    [left, right]: [i32; 2],
+    [sill, head]: [i32; 2],
+) {
     let [near, front] = [[CAGE[0], CAGE[1] - 1], [CAGE[1] - 1, CAGE[1]]];
     let whole = [left, right];
     for (x, y, out) in [
@@ -103,39 +108,55 @@ fn add_cage(parts: &mut Parts, far: bool, [left, right]: [i32; 2], [sill, head]:
         (whole, [sill - 1, sill], CAGE),
         (whole, [head, head + 1], CAGE),
     ] {
-        let bars = parts.outside(far, x, y, out);
+        let bars = parts.outside_of(storey, far, x, y, out);
         parts.add(Material::Bars, bars, 0);
     }
 }
 
 /// An outdoor unit below the `sill` of the window `x`, at one end of it.
-fn add_cooler(parts: &mut Parts, far: bool, ([left, right], sill): ([i32; 2], i32), seed: u32) {
+fn add_cooler(
+    parts: &mut Parts,
+    (storey, far): (i32, bool),
+    ([left, right], sill): ([i32; 2], i32),
+    seed: u32,
+) {
     let [width, height, depth] = COOLER;
     let spare = (right - left - width).max(0);
     let start = left + noise::pick(noise::mix(seed, 91), &[0, spare]);
     let top = sill - BELOW;
-    let bounds = parts.outside(far, [start, start + width], [top - height, top], [0, depth]);
+    let bounds = parts.outside_of(
+        storey,
+        far,
+        [start, start + width],
+        [top - height, top],
+        [0, depth],
+    );
     parts.add(Material::Cooler, bounds, seed);
 }
 
 /// Poles at the height `y` in some of the holders below the window `x`, most of them with laundry.
-fn add_poles(parts: &mut Parts, far: bool, ([left, right], y): ([i32; 2], i32), seed: u32) {
+fn add_poles(
+    parts: &mut Parts,
+    (storey, far): (i32, bool),
+    ([left, right], y): ([i32; 2], i32),
+    seed: u32,
+) {
     for (number, at) in (0..).zip((left + 2..right).step_by(index(APART))) {
         let seed = noise::mix(noise::mix(seed, 92), number);
         if !noise::chance(seed, 0.6) {
             continue;
         }
 
-        let pole = parts.outside(far, [at, at + 1], [y, y + 1], [0, POLE]);
+        let pole = parts.outside_of(storey, far, [at, at + 1], [y, y + 1], [0, POLE]);
         parts.add(Material::Pole, pole, 0);
         if noise::chance(noise::mix(seed, 1), 0.8) {
-            add_laundry(parts, far, [at, y], seed);
+            add_laundry(parts, (storey, far), [at, y], seed);
         }
     }
 }
 
 /// Laundry on the pole at `x` and `y`: one piece after the other, from its tip inwards.
-fn add_laundry(parts: &mut Parts, far: bool, [x, y]: [i32; 2], seed: u32) {
+fn add_laundry(parts: &mut Parts, (storey, far): (i32, bool), [x, y]: [i32; 2], seed: u32) {
     /// Widths and lengths of a piece, in units.
     const SIZES: [[i32; 2]; 5] = [[7, 10], [9, 8], [8, 13], [12, 12], [6, 6]];
     /// Where the last piece may start, as it has to be clear of the window, in units.
@@ -148,7 +169,7 @@ fn add_laundry(parts: &mut Parts, far: bool, [x, y]: [i32; 2], seed: u32) {
             break;
         }
 
-        let piece = parts.outside(far, [x, x + 1], [y - length, y], [end - width, end]);
+        let piece = parts.outside_of(storey, far, [x, x + 1], [y - length, y], [end - width, end]);
         parts.add(Material::Laundry, piece, seed);
         end -= width + 1;
     }

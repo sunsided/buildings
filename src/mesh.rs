@@ -189,16 +189,29 @@ pub fn faces(building: &Building, zone: Zone, look: Look) -> Vec<Face> {
 }
 
 /// The closed inside of the building, where faces that see no room are never visible, except in
-/// passages and between pillars.
-fn hollow(building: &Building) -> IBox {
+/// passages and between pillars: a box for each step of storeys whose facades lie equally far in.
+fn hollow(building: &Building) -> Vec<IBox> {
     let outer = crate::plan::OUTER;
     // Beyond the ends of a ring is the inside of its other end.
     let end = if building.is_closed() { -outer } else { outer };
-    IBox::new(
-        [end, building.length() - end],
-        [0, building.top()],
-        [outer, building.depth() - outer],
-    )
+    let design = &building.design;
+    let steps = design.steps();
+    let floor = |storey| design.plinth + storey * design.storey_height;
+    let tops = steps.iter().skip(1).map(|&(next, _)| floor(next));
+    let tops = tops.chain([building.top()]);
+
+    steps
+        .iter()
+        .zip(tops)
+        .map(|(&(from, [front, back]), top)| {
+            let bottom = if from == 0 { 0 } else { floor(from) };
+            IBox::new(
+                [end, building.length() - end],
+                [bottom, top],
+                [front + outer, building.depth() - back - outer],
+            )
+        })
+        .collect()
 }
 
 /// The rectangle of `bounds` seen along `dir`.

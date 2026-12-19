@@ -14,13 +14,14 @@ A generator for socialist-era mass housing, and some of its relatives elsewhere,
 
 ## What's in it
 
-There are 25 types so far:
+There are 26 types so far:
 
 | Region | Types |
 |---|---|
 | Ukraine | KT (111-161) and Khrushchivka (1-464), both as built in Kyiv |
 | Soviet Union | Khrushchyovka (1-464), Brezhnevka (1-515/9), Stalinka, Kommunalka, P-44, the ring house of Moscow |
 | East Germany | WBS 70, P2, QP 64, Frankfurter Tor |
+| West Germany | the terraced house over the motorway on Schlangenbader Straße (West Berlin) |
 | Poland, Latvia, Armenia | Falowiec, Series 119, tuff house, Series 111 |
 | Asia | Danchi (Japan), Type 2 of 1955 and a tongzilou (Beijing), a dormitory in Changsha, HDB slab (Singapore), Ugsarmal (Ulaanbaatar), Khu tap the (Hanoi), Mark I and Twin Tower (Hong Kong) |
 
@@ -28,7 +29,7 @@ Every building comes new, worn or grimy, and in one of three finishes: painted p
 
 ## How true is it?
 
-It depends on the type. Some layouts follow dimensioned drawings, such as those of both Kyiv types, the danchi, the Beijing house of 1955, the dormitory in Changsha, the HDB slab, the one from Ulaanbaatar and the Mark I block. The one from Hanoi follows a drawing, too, but that is a reconstruction that contradicts itself. The Twin Tower follows a floor plan without numbers, measured with its scale bar. The plan of the tongzilou has neither, so I derived its size from the area that is written into each room. For many others I only found storeys, years or the size of a panel, so their rooms follow what the type is known for and not a plan. The comments at the top of each file in [`src/catalog`](src/catalog) say which numbers have a source, with links, and which ones are estimated. If you have a real plan of one of these, an issue with a link to it is very welcome.
+It depends on the type. Some layouts follow dimensioned drawings, such as those of both Kyiv types, the danchi, the Beijing house of 1955, the dormitory in Changsha, the HDB slab, the one from Ulaanbaatar and the Mark I block. The one from Hanoi follows a drawing, too, but that is a reconstruction that contradicts itself. The Twin Tower follows a floor plan without numbers, measured with its scale bar. The plan of the tongzilou has neither, so I derived its size from the area that is written into each room. For many others I only found storeys, years or the size of a panel, so their rooms follow what the type is known for and not a plan. The house on Schlangenbader Straße is such a case: its height, storeys, the 6.40 m between its cross walls and the size of its terraces are known, but its whole cross-section, with the steps and the two tubes of the motorway, is estimated. The comments at the top of each file in [`src/catalog`](src/catalog) say which numbers have a source, with links, and which ones are estimated. If you have a real plan of one of these, an issue with a link to it is very welcome.
 
 The city itself is made up.
 

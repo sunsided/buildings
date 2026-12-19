@@ -14,6 +14,7 @@ pub(super) fn faces(building: &Building, zone: Zone) -> Vec<Face> {
         zone,
         region,
         rooms: rooms_around(building, zone, &region),
+        hollow: hollow(building),
     };
 
     let mut faces = Vec::new();
@@ -58,6 +59,8 @@ struct Scene<'a> {
     region: IBox,
     /// See [`rooms_around`].
     rooms: Vec<(u32, IBox)>,
+    /// See [`hollow`].
+    hollow: Vec<IBox>,
 }
 
 impl Scene<'_> {
@@ -110,8 +113,11 @@ impl Scene<'_> {
     fn is_buried(&self, layer: &IBox) -> bool {
         let mut passages = self.building.passages.iter();
 
-        hollow(self.building).intersect(layer) == Some(*layer)
-            && !passages.any(|p| p.intersect(layer).is_some())
+        let left = self.hollow.iter().fold(vec![*layer], |pieces, hollow| {
+            pieces.into_iter().flat_map(|p| p.without(hollow)).collect()
+        });
+
+        left.is_empty() && !passages.any(|p| p.intersect(layer).is_some())
     }
 
     /// Add the part of `face` that neither looks into a room nor into a cavity, and that belongs
@@ -128,11 +134,13 @@ impl Scene<'_> {
         let Some(rect) = face.rect.intersect(&project(&share, dir)) else {
             return;
         };
-        let cavity = hollow(self.building).intersect(layer);
+        let cavities = self.hollow.iter();
+        let cavities = cavities.filter_map(|hollow| hollow.intersect(layer));
         let passages = self.building.passages.iter();
         let open = passages.filter_map(|p| Some(project(&p.intersect(layer)?, dir)));
         let open: Vec<Rect> = open.collect();
-        let cavity = cavity.map_or_else(Vec::new, |c| project(&c, dir).without(&open));
+        let cavity = cavities.flat_map(|c| project(&c, dir).without(&open));
+        let cavity: Vec<Rect> = cavity.collect();
         let holes = rooms.iter().map(|(_, r)| r).chain(cavity.iter());
 
         out.extend(

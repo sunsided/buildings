@@ -63,10 +63,14 @@ fn add_ons_are_in_nobodys_way() {
         let added = added(&building);
         assert!(!added.is_empty(), "{kind:?}");
 
+        let design = &building.design;
         for solid in &added {
             let bounds = solid.bounds;
+            // Before the facade of their storey, which may step back.
+            let storey = (bounds.max.y - 1 - design.plinth).div_euclid(design.storey_height);
+            let [front, back] = design.insets(storey);
             assert!(
-                bounds.max.z <= 0 || bounds.min.z >= building.depth(),
+                bounds.max.z <= front || bounds.min.z >= building.depth() - back,
                 "{kind:?}: {solid:?} is in the house"
             );
             let near = building.index.touching(&bounds).into_iter();

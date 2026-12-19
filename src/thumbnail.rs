@@ -83,10 +83,15 @@ fn pixel(building: &Building, x: i32, y: i32) -> [u8; 4] {
 pub fn look(building: &Building, dir: Dir, [u, v]: [i32; 2]) -> Option<([u8; 3], &Solid)> {
     let axis = dir.axis();
     let size = IVec3::new(building.length(), building.crown(), building.depth());
+    // As far again as storeys step back on that side.
+    let is_far = usize::from(dir.positive());
+    let steps = building.design.steps().into_iter();
+    let inset = steps.map(|(_, insets)| insets[is_far]).max().unwrap_or(0);
+    let inset = if axis == 2 { inset } else { 0 };
     let [near, far] = if axis != 1 && v >= building.top() {
         [DEPTH[0], size[axis] / 2]
     } else {
-        DEPTH
+        [DEPTH[0], DEPTH[1] + inset]
     };
     let mut ray = IBox::new([0, 1], [0, 1], [0, 1]);
     [ray.min[axis], ray.max[axis]] = if dir.positive() {
