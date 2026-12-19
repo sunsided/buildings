@@ -20,6 +20,7 @@ use crate::spec::{Kind, Look};
 use crate::units::{Dir, float, metres};
 use crate::walk::Walker;
 
+mod aerials;
 mod glow;
 mod ground;
 mod hidden;
@@ -138,6 +139,8 @@ pub(super) struct Stage {
     site: [f32; 4],
     /// Street lanterns in front of the building on display.
     lanterns: Lanterns,
+    /// The aerials of the building on display, if it has any, and what all aerials are drawn with.
+    aerials: (Option<MeshId>, MaterialId),
     /// House numbers beside its street doors.
     plates: Plates,
     /// Dust in rooms, and insects around the lanterns.
@@ -170,6 +173,7 @@ impl Stage {
             ground: ground::mesh(gfx, building),
             site: site(building),
             lanterns: Lanterns::new(gfx, building),
+            aerials: (aerials::mesh(gfx, building), aerials::material(gfx)),
             plates: Plates::new(gfx, building),
             specks: Specks::new(gfx),
             sky: sky_mesh(gfx),
@@ -421,6 +425,10 @@ impl Stage {
         self.ground = ground::mesh(gfx, building);
         self.site = site(building);
         self.lanterns.move_to(building);
+        if let Some(mesh) = self.aerials.0.take() {
+            gfx.remove_mesh(mesh);
+        }
+        self.aerials.0 = aerials::mesh(gfx, building);
         self.plates.replace(plates::of(building));
     }
 
@@ -464,14 +472,15 @@ impl Stage {
     }
 
     /// Draw everything in view. The land fades completely within `horizon` metres. The sun or
-    /// moon is `toward` there. A pixel of the picture takes `block` of the canvas each way.
+    /// moon is `toward` there. A pixel of the picture takes `block` of the canvas each way, and is
+    /// `pixel` metres wide a metre away.
     pub fn draw(
         &self,
         painter: &mut Painter<'_>,
         camera: &Camera3D,
         horizon: f32,
         toward: Vec3,
-        block: u16,
+        (block, pixel): (u16, f32),
     ) {
         let eye = camera.eye;
         let frustum = Frustum::new(Mat4::from_cols_array_2d(&camera.view_proj()));
@@ -492,7 +501,8 @@ impl Stage {
         let place = MeshInstance::new(transform::identity(), [adapted, 1.0, house, 1.0]);
         if let Some(town) = &self.town {
             let view = (eye.into(), &frustum);
-            town.draw(painter, view, toward, (has_rooms, adapted));
+            let aerial = (self.aerials.1, pixel);
+            town.draw(painter, view, toward, (has_rooms, adapted), aerial);
             let horizon = horizon.min(VIEW);
             town.draw_land(painter, view, (materials.ground, horizon), adapted);
         }
@@ -514,6 +524,9 @@ impl Stage {
             }
         }
 
+        if let Some(mesh) = self.aerials.0.filter(|_| has_rooms) {
+            aerials::draw(painter, (mesh, self.aerials.1), Mat4::IDENTITY, pixel);
+        }
         self.lanterns.draw(painter);
         self.plates.draw(painter);
         self.specks.draw_halos(painter, self.lanterns.all_lamps());

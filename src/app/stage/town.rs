@@ -24,7 +24,9 @@ use glam::{Mat4, Vec2, Vec3};
 use super::hidden::{self, Bounds, Outline};
 use super::materials::Parts;
 use super::plates::{self, Plate};
-use super::{Frustum, Geometry, glow, ground, lanterns, number_for_lamps, site, upload_mesh};
+use super::{
+    Frustum, Geometry, aerials, glow, ground, lanterns, number_for_lamps, site, upload_mesh,
+};
 use crate::app::worker::Worker;
 use crate::building::Building;
 use crate::catalog::Design;
@@ -86,6 +88,8 @@ struct Model {
     outlines: Vec<Outline>,
     /// Its land, and what the ground shader needs to know about it.
     land: (MeshId, [f32; 4]),
+    /// Its aerials, drawn at least a pixel wide; `None` if it has none.
+    aerials: Option<MeshId>,
     /// Its house numbers, not turned.
     plates: Vec<Plate>,
     /// What each of its blocks is made of nearby, once that has been made.
@@ -448,6 +452,7 @@ impl Town {
             bounds: hidden::around_all(&outlines),
             outlines,
             land: (ground::lot(gfx, &building), site(&building)),
+            aerials: aerials::mesh(gfx, &building),
             plates: plates::of(&building),
             copies: None,
             building,
@@ -561,7 +566,8 @@ impl Town {
 
     /// Draw all houses in view or whose shadow may be, with the sun or moon `toward` there. Without the
     /// home if it `has_rooms`. `adapted` is how used to the light indoors the
-    /// eye is.
+    /// eye is. Aerials are drawn with `aerial`, and a pixel of the picture is so many metres wide a
+    /// metre away.
     ///
     /// shortcut: hands every copy to the painter each frame; keep them on the GPU once the number of
     /// near houses grows.
@@ -571,6 +577,7 @@ impl Town {
         (eye, frustum): (Vec3, &Frustum),
         toward: Vec3,
         (has_rooms, adapted): (bool, f32),
+        (aerial, pixel): (MaterialId, f32),
     ) {
         let houses: Vec<_> = self.standing(eye, has_rooms).collect();
         let bodies = bodies(&houses, eye);
@@ -584,6 +591,9 @@ impl Town {
                 continue;
             }
 
+            if let Some(mesh) = house.model.aerials.filter(|_| is_house_seen) {
+                aerials::draw(painter, (mesh, aerial), house.place, pixel);
+            }
             let number = number_for_lamps(self.number(house.address));
             // shortcut: draws hidden blocks of houses further away, as boxes; ask for each of them once
             // boxes cost more than the 35 µs per frame that this takes between Twin Towers.
@@ -708,8 +718,11 @@ impl Town {
 
     /// Remove everything from the GPU.
     pub fn clear(self, gfx: &mut Graphics) {
-        let (boxes, lands): (Vec<_>, Vec<_>) =
-            self.models.into_values().map(|m| (m.far, m.land.0)).unzip();
+        let (boxes, meshes): (Vec<_>, Vec<_>) = self
+            .models
+            .into_values()
+            .map(|m| (m.far, [Some(m.land.0), m.aerials]))
+            .unzip();
         for part in self.parts.into_iter().chain(boxes.into_iter().flatten()) {
             for mesh in [part.solid, part.open, part.glazing].into_iter().flatten() {
                 gfx.remove_mesh(mesh);
@@ -717,7 +730,8 @@ impl Town {
 
             gfx.remove_texture(part.texture);
         }
-        for mesh in lands.into_iter().chain([self.streets, self.lane]) {
+        let meshes = meshes.into_iter().flatten().flatten();
+        for mesh in meshes.chain([self.streets, self.lane]) {
             gfx.remove_mesh(mesh);
         }
         for block in self.blocks.into_values() {

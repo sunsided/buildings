@@ -75,6 +75,18 @@ struct Canvas {
 }
 
 impl Canvas {
+    /// How wide a pixel of the picture is a metre away, in metres, with a camera that sees `fov_y`
+    /// radians from top to bottom.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a picture is far less than 2^24 pixels high"
+    )]
+    fn pixel(self, fov_y: f32) -> f32 {
+        let (_, height) = picture(self.width, self.height, self.coarse);
+
+        2.0 * (fov_y / 2.0).tan() / height.max(1) as f32
+    }
+
     /// How many pixels of the canvas a large one of the coarse picture takes each way; 1 for a fine
     /// picture.
     fn block(self) -> u16 {
@@ -227,8 +239,10 @@ impl Game for App {
         let camera = ctx.gfx.camera3d;
         let mut painter = frame.painter(&mut ctx.gfx);
         painter.clear(weather.haze());
+        let pixel = self.canvas.map_or(0.0, |canvas| canvas.pixel(camera.fov_y));
+        let view = (block, pixel);
         self.stage
-            .draw(&mut painter, &camera, weather.horizon(), toward, block);
+            .draw(&mut painter, &camera, weather.horizon(), toward, view);
         if self.canvas.is_some_and(Canvas::is_steady) {
             drop(painter);
             frame.custom(&mut ctx.gfx, |pass| self.steady.draw(pass));

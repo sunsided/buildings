@@ -97,6 +97,9 @@ pub struct Building {
     pub solids: Vec<Solid>,
     /// Surfaces that are no sides of boxes.
     pub sheets: Vec<Sheet>,
+    /// The masts and crossbars of the aerials on the roof, which are also among [`Self::solids`]. Far
+    /// away they are drawn again, at least a pixel wide.
+    pub aerials: Vec<IBox>,
     /// Finds solids by place.
     pub index: Index,
     /// Places the building in the world.
@@ -155,6 +158,7 @@ impl Building {
             passages: parts.passages,
             solids: parts.solids,
             sheets: parts.sheets,
+            aerials: parts.aerials,
             bend,
             wings,
             stairwells_before: 0,
@@ -361,6 +365,8 @@ pub struct Parts {
     pub solids: Vec<Solid>,
     /// See [`Building::sheets`].
     pub sheets: Vec<Sheet>,
+    /// See [`Building::aerials`].
+    pub aerials: Vec<IBox>,
     /// The other blocks of the same house.
     pub neighbours: Vec<Neighbour>,
 }
@@ -388,6 +394,7 @@ impl Parts {
             passages: Vec::new(),
             solids: Vec::new(),
             sheets: Vec::new(),
+            aerials: Vec::new(),
             neighbours: Vec::new(),
         }
     }
