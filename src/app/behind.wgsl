@@ -16,10 +16,11 @@ struct RoomBox {
     variant: i32,
 };
 
-// Byte `k` of the table.
+// Byte `k` of the table. Kept within the texture, so a wrong number gives a wrong room, not an
+// indeterminate texel.
 fn room_byte(k: i32) -> f32 {
     let size = vec2<i32>(textureDimensions(mesh_texture));
-    let at = vec2<i32>(k % size.x, size.y - ROOM_ROWS - 1 - k / size.x);
+    let at = clamp(vec2<i32>(k % size.x, size.y - ROOM_ROWS - 1 - k / size.x), vec2<i32>(0), size - 1);
     return floor(textureLoad(mesh_texture, at, 0).a * 255.0 + 0.5);
 }
 
