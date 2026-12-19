@@ -25,7 +25,7 @@ There are 26 types so far:
 | Asia | Danchi (Japan), Type 2 of 1955 and a tongzilou (Beijing), a dormitory in Changsha, HDB slab (Singapore), Ugsarmal (Ulaanbaatar), Khu tap the (Hanoi), Mark I and Twin Tower (Hong Kong) |
 | The West | the terraced house over the motorway on Schlangenbader Straße (West Berlin) |
 
-Every building comes new, worn or grimy, and in one of three finishes: painted pixels, detailed surfaces computed per pixel, and voxels, which are an experiment. Unless it is new, tenants have left their mark on it: some glazed their balconies, and those of the HDB slab hang out laundry on bamboo poles and have air conditioners. In Hanoi, they have put cages around their windows and balconies, and in the tongzilou, their stoves and cupboards stand in the corridor. The flats are empty, but at night someone has left a few lamps and televisions on. Every street door has a plate with the house number, lit from inside at night.
+Every building comes new, worn or grimy, and in one of three finishes: painted pixels, detailed surfaces computed per pixel, and voxels, which are an experiment. Unless it is new, tenants have left their mark on it: some glazed their balconies, and those of the HDB slab hang out laundry on bamboo poles and have air conditioners. In Hanoi, they have put cages around their windows and balconies, and in the tongzilou, their stoves and cupboards stand in the corridor. The flats are empty, but at night someone has left a few lamps and televisions on. At night a lamp burns over every street door, and lamps hang on the landings, in the corridors and under the galleries; a few of them are dead or failing. How a house tells its number depends on where it stands: Soviet ones have lit boxes with the street and number at their corners and a plate with the flats over each door, German ones a lit house number and a panel of bells beside it, and in Asia the number of the block is painted on its end walls, or lit in Singapore.
 
 ## How true is it?
 
@@ -92,8 +92,8 @@ cargo run --release -- type=wbs70 seed=114 time=night look=detailed
 - Screen readers cannot read the panel in the browser, as it is painted into a canvas. The options [above](#start-options) work there, too.
 - A computer that is too slow for it draws the large pixels of the painted finish from fewer places each, and at worst from one. Distant railings and window bars flicker then while you walk.
 - At night, in browsers without WebGPU, only the six nearest street lanterns light up walls, and none casts shadows; on the ground all of them do. Elsewhere the four nearest cast shadows, and the light of all others goes through houses.
-- Lit windows and stairwells give no real light: a lamp lights its own room evenly, but nothing beyond the open door or in front of the house.
-- Televisions flicker softly, and a few house numbers have a failing tube. They hold steady if the system asks for reduced motion, but only in the browser.
+- Lit windows and stairwells give no real light: a lamp lights its own room evenly, but nothing beyond the open door or in front of the house. The lamps over doors and under galleries only glow and light nothing at all.
+- Televisions flicker softly, and a few house numbers and hallway lamps have a failing tube. They hold steady if the system asks for reduced motion, but only in the browser.
 
 Plans for these and for more types are in the [issues](https://github.com/sunsided/buildings/issues).
 

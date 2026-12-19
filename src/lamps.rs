@@ -26,8 +26,16 @@ pub const STAIRS: u8 = 200;
 /// comes on top. `lamps.wgsl` has the same number.
 pub const QUIET: i32 = 8192;
 
-/// Stairwells with different numbers. The far picture of a house needs 255 for what is no window.
-const STAIRWELLS: i32 = 55;
+/// The lowest number of the lamps of corridors, which are lit all night; below are those of stairwells.
+/// `lamps.wgsl` has the same number.
+pub const CORRIDORS: u8 = 240;
+
+/// Stairwells with different numbers.
+const STAIRWELLS: i32 = (CORRIDORS - STAIRS) as i32;
+
+/// Corridors with different numbers, one per storey. The far picture of a house needs 255 for what is no
+/// window.
+const CORRIDOR_STOREYS: i32 = 255 - CORRIDORS as i32;
 
 /// The number of the lamp in the room with that index in [`Building::rooms`]. Where people may have a
 /// television it is odd.
@@ -43,8 +51,8 @@ pub fn in_room(building: &Building, room: u32) -> u8 {
         RoomKind::Stair | RoomKind::Lift | RoomKind::Landing => {
             in_stairwell(building.stairwells_before + section)
         }
-        // The same from end to end, and not that of a stairwell: those are counted from the other side.
-        RoomKind::Corridor => in_stairwell(-1 - storey.unwrap_or(0)),
+        // The same from end to end, and not that of a stairwell.
+        RoomKind::Corridor => in_corridor(storey.unwrap_or(0)),
         RoomKind::Tower | RoomKind::Passage | RoomKind::Undercroft => NONE,
         _ => {
             let own = noise::mix(noise::mix(building.spec.seed, 80), room);
@@ -59,6 +67,11 @@ pub fn in_room(building: &Building, room: u32) -> u8 {
 /// [`STAIRWELLS`] they start over.
 fn in_stairwell(section: i32) -> u8 {
     STAIRS + u8::try_from(section.rem_euclid(STAIRWELLS)).unwrap_or_default()
+}
+
+/// The number of the lamps in the corridors of a storey. After [`CORRIDOR_STOREYS`] they start over.
+fn in_corridor(storey: i32) -> u8 {
+    CORRIDORS + u8::try_from(storey.rem_euclid(CORRIDOR_STOREYS)).unwrap_or_default()
 }
 
 /// The number of the lamp that shines through `solid` at whoever is outside: [`NONE`] unless it has
@@ -250,5 +263,6 @@ mod tests {
         let shader = include_str!("app/lamps.wgsl");
         assert!(shader.contains(&format!("const STAIRS: i32 = {STAIRS};")));
         assert!(shader.contains(&format!("const QUIET: i32 = {QUIET};")));
+        assert!(shader.contains(&format!("const CORRIDORS: i32 = {CORRIDORS};")));
     }
 }

@@ -84,6 +84,13 @@ pub(super) const PLATE: &str = concat!(
     include_str!("../plate.wgsl")
 );
 
+/// Lamps and signs on houses, see `fittings.rs`.
+pub(super) const FITTING: &str = concat!(
+    include_str!("../lamps.wgsl"),
+    include_str!("../pattern.wgsl"),
+    include_str!("../fitting.wgsl")
+);
+
 /// Dust in rooms.
 pub(super) const DUST: &str = concat!(
     include_str!("../night.wgsl"),
@@ -310,6 +317,7 @@ mod tests {
         ];
         let textured = [
             ("far", FAR),
+            ("fitting", FITTING),
             ("pixels solid", PIXELS.solid),
             ("pixels open", PIXELS.open),
             ("pixels ground", PIXELS.ground),
