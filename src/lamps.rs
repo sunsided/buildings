@@ -240,9 +240,9 @@ mod tests {
             }
         }
 
-        // The largest ones have none, and neither has the Mark I block, where each room has a door beside
-        // its window that the same lamp shines through.
-        assert!(found >= 5 * (Kind::ALL.len() - 4), "{found}");
+        // The largest ones have none, the house over the motorway among them, and neither has the Mark I
+        // block, where each room has a door beside its window that the same lamp shines through.
+        assert!(found >= 5 * (Kind::ALL.len() - 5), "{found}");
     }
 
     #[test]

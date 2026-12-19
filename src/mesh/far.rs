@@ -419,8 +419,10 @@ mod tests {
 
     #[test]
     fn it_covers_the_building() {
-        // Of the slab also one without pillars.
-        let seeds = Kind::ALL.map(|kind| (kind, 17)).into_iter();
+        // Of the slab also one without pillars. A plain box cannot show the steps of the house over the
+        // motorway, which is not in the city.
+        let kinds = Kind::ALL.into_iter().filter(|k| *k != Kind::Schlangenbader);
+        let seeds = kinds.map(|kind| (kind, 17));
         let houses = seeds.chain([(Kind::HdbSlab, 3)]);
         let houses: Vec<_> = houses
             .map(|(kind, seed)| Building::generate(Spec::usual(kind, seed)))

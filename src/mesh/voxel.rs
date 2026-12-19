@@ -40,7 +40,7 @@ struct Grid<'a> {
     /// The room around each stored voxel.
     rooms: Vec<u32>,
     /// See [`hollow`].
-    hollow: IBox,
+    hollow: Vec<IBox>,
 }
 
 impl<'a> Grid<'a> {
@@ -111,7 +111,8 @@ impl<'a> Grid<'a> {
     fn is_hollow(&self, p: IVec3) -> bool {
         let mut passages = self.building.passages.iter();
 
-        self.hollow.contains(p) && !passages.any(|passage| passage.contains(p))
+        self.hollow.iter().any(|hollow| hollow.contains(p))
+            && !passages.any(|passage| passage.contains(p))
     }
 
     /// How light passes a solid.

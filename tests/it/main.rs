@@ -8,6 +8,7 @@ mod layout;
 mod pinned;
 mod shared;
 mod surface;
+mod terraces;
 mod walking;
 mod wings;
 

@@ -34,7 +34,7 @@ fn clear(parts: &Parts, section: i32) -> [i32; 2] {
 pub(super) fn build(parts: &mut Parts, section: i32) {
     let out = parts.design.stair_bay;
     let [from, to] = clear(parts, section);
-    let windows: Vec<Rect> = facade::holes(parts, false, [from, to]);
+    let windows: Vec<Rect> = facade::holes(parts, false, [from, to], 0);
     let base = parts.design.plinth - 2;
     let top = parts.floor(parts.design.storeys);
     for (material, y) in [

@@ -50,6 +50,9 @@ pub enum RoomKind {
     Washroom,
     /// Cubicles with toilets for a whole storey.
     Toilets,
+    /// A road through the lowest storeys along the whole house, open at both ends. Where it is drawn on
+    /// storeys above each other, it is as high as all of them.
+    Tunnel,
 }
 
 impl RoomKind {
@@ -79,6 +82,7 @@ impl RoomKind {
                 | Self::Tower
                 | Self::Undercroft
                 | Self::Landing
+                | Self::Tunnel
         )
     }
 }
@@ -175,7 +179,9 @@ impl SectionPlan {
     fn goes_on(&self, row: &str) -> bool {
         let kinds = [row.chars().next(), row.chars().last()].map(|key| key.map(|k| self.room(k).1));
 
-        kinds == [Some(RoomKind::Undercroft); 2] || kinds == [Some(RoomKind::Corridor); 2]
+        [RoomKind::Undercroft, RoomKind::Corridor, RoomKind::Tunnel]
+            .into_iter()
+            .any(|kind| kinds == [Some(kind); 2])
     }
 
     /// The grid lines before, between and after `widths`.
@@ -245,6 +251,28 @@ impl Layout {
             ends: ends(plan),
             areas: areas(plan),
         }
+    }
+
+    /// The same, `depth` units further from the entrance side: that of a storey whose facades are set
+    /// back.
+    #[must_use]
+    pub fn shifted(mut self, depth: i32) -> Self {
+        for wall in &mut self.partitions {
+            if wall.across {
+                wall.span = wall.span.map(|z| z + depth);
+                wall.door = wall.door.map(|door| door.map(|z| z + depth));
+            } else {
+                wall.line += depth;
+            }
+        }
+        for end in &mut self.ends {
+            end.run = end.run.map(|z| z + depth);
+        }
+        for (_, _, z) in &mut self.areas {
+            *z = z.map(|z| z + depth);
+        }
+
+        self
     }
 }
 

@@ -11,7 +11,7 @@ use crate::spec::Wear;
 use crate::units::IBox;
 
 /// Height of balcony fronts, in units.
-const PARAPET: i32 = 16;
+pub(super) const PARAPET: i32 = 16;
 /// Height of the panes tenants put on top of them, in units.
 const PANES: i32 = 20;
 /// Thickness of the walls beside a loggia and of the parapet of a gallery, in units.
@@ -21,7 +21,7 @@ pub(crate) const SIDE: i32 = 2;
 pub(super) fn add(parts: &mut Parts, far: bool, x: [i32; 2], storey: i32, seed: u32) {
     let floor = parts.floor(storey);
     let depth = parts.design.balcony_depth;
-    let slab = parts.outside(far, x, [floor - 2, floor], [0, depth]);
+    let slab = parts.outside_of(storey, far, x, [floor - 2, floor], [0, depth]);
     parts.add(Material::Concrete, slab, seed);
 
     let is_glazed =
@@ -33,7 +33,7 @@ pub(super) fn add(parts: &mut Parts, far: bool, x: [i32; 2], storey: i32, seed: 
     };
     match parts.design.balcony {
         Balcony::Open | Balcony::Shared(_) => {
-            add_open(parts, (far, x, floor), (material, is_glazed), seed);
+            add_open(parts, (far, x, storey), (material, is_glazed), seed);
         }
         Balcony::Loggia => add_loggia(parts, (far, x, storey), (material, is_glazed), seed),
     }
@@ -52,7 +52,7 @@ pub(super) fn add_shared(
     let start = parts.section_start(section);
     let [floor, next] = [0, 1].map(|s| parts.floor(storey + s));
     let mut x = [start + front.run[0] - INNER, start + front.run[1]];
-    let slab = parts.outside(front.far, x, [floor - 2, floor], [0, depth]);
+    let slab = parts.outside_of(storey, front.far, x, [floor - 2, floor], [0, depth]);
     parts.add(Material::Concrete, slab, 0);
 
     let flat = |front: &Front| parts.design.section.room(front.key).0;
@@ -75,19 +75,31 @@ pub(super) fn add_shared(
     }
 
     for x in partitions {
-        let wall = parts.outside(front.far, x, [floor, next - 2], [0, depth]);
+        let wall = parts.outside_of(storey, front.far, x, [floor, next - 2], [0, depth]);
         parts.add(Material::Concrete, wall, 0);
     }
-    let railing = parts.outside(front.far, x, [floor, floor + PARAPET], [depth - 1, depth]);
+    let railing = parts.outside_of(
+        storey,
+        front.far,
+        x,
+        [floor, floor + PARAPET],
+        [depth - 1, depth],
+    );
     parts.add(material, railing, 0);
 
     if add_ons::has_cages(parts, front, (section, storey)) {
         let top = next - 2;
-        let bars = parts.outside(front.far, x, [floor + PARAPET, top], [depth - 1, depth]);
+        let bars = parts.outside_of(
+            storey,
+            front.far,
+            x,
+            [floor + PARAPET, top],
+            [depth - 1, depth],
+        );
         parts.add(Material::Bars, bars, 0);
         // There is no balcony above the last one.
         if storey + 1 == parts.design.storeys {
-            let cover = parts.outside(front.far, x, [top - 1, top], [0, depth - 1]);
+            let cover = parts.outside_of(storey, front.far, x, [top - 1, top], [0, depth - 1]);
             parts.add(Material::Bars, cover, 0);
         }
     }
@@ -96,16 +108,17 @@ pub(super) fn add_shared(
 /// Front and sides of a balcony that hangs free, and the box tenants made of it if it is glazed.
 fn add_open(
     parts: &mut Parts,
-    (far, x, floor): (bool, [i32; 2], i32),
+    (far, x, storey): (bool, [i32; 2], i32),
     (material, is_glazed): (Material, bool),
     seed: u32,
 ) {
+    let floor = parts.floor(storey);
     let depth = parts.design.balcony_depth;
     let y = [floor, floor + PARAPET];
-    let front = parts.outside(far, x, y, [depth - 1, depth]);
+    let front = parts.outside_of(storey, far, x, y, [depth - 1, depth]);
     parts.add(material, front, seed);
     for side in [[x[0], x[0] + 1], [x[1] - 1, x[1]]] {
-        let bounds = parts.outside(far, side, y, [0, depth - 1]);
+        let bounds = parts.outside_of(storey, far, side, y, [0, depth - 1]);
         parts.add(material, bounds, seed);
     }
 
@@ -115,12 +128,12 @@ fn add_open(
 
     let y = [y[1], y[1] + PANES];
     for side in [[x[0], x[0] + 1], [x[1] - 1, x[1]]] {
-        let bounds = parts.outside(far, side, y, [0, depth - 1]);
+        let bounds = parts.outside_of(storey, far, side, y, [0, depth - 1]);
         parts.add(material, bounds, seed);
     }
-    let panes = parts.outside(far, x, y, [depth - 1, depth]);
+    let panes = parts.outside_of(storey, far, x, y, [depth - 1, depth]);
     parts.add(Material::Window, panes, seed);
-    let cover = parts.outside(far, x, [y[1], y[1] + 1], [0, depth]);
+    let cover = parts.outside_of(storey, far, x, [y[1], y[1] + 1], [0, depth]);
     parts.add(Material::Metal, cover, seed);
 }
 
@@ -135,20 +148,20 @@ fn add_loggia(
     let [floor, next] = [0, 1].map(|s| parts.floor(storey + s));
     let foot = if storey == 0 { 0 } else { floor };
     for side in [[x[0], x[0] + SIDE], [x[1] - SIDE, x[1]]] {
-        let wall = parts.outside(far, side, [foot, next - 2], [0, depth]);
+        let wall = parts.outside_of(storey, far, side, [foot, next - 2], [0, depth]);
         parts.add(Material::Concrete, wall, 0);
     }
     if storey + 1 == parts.design.storeys {
-        let cover = parts.outside(far, x, [next - 2, next], [0, depth]);
+        let cover = parts.outside_of(storey, far, x, [next - 2, next], [0, depth]);
         parts.add(Material::Concrete, cover, 0);
     }
 
     let between = [x[0] + SIDE, x[1] - SIDE];
     let front = [depth - 1, depth];
-    let parapet = parts.outside(far, between, [floor, floor + PARAPET], front);
+    let parapet = parts.outside_of(storey, far, between, [floor, floor + PARAPET], front);
     parts.add(material, parapet, seed);
     if is_glazed {
-        let panes = parts.outside(far, between, [floor + PARAPET, next - 2], front);
+        let panes = parts.outside_of(storey, far, between, [floor + PARAPET, next - 2], front);
         parts.add(Material::Window, panes, seed);
     }
 }

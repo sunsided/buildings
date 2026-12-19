@@ -3,7 +3,7 @@
 use crate::building::{Door, Opening, OpeningKind, Parts};
 use crate::catalog::{Balcony, Cladding, Design};
 use crate::noise;
-use crate::plan::{DOOR_HEIGHT, DOOR_WIDTH, Front, OUTER, RoomKind};
+use crate::plan::{DOOR_HEIGHT, DOOR_WIDTH, Front, INNER, OUTER, RoomKind};
 use crate::solids::{Material, add_ons, balcony, bay, porch, stairs, stone, trim};
 use crate::units::{IBox, Rect};
 
@@ -21,18 +21,7 @@ pub fn build(parts: &mut Parts) {
     for section in 0..parts.spec.sections {
         add_stair_openings(parts, section);
         add_lift_doors(parts, section);
-        let own_ground = parts.design.has_own_ground(section);
-        for front in parts.layout(section, 1).fronts.clone() {
-            for storey in i32::from(own_ground)..parts.design.storeys {
-                add_room_openings(parts, &front, section, storey);
-            }
-        }
-
-        if own_ground {
-            for front in parts.layout(section, 0).fronts.clone() {
-                add_room_openings(parts, &front, section, 0);
-            }
-        }
+        add_rooms_openings(parts, section);
     }
 
     if !parts.is_closed() {
@@ -61,6 +50,29 @@ pub fn build(parts: &mut Parts) {
     }
     for opening in parts.openings.clone() {
         add_filling(parts, &opening);
+    }
+}
+
+/// The openings of all rooms of a section in both facades: those of the storeys that have the layout of
+/// the section, then those of the ground floor if it has its own, then those of the levels.
+fn add_rooms_openings(parts: &mut Parts, section: i32) {
+    let own_ground = parts.design.has_own_ground(section);
+    let levels = parts.design.first_level();
+    for front in parts.layouts[0].fronts.clone() {
+        for storey in i32::from(own_ground)..levels {
+            add_room_openings(parts, &front, section, storey);
+        }
+    }
+
+    if own_ground {
+        for front in parts.layout(section, 0).fronts.clone() {
+            add_room_openings(parts, &front, section, 0);
+        }
+    }
+    for storey in levels..parts.design.storeys {
+        for front in parts.layout(section, storey).fronts.clone() {
+            add_room_openings(parts, &front, section, storey);
+        }
     }
 }
 
@@ -234,7 +246,8 @@ fn has_balcony(design: &Design, key: char, storey: i32) -> bool {
     design.section.balconies.contains(key) && storey >= design.balconies_from
 }
 
-/// The openings of one room on one facade, with its balcony if it has one.
+/// The openings of one room on one facade, with its balcony if it has one. Where the storey steps back,
+/// those rooms that would have a balcony have a door to the terrace instead.
 fn add_room_openings(parts: &mut Parts, front: &Front, section: i32, storey: i32) {
     let (_, kind) = parts.design.section.room(front.key);
     let free = free_part(parts, front, section, storey);
@@ -243,7 +256,10 @@ fn add_room_openings(parts: &mut Parts, front: &Front, section: i32, storey: i32
     };
     let start = parts.section_start(section);
     let is_gallery = parts.design.gallery.is_some() && !front.far;
-    let has_balcony = !is_gallery && has_balcony(&parts.design, front.key, storey);
+    let has_terrace = parts.design.has_terrace(storey, front.far)
+        && parts.design.section.balconies.contains(front.key);
+    let has_balcony = !is_gallery && !has_terrace && has_balcony(&parts.design, front.key, storey);
+    let out = -parts.design.insets(storey)[usize::from(front.far)];
     let mut run = front.run;
     if has_balcony {
         run = above_ground(parts, front, section);
@@ -262,7 +278,7 @@ fn add_room_openings(parts: &mut Parts, front: &Front, section: i32, storey: i32
     }
 
     let seed = parts.seed(u32::from(front.key), section, storey);
-    let door = if has_balcony { BALCONY_DOOR } else { 0 };
+    let door = door_width(has_terrace, has_balcony);
     let width = window_width(kind).min(run[1] - run[0] - 6 - door);
     let x0 = run[0] + (run[1] - run[0] - width - door) / 4 * 2;
     // Mirrored flats have mirrored balconies.
@@ -276,31 +292,89 @@ fn add_room_openings(parts: &mut Parts, front: &Front, section: i32, storey: i32
         far: front.far,
         x: [window, window + width],
         y: [floor + parts.design.sill, floor + parts.design.head],
-        out: 0,
+        out,
         seed,
     });
-    if has_balcony {
+    if has_terrace {
         let x = if door_first { x0 } else { x0 + width };
-        parts.openings.push(Opening {
-            kind: OpeningKind::BalconyDoor,
-            end: false,
-            far: front.far,
-            x: [x, x + door],
-            y: [floor + 2, floor + parts.design.head],
-            out: 0,
-            seed,
-        });
-        if let Balcony::Shared(material) = parts.design.balcony {
-            balcony::add_shared(parts, front, (section, storey), material);
-            return;
-        }
-
+        add_terrace_door(parts, front, (section, storey), [x, x + door]);
+    } else if has_balcony {
+        let x = if door_first { x0 } else { x0 + width };
         let reach = [x0 - 4, x0 + width + door + 4];
-        balcony::add(parts, front.far, reach, storey, seed);
-    } else if !is_gallery {
+        add_balcony(
+            parts,
+            front,
+            (section, storey),
+            ([x, x + door], reach),
+            seed,
+        );
+    } else if !is_gallery && !parts.design.has_terrace(storey, front.far) {
         let window = [window, window + width];
         add_ons::add(parts, front, (section, storey), (window, seed));
     }
+}
+
+/// The width of the door beside a window, to a terrace or a balcony; 0 if there is none.
+const fn door_width(has_terrace: bool, has_balcony: bool) -> i32 {
+    if has_terrace {
+        DOOR_WIDTH
+    } else if has_balcony {
+        BALCONY_DOOR
+    } else {
+        0
+    }
+}
+
+/// The door at `x` from the room at `front` to its balcony, and the balcony, which reaches over `reach`.
+fn add_balcony(
+    parts: &mut Parts,
+    front: &Front,
+    (section, storey): (i32, i32),
+    (x, reach): ([i32; 2], [i32; 2]),
+    seed: u32,
+) {
+    let floor = parts.floor(storey);
+    parts.openings.push(Opening {
+        kind: OpeningKind::BalconyDoor,
+        end: false,
+        far: front.far,
+        x,
+        y: [floor + 2, floor + parts.design.head],
+        out: -parts.design.insets(storey)[usize::from(front.far)],
+        seed,
+    });
+    if let Balcony::Shared(material) = parts.design.balcony {
+        balcony::add_shared(parts, front, (section, storey), material);
+        return;
+    }
+
+    balcony::add(parts, front.far, reach, storey, seed);
+}
+
+/// The door at `x` from the room at `front` to the terrace before it, standing open inside.
+fn add_terrace_door(parts: &mut Parts, front: &Front, (section, storey): (i32, i32), x: [i32; 2]) {
+    let floor = parts.floor(storey);
+    let y = [floor, floor + DOOR_HEIGHT];
+    let out = -parts.design.insets(storey)[usize::from(front.far)];
+    parts.openings.push(Opening {
+        kind: OpeningKind::GalleryDoor,
+        end: false,
+        far: front.far,
+        x,
+        y,
+        out,
+        seed: parts.seed(u32::from(front.key), section, storey),
+    });
+
+    let room = parts.room(front.key, section, storey);
+    let wall = parts.outside(front.far, x, y, [out - OUTER, out]);
+    parts.doors.push(Door {
+        rooms: [None, Some(room)],
+        bounds: wall,
+    });
+    let leaf = [out - OUTER - DOOR_WIDTH + 2, out - OUTER];
+    let leaf = parts.outside(front.far, [x[0], x[0] + 1], [y[0], y[1] - 1], leaf);
+    parts.add(Material::Leaf, leaf, 0);
 }
 
 /// The windows in the walls at both ends of the building: those of corridors, and of rooms where the
@@ -349,32 +423,52 @@ const fn window_width(kind: RoomKind) -> i32 {
     }
 }
 
-/// Both facades of a section: plinth and wall, with the openings cut out.
+/// Both facades of a section: plinth and wall, with the openings cut out. Where storeys step back, each
+/// step has a wall of its own, and that below goes on as the parapet of the terrace.
 fn add_walls(parts: &mut Parts, section: i32) {
     let x = [
         parts.section_start(section),
         parts.section_start(section + 1),
     ];
-    let base = parts.design.plinth - 2;
-    let top = wall_top(parts);
+    let steps = parts.design.steps();
     for far in [false, true] {
-        let mut holes = holes(parts, far, x);
-        holes.extend(bay::hole(parts, section).filter(|_| !far));
-        for (material, y) in [
-            (Material::Plinth, [0, base]),
-            (Material::Facade, [base, top]),
-        ] {
-            let wall = Rect {
-                min: [x[0], y[0]],
-                max: [x[1], y[1]],
+        let side = usize::from(far);
+        for (i, &(from, insets)) in steps.iter().enumerate() {
+            let inset = insets[side];
+            let mut holes = holes(parts, far, x, inset);
+            holes.extend(bay::hole(parts, section).filter(|_| !far && inset == 0));
+            let top = match steps.get(i + 1) {
+                Some(&(next, above)) if above[side] > inset => parts.floor(next) + balcony::PARAPET,
+                Some(&(next, _)) => parts.floor(next) - INNER,
+                None => wall_top(parts),
             };
-            for piece in wall.without(&holes) {
-                let [x, y] = [0, 1].map(|axis| [piece.min[axis], piece.max[axis]]);
-                let bounds = parts.outside(far, x, y, [-OUTER, 0]);
-                parts.add(material, bounds, 0);
+            for (material, y) in bands(parts, from, top) {
+                let wall = Rect {
+                    min: [x[0], y[0]],
+                    max: [x[1], y[1]],
+                };
+                for piece in wall.without(&holes) {
+                    let [x, y] = [0, 1].map(|axis| [piece.min[axis], piece.max[axis]]);
+                    let bounds = parts.outside(far, x, y, [-OUTER - inset, -inset]);
+                    parts.add(material, bounds, 0);
+                }
             }
         }
     }
+}
+
+/// What an outer wall is made of between the heights in each band, from the storey `from` up to `top`:
+/// from the ground the plinth, then the wall. A wall of a higher step stands on the slab below it.
+fn bands(parts: &Parts, from: i32, top: i32) -> Vec<(Material, [i32; 2])> {
+    let base = parts.design.plinth - 2;
+    if from > 0 {
+        return vec![(Material::Facade, [parts.floor(from) - INNER, top])];
+    }
+
+    vec![
+        (Material::Plinth, [0, base]),
+        (Material::Facade, [base, top]),
+    ]
 }
 
 /// How high the outer walls go.
@@ -395,10 +489,22 @@ pub(super) fn cut(parts: &Parts, wall: (bool, bool)) -> impl Iterator<Item = Rec
     })
 }
 
-/// The openings and passages in a facade that touch the stretch `x`.
-pub(super) fn holes(parts: &Parts, far: bool, x: [i32; 2]) -> Vec<Rect> {
-    let openings = cut(parts, (false, far));
-    let passages = parts.passages.iter();
+/// The openings and passages in a facade that touch the stretch `x`, in its part that lies `inset` units
+/// further in.
+pub(super) fn holes(parts: &Parts, far: bool, x: [i32; 2], inset: i32) -> Vec<Rect> {
+    let in_wall = move |o: &&Opening| {
+        let is_out = if inset == 0 {
+            o.out >= 0
+        } else {
+            o.out == -inset
+        };
+        (o.end, o.far) == (false, far) && is_out
+    };
+    let openings = parts.openings.iter().filter(in_wall).map(|o| Rect {
+        min: [o.x[0], o.y[0]],
+        max: [o.x[1], o.y[1]],
+    });
+    let passages = parts.passages.iter().filter(move |_| inset == 0);
     let depth = parts.depth();
     let open = passages.filter(move |p| if far { p.max.z == depth } else { p.min.z == 0 });
     let passages = open.map(|p| Rect {
@@ -412,27 +518,41 @@ pub(super) fn holes(parts: &Parts, far: bool, x: [i32; 2]) -> Vec<Rect> {
         .collect()
 }
 
-/// The walls at both ends.
+/// The walls at both ends. Where storeys step back, those below go on as the parapets at the ends of the
+/// terraces.
 fn add_gables(parts: &mut Parts) {
-    let base = parts.design.plinth - 2;
-    let top = wall_top(parts);
-    let z = [OUTER, parts.depth() - OUTER];
+    let depth = parts.depth();
+    let steps = parts.design.steps();
     for far in [false, true] {
         let holes: Vec<Rect> = cut(parts, (true, far))
             .chain(open_ends(parts, far))
             .collect();
-        for (material, y) in [
-            (Material::Plinth, [0, base]),
-            (Material::Facade, [base, top]),
-        ] {
-            let wall = Rect {
-                min: [z[0], y[0]],
-                max: [z[1], y[1]],
+        for (i, &(from, [front, back])) in steps.iter().enumerate() {
+            let z = [front + OUTER, depth - back - OUTER];
+            let mut walls = Vec::new();
+            let top = match steps.get(i + 1) {
+                Some(&(next, [above, behind])) => {
+                    let floor = parts.floor(next);
+                    let parapet = [floor - INNER, floor + balcony::PARAPET];
+                    walls.extend([([z[0], above], parapet), ([depth - behind, z[1]], parapet)]);
+                    floor - INNER
+                }
+                None => wall_top(parts),
             };
-            for piece in wall.without(&holes) {
-                let [z, y] = [0, 1].map(|axis| [piece.min[axis], piece.max[axis]]);
-                let bounds = parts.beyond(far, z, y, [-OUTER, 0]);
-                parts.add(material, bounds, 0);
+            let bands = bands(parts, from, top).into_iter();
+            let walls = bands
+                .map(|(material, y)| (material, z, y))
+                .chain(walls.into_iter().map(|(z, y)| (Material::Facade, z, y)));
+            for (material, z, y) in walls.collect::<Vec<_>>() {
+                let wall = Rect {
+                    min: [z[0], y[0]],
+                    max: [z[1], y[1]],
+                };
+                for piece in wall.without(&holes) {
+                    let [z, y] = [0, 1].map(|axis| [piece.min[axis], piece.max[axis]]);
+                    let bounds = parts.beyond(far, z, y, [-OUTER, 0]);
+                    parts.add(material, bounds, 0);
+                }
             }
         }
     }
