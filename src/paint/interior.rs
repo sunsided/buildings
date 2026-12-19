@@ -25,7 +25,7 @@
 
 use super::palette::{
     self, CHALK, DADO_GREEN, DADOS, ENAMELS, GLAZES, LAMINATES, LINOS, PALES, PAPERS, Ramp,
-    TERRAZZO_GREEN, WALLS, WASH_HANOI, WOOD,
+    TERRAZZO_GREEN, WASH_HANOI, WOOD,
 };
 use crate::building::{Building, Room};
 use crate::noise;
@@ -166,25 +166,6 @@ pub(super) struct Hall {
     pub wash: Ramp,
 }
 
-/// The Khrushchyovka, as it was painted before types had styles of their own. Its pictures are kept,
-/// so it stays as it is.
-const KHRUSHCHYOVKA: Style = Style {
-    dados: &[ENAMELS[0], ENAMELS[1], ENAMELS[2]],
-    wash: CHALK,
-    door: Door::Quilted,
-    rooms: Ground::Parquet,
-    halls: Ground::Linoleum,
-    wet: Ground::Tiles,
-    papers: &WALLS,
-    motifs: &[0, 1, 2],
-    paints: &WALLS,
-    tiles: &WALLS,
-    linos: &[WOOD],
-    lino_motifs: &[0],
-    terrazzos: &[palette::CONCRETE],
-    shares: [100, 0],
-};
-
 /// Other Soviet panel blocks: blue, green, ochre, brown or beige oil paint, and of their flats 45
 /// as built, 30 renovated, 10 renovated anew of late and 15 let go.
 const SOVIET: Style = Style {
@@ -196,7 +177,12 @@ const SOVIET: Style = Style {
     linos: &LINOS,
     lino_motifs: &[0, 1, 2],
     shares: [45, 40],
-    ..KHRUSHCHYOVKA
+    wash: CHALK,
+    door: Door::Quilted,
+    rooms: Ground::Parquet,
+    halls: Ground::Linoleum,
+    wet: Ground::Tiles,
+    terrazzos: &[palette::CONCRETE],
 };
 
 /// The GDR: brown hardboard doors, and as many flats with white woodchip and laminate as as built.
@@ -278,8 +264,8 @@ const HANOI: Style = Style {
 /// How flats and stairwells of `kind` were finished when new.
 pub(super) const fn style(kind: Kind) -> Style {
     match kind {
-        Kind::Khrushchyovka => KHRUSHCHYOVKA,
-        Kind::Kt
+        Kind::Khrushchyovka
+        | Kind::Kt
         | Kind::Khrushchivka
         | Kind::Brezhnevka
         | Kind::P44
@@ -452,16 +438,6 @@ mod tests {
     use super::*;
     use crate::spec::Spec;
 
-    /// The Khrushchyovka keeps what it had before types had styles.
-    #[test]
-    fn the_khrushchyovka_keeps_its_look() {
-        let style = style(Kind::Khrushchyovka);
-        assert_eq!(style.shares, [100, 0]);
-        assert_eq!(style.dados, &ENAMELS[..3]);
-        assert_eq!(style.papers, &WALLS);
-        assert_eq!(style.door, Door::Quilted);
-    }
-
     /// Types of different regions differ, and some have no dado.
     #[test]
     fn regions_differ() {
@@ -499,8 +475,7 @@ mod tests {
         assert!((10..=20).contains(&neglected), "{counts:?}");
     }
 
-    /// Renovated flats have laminate where others have parquet or linoleum, and nothing has
-    /// laminate in the Khrushchyovka.
+    /// Renovated flats have laminate where others have parquet or linoleum.
     #[test]
     fn renovated_flats_have_laminate() {
         let building = Building::generate(Spec::usual(Kind::Wbs70, 5));
@@ -512,12 +487,5 @@ mod tests {
             laminate += usize::from(has);
         }
         assert!(laminate > 0);
-
-        let old = Building::generate(Spec::usual(Kind::Khrushchyovka, 5));
-        assert!(
-            old.rooms
-                .iter()
-                .all(|room| !matches!(floor(&old, room), Floor::Laminate(_)))
-        );
     }
 }
