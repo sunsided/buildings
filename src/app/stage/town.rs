@@ -21,6 +21,7 @@ use std::sync::Arc;
 use game_toolkit::prelude::{Graphics, MaterialId, MeshId, MeshInstance, Painter, TextureId};
 use glam::{Mat4, Vec2, Vec3};
 
+use super::fittings::{self, Made};
 use super::hidden::{self, Bounds, Outline};
 use super::materials::Parts;
 use super::plates::{self, Plate};
@@ -92,6 +93,8 @@ struct Model {
     aerials: Option<MeshId>,
     /// Its house numbers, not turned.
     plates: Vec<Plate>,
+    /// Its lamps and signs outside, not turned; `None` if it has none.
+    fittings: Option<Made>,
     /// What each of its blocks is made of nearby, once that has been made.
     copies: Option<Vec<Vec<Copy>>>,
 }
@@ -454,6 +457,7 @@ impl Town {
             land: (ground::lot(gfx, &building), site(&building)),
             aerials: aerials::mesh(gfx, &building),
             plates: plates::of(&building),
+            fittings: fittings::upload(gfx, &fittings::outside(&building)),
             copies: None,
             building,
         };
@@ -577,7 +581,7 @@ impl Town {
         (eye, frustum): (Vec3, &Frustum),
         toward: Vec3,
         (has_rooms, adapted): (bool, f32),
-        (aerial, pixel): (MaterialId, f32),
+        ((aerial, pixel), fitting): ((MaterialId, f32), MaterialId),
     ) {
         let houses: Vec<_> = self.standing(eye, has_rooms).collect();
         let bodies = bodies(&houses, eye);
@@ -595,6 +599,11 @@ impl Town {
                 aerials::draw(painter, (mesh, aerial), house.place, pixel);
             }
             let number = number_for_lamps(self.number(house.address));
+            let [reach, fading] = PLATES;
+            let near = ((reach - house.distance) / fading).min(1.0);
+            if let Some(made) = house.model.fittings.filter(|_| is_house_seen && near > 0.0) {
+                made.draw(painter, fitting, house.place, [near, number]);
+            }
             // shortcut: draws hidden blocks of houses further away, as boxes; ask for each of them once
             // boxes cost more than the 35 µs per frame that this takes between Twin Towers.
             let is_mixed = house.model.outlines.len() > 1 && house.distance < NEAR;
@@ -721,7 +730,12 @@ impl Town {
         let (boxes, meshes): (Vec<_>, Vec<_>) = self
             .models
             .into_values()
-            .map(|m| (m.far, [Some(m.land.0), m.aerials]))
+            .map(|m| {
+                if let Some(fittings) = m.fittings {
+                    fittings.free(gfx);
+                }
+                (m.far, [Some(m.land.0), m.aerials])
+            })
             .unzip();
         for part in self.parts.into_iter().chain(boxes.into_iter().flatten()) {
             for mesh in [part.solid, part.open, part.glazing].into_iter().flatten() {

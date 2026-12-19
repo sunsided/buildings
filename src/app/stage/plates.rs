@@ -1,4 +1,5 @@
-//! House number plates: boxes of milk glass beside the street doors, lit from inside at night.
+//! House number plates: boxes of milk glass beside the street doors, lit from inside at night. Only German
+//! houses have them; what others have is in `fittings.rs`.
 //!
 //! They hang in front of the facade on their own, so they are the same however the house behind them is
 //! drawn.
@@ -6,8 +7,8 @@
 use game_toolkit::prelude::{Graphics, MaterialId, MeshId, MeshInstance, Painter};
 use glam::{IVec3, Mat4};
 
-use super::lanterns;
 use super::materials::{PLATE, still};
+use super::{fittings, lanterns};
 use crate::building::{Building, OpeningKind};
 use crate::noise;
 use crate::units::float;
@@ -78,8 +79,13 @@ impl Plates {
     }
 }
 
-/// The plates of a single `building`: one beside each street door. All of its blocks have its number.
+/// The plates of a single `building`: one beside each street door where its region has them, see
+/// [`fittings::has_plates`]. All of its blocks have its number.
 pub(super) fn of(building: &Building) -> Vec<Plate> {
+    if !fittings::has_plates(building.spec.kind) {
+        return Vec::new();
+    }
+
     let blocks = building.blocks();
     let number = building.spec.seed % 10_000;
 
@@ -137,8 +143,13 @@ mod tests {
     use crate::units::id;
 
     #[test]
-    fn plates_hang_on_the_wall_of_every_building() {
+    fn plates_hang_on_the_wall_of_every_building_that_has_them() {
         for kind in Kind::ALL {
+            if !fittings::has_plates(kind) {
+                assert!(of(&Building::generate(Spec::usual(kind, 17))).is_empty());
+                continue;
+            }
+
             let building = Building::generate(Spec::usual(kind, 17));
             let blocks: Vec<_> = building.blocks().map(|(_, block)| block).collect();
             let with_stairs = blocks

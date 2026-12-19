@@ -21,6 +21,7 @@ use crate::units::{Dir, float, metres};
 use crate::walk::Walker;
 
 mod aerials;
+mod fittings;
 mod glow;
 mod ground;
 mod hidden;
@@ -30,6 +31,7 @@ mod plates;
 mod specks;
 mod town;
 
+use fittings::Fittings;
 use lanterns::Lanterns;
 use materials::Materials;
 use plates::Plates;
@@ -143,6 +145,8 @@ pub(super) struct Stage {
     aerials: (Option<MeshId>, MaterialId),
     /// House numbers beside its street doors.
     plates: Plates,
+    /// Its lamps and signs.
+    fittings: Fittings,
     /// Dust in rooms, and insects around the lanterns.
     specks: Specks,
     /// A cube to draw the sky on.
@@ -178,6 +182,7 @@ impl Stage {
             lanterns: Lanterns::new(gfx, building),
             aerials: (aerials::mesh(gfx, building), aerials::material(gfx)),
             plates: Plates::new(gfx, building),
+            fittings: Fittings::new(gfx, building),
             specks: Specks::new(gfx),
             sky: sky_mesh(gfx),
             casters: 0,
@@ -451,6 +456,7 @@ impl Stage {
         }
         self.aerials.0 = aerials::mesh(gfx, building);
         self.plates.replace(plates::of(building));
+        self.fittings.replace(gfx, building);
     }
 
     /// In the city, put up the lanterns and house numbers around `eye`.
@@ -524,7 +530,8 @@ impl Stage {
         if let Some(town) = &self.town {
             let view = (eye.into(), &frustum);
             let aerial = (self.aerials.1, pixel);
-            town.draw(painter, view, toward, (has_rooms, adapted), aerial);
+            let drawn_with = (aerial, self.fittings.material());
+            town.draw(painter, view, toward, (has_rooms, adapted), drawn_with);
             let horizon = horizon.min(VIEW);
             town.draw_land(painter, view, (materials.ground, horizon), adapted);
         }
@@ -549,9 +556,7 @@ impl Stage {
         if let Some(mesh) = self.aerials.0.filter(|_| has_rooms) {
             aerials::draw(painter, (mesh, self.aerials.1), Mat4::IDENTITY, pixel);
         }
-        self.lanterns.draw(painter);
-        self.plates.draw(painter);
-        self.specks.draw_halos(painter, self.lanterns.all_lamps());
+        self.draw_lamps(painter, house, has_rooms);
 
         if self.town.is_none() {
             // A touch below the floors at street level, which would flicker with it otherwise.
@@ -568,6 +573,17 @@ impl Stage {
             0.0,
         ]);
         painter.mesh_ex(self.sky, sky, materials.sky);
+    }
+
+    /// Draw the street lanterns, the house numbers and, if `has_rooms`, the fittings of the house with that
+    /// number for lamps.
+    fn draw_lamps(&self, painter: &mut Painter<'_>, house: f32, has_rooms: bool) {
+        self.lanterns.draw(painter);
+        self.plates.draw(painter);
+        if has_rooms {
+            self.fittings.draw(painter, house);
+        }
+        self.specks.draw_halos(painter, self.lanterns.all_lamps());
     }
 
     /// Draw what is so small and quick that the mean of several frames would lose it. A
