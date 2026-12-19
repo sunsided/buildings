@@ -21,7 +21,7 @@ use std::sync::Arc;
 use game_toolkit::prelude::{Graphics, MaterialId, MeshId, MeshInstance, Painter, TextureId};
 use glam::{Mat4, Vec2, Vec3};
 
-use super::fittings::{self, Made};
+use super::fittings::{self, Fitting, Made};
 use super::hidden::{self, Bounds, Outline};
 use super::materials::Parts;
 use super::plates::{self, Plate};
@@ -42,7 +42,7 @@ use crate::units::{float, metres};
 /// How far one can see, in metres: nothing is loaded beyond.
 pub(in crate::app) const VIEW: f32 = 700.0;
 /// Up to this distance from the eye, in metres, the blocks of houses are made of their parts.
-const NEAR: f32 = 90.0;
+const NEAR: f32 = 200.0;
 /// The same for those out of view, which only cast shadows into it.
 const NEAR_UNSEEN: f32 = 30.0;
 /// Over how many metres before [`NEAR`] the parts take the place of the box, pixel by pixel.
@@ -99,8 +99,9 @@ struct Model {
     copies: Option<Vec<Vec<Copy>>>,
 }
 
-/// What comes from the threads for the far houses.
-type MadeFar = (Arc<Building>, Vec<Chunk>);
+/// What comes from the threads for the far houses: the house, its boxes, and its lamps and signs,
+/// which take too long to find out between two frames.
+type MadeFar = (Arc<Building>, Vec<Chunk>, Vec<Fitting>);
 /// What comes from the thread for the near ones: the copies of each block and the parts that are
 /// new.
 type MadeNear = (Spec, Vec<Vec<Copy>>, Vec<Chunk>);
@@ -253,7 +254,8 @@ impl Town {
                 let building = Building::generate(spec);
                 let chunks = building.blocks().map(|(_, block)| far::chunk(block));
                 let chunks = chunks.collect();
-                (Arc::new(building), chunks)
+                let fittings = fittings::outside(&building);
+                (Arc::new(building), chunks, fittings)
             })
         };
 
@@ -445,7 +447,7 @@ impl Town {
     }
 
     /// Put up a new model as a box.
-    fn put_up(&mut self, gfx: &mut Graphics, (building, chunks): MadeFar) {
+    fn put_up(&mut self, gfx: &mut Graphics, (building, chunks, outside): MadeFar) {
         for chunk in &chunks {
             self.count(chunk);
         }
@@ -457,7 +459,7 @@ impl Town {
             land: (ground::lot(gfx, &building), site(&building)),
             aerials: aerials::mesh(gfx, &building),
             plates: plates::of(&building),
-            fittings: fittings::upload(gfx, &fittings::outside(&building)),
+            fittings: fittings::upload(gfx, &outside),
             copies: None,
             building,
         };
@@ -980,14 +982,14 @@ mod tests {
 
     #[test]
     fn each_block_turns_into_parts_on_its_own() {
-        let tower = before(Kind::TwinTower, 60.0);
+        let tower = before(Kind::TwinTower, NEAR - 30.0);
         let shares: Vec<f32> = tower.iter().map(|(_, d)| share(*d, true)).collect();
 
         let count = |is_wanted: fn(f32) -> bool| shares.iter().filter(|s| is_wanted(**s)).count();
         assert!(count(|s| s >= 1.0) > 0, "{shares:?}");
         assert!(count(|s| s <= 0.0) > 0, "{shares:?}");
         let nearest = tower.iter().map(|(_, d)| *d).fold(f32::MAX, f32::min);
-        assert!((nearest - 60.0).abs() < 1e-3, "{nearest}");
+        assert!((nearest - (NEAR - 30.0)).abs() < 1e-3, "{nearest}");
     }
 
     #[test]
@@ -1015,7 +1017,8 @@ mod tests {
 
     #[test]
     fn what_is_out_of_view_turns_into_parts_later() {
-        let shares = |is_seen| [29.0, 31.0, 82.5, 91.0].map(|d| share(d, is_seen));
+        let shares =
+            |is_seen| [29.0, 31.0, NEAR - FADING / 2.0, NEAR + 1.0].map(|d| share(d, is_seen));
 
         assert_eq!(shares(true), [1.0, 1.0, 0.5, 0.0]);
         assert_eq!(shares(false), [1.0, 0.0, 0.0, 0.0]);
