@@ -3,7 +3,7 @@
 
 use game_toolkit::prelude::{
     Color, Graphics, MaterialDesc, MaterialId, MeshId, MeshInstance, MeshVertex, Painter,
-    PointLight,
+    PointLight, PointShadow,
 };
 use glam::{Mat4, Vec3};
 
@@ -27,6 +27,11 @@ const FADING: f32 = 12.0;
 pub(super) const POWER: f32 = 75.0;
 /// How far its light reaches, in metres.
 pub(super) const RANGE: f32 = 19.0;
+/// How many of the nearest lamps cast shadows: all the toolkit allows. Their shadows are drawn once
+/// and kept, so only a lamp that becomes one of them costs a frame some time.
+const SHADOWED: usize = 4;
+/// From how far from the lamp things cast shadows, in metres: beyond its own housing.
+const SHADOW_NEAR: f32 = 0.4;
 
 /// All lanterns around a building.
 pub(super) struct Lanterns {
@@ -84,25 +89,40 @@ impl Lanterns {
     }
 
     /// The light of `all` of them, which fade in like the lanterns, or only of those nearest to `eye`.
-    pub fn lights(&self, eye: Vec3, all: bool) -> Vec<PointLight> {
+    /// With `all`, the [`SHADOWED`] nearest cast shadows, kept while `casters` stays the same.
+    pub fn lights(&self, eye: Vec3, all: bool, casters: u64) -> Vec<PointLight> {
         let lamps = if all {
             self.all_lamps().collect()
         } else {
             self.lamps(eye)
         };
 
-        lamps
-            .into_iter()
-            .map(|(lamp, share)| PointLight {
-                position: lamp.to_array(),
-                color: Color::hex(0xff_b45e),
-                intensity: POWER * share,
-                range: RANGE,
-                shadow: None,
-                cone: None,
-            })
-            .collect()
+        light_of(lamps, eye, all.then_some(casters))
     }
+}
+
+/// The light of `lamps`, each with how bright it is. With `casters`, the [`SHADOWED`] nearest to `eye`
+/// cast shadows that are kept while it stays the same, and come first: only lights among the first few
+/// of the scene can cast shadows.
+fn light_of(lamps: Vec<(Vec3, f32)>, eye: Vec3, casters: Option<u64>) -> Vec<PointLight> {
+    let shadowed = casters.map_or_else(Vec::new, |_| nearest_shadowed(&lamps, eye));
+    let mut lamps: Vec<_> = lamps.into_iter().enumerate().collect();
+    lamps.sort_by_key(|(i, _)| !shadowed.contains(i));
+
+    lamps
+        .into_iter()
+        .map(|(i, (lamp, share))| PointLight {
+            position: lamp.to_array(),
+            color: Color::hex(0xff_b45e),
+            intensity: POWER * share,
+            range: RANGE,
+            shadow: shadowed.contains(&i).then_some(PointShadow {
+                near: SHADOW_NEAR,
+                keep: casters,
+            }),
+            cone: None,
+        })
+        .collect()
 }
 
 /// The [`LIT`] of `lamps` nearest to `eye`, and how bright each is: they fade out before another one
@@ -113,6 +133,20 @@ fn nearest(mut lamps: Vec<Vec3>, eye: Vec3) -> Vec<(Vec3, f32)> {
     let share = |lamp: &Vec3| ((end - lamp.distance(eye)) / FADING).clamp(0.0, 1.0);
 
     lamps.iter().take(LIT).map(|l| (*l, share(l))).collect()
+}
+
+/// The numbers of the [`SHADOWED`] `lamps` nearest to `eye` among those that are drawn at all.
+fn nearest_shadowed(lamps: &[(Vec3, f32)], eye: Vec3) -> Vec<usize> {
+    let mut lit: Vec<_> = (0..lamps.len()).filter(|&i| lamps[i].1 > 0.0).collect();
+    lit.sort_by(|&a, &b| {
+        lamps[a]
+            .0
+            .distance(eye)
+            .total_cmp(&lamps[b].0.distance(eye))
+    });
+    lit.truncate(SHADOWED);
+
+    lit
 }
 
 /// Where the lamp of the lantern at `place` shines from.
@@ -254,5 +288,37 @@ mod tests {
         // Right between two candidates for the last place neither gives light.
         let between = nearest(lamps, Vec3::X * 60.0);
         assert!(between[LIT - 1].1 < 1e-3);
+    }
+
+    /// The nearest lamps that are drawn cast shadows, and come first, where the toolkit looks for them.
+    #[test]
+    fn nearest_lamps_cast_shadows_first() {
+        let mut lamps: Vec<_> = (0..20).map(|i| (Vec3::X * float(i) * 30.0, 1.0)).collect();
+        lamps[19].1 = 0.0;
+        let eye = Vec3::X * 570.0;
+        let lights = light_of(lamps, eye, Some(7));
+        let casting: Vec<_> = lights.iter().take_while(|l| l.shadow.is_some()).collect();
+
+        assert_eq!(casting.len(), SHADOWED);
+        assert_eq!(
+            lights.iter().filter(|l| l.shadow.is_some()).count(),
+            SHADOWED
+        );
+        assert!(
+            casting
+                .iter()
+                .all(|l| l.shadow.is_some_and(|s| s.keep == Some(7)))
+        );
+        // The one at the eye is not drawn, so it casts none.
+        assert!(
+            casting
+                .iter()
+                .all(|l| l.position[0] < 560.0 && l.position[0] > 440.0)
+        );
+        assert!(
+            light_of(vec![(Vec3::ZERO, 1.0)], eye, None)[0]
+                .shadow
+                .is_none()
+        );
     }
 }

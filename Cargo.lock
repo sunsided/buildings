@@ -1307,9 +1307,9 @@ dependencies = [
 
 [[package]]
 name = "game-toolkit"
-version = "0.19.0"
+version = "0.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "459db42760691410095405ab9964405a6718f1bb1e51f5e9ed57adc96700c806"
+checksum = "9c1d58eabd97a3673e2df3effa1ab94e4f0b94351f0881a4757b3bb12e6d16c2"
 dependencies = [
  "anyhow",
  "game-toolkit-assets",
@@ -1322,9 +1322,9 @@ dependencies = [
 
 [[package]]
 name = "game-toolkit-assets"
-version = "0.19.0"
+version = "0.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94dde5fbe9540bce298e3463b936bb1da112e920fd02dc71eece84acf77b756b"
+checksum = "895fc60ea3a781a864c3e4ae78f7123e1ff2074c3589b34b802320630512dcb0"
 dependencies = [
  "anyhow",
  "js-sys",
@@ -1337,9 +1337,9 @@ dependencies = [
 
 [[package]]
 name = "game-toolkit-core"
-version = "0.19.0"
+version = "0.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "082850f31ab8814ade93598051b383d49f64a497d77e5ab11496d675ab2160d4"
+checksum = "d333fe170ad6999dbb89f5a401848f3c18278e51c95521d676dd3258e38886ec"
 dependencies = [
  "anyhow",
  "game-toolkit-assets",
@@ -1358,9 +1358,9 @@ dependencies = [
 
 [[package]]
 name = "game-toolkit-gfx"
-version = "0.19.0"
+version = "0.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ccfc112b0cdd0b0897de2941fab650ef84a92265c3edd9485bccf8a647af96e4"
+checksum = "a4e5d13d4bf97b27a85a1e6474e6b4deda7c8545a746c698ca37f95f39e946bc"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -1377,9 +1377,9 @@ dependencies = [
 
 [[package]]
 name = "game-toolkit-input"
-version = "0.19.0"
+version = "0.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e97e6bc4544165ffec62d7429af54f8882eb96a058ac0d01164310935bea6648"
+checksum = "d826e38baa0aaf65d08cd2ca7170a5b3282be325c2cf0d8047c27b9f992cb10f"
 dependencies = [
  "log",
  "winit",
@@ -1387,9 +1387,9 @@ dependencies = [
 
 [[package]]
 name = "game-toolkit-ui"
-version = "0.19.0"
+version = "0.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3165c026f4e0025bf228f368b6e80c4301b54ab9ca5107d78f21526e1e0c9647"
+checksum = "53a3b92df6b4a0892503964f1ecb262efa57c3c2b86d760f43a751596a9d76fa"
 dependencies = [
  "anyhow",
  "egui",
