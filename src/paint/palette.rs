@@ -248,3 +248,65 @@ pub const TUFF: [Ramp; 3] = [
 
 /// Pink and grey panels of Yerevan.
 pub const YEREVAN: [Ramp; 3] = [WALLS[3], WALLS[0], AGGREGATE[1]];
+
+/// Wallpaper of flats, as sold from the 1960s to the 1980s: warm beige, 1970s orange-brown, olive,
+/// dusty rose, blue. The colours are estimates.
+pub const PAPERS: [Ramp; 5] = [
+    Ramp::new([0x8c_7a62, 0xa8_967a, 0xc2_b093, 0xd6_c6a9, 0xe6_d9bf]),
+    Ramp::new([0x7a_4a26, 0x9a_6230, 0xb8_7c42, 0xcf_9a60, 0xe0_b888]),
+    Ramp::new([0x5f_6338, 0x78_7c48, 0x92_955c, 0xaa_ac78, 0xc2_c398]),
+    Ramp::new([0x8a_5e60, 0xa8_7676, 0xc2_9290, 0xd6_aeaa, 0xe6_c8c2]),
+    Ramp::new([0x4e_6688, 0x66_80a0, 0x82_9cb8, 0xa2_b8cc, 0xc2_d2de]),
+];
+
+/// Pale paint and white woodchip paper: off-white, cream, pale grey, pale blue. Estimates.
+pub const PALES: [Ramp; 4] = [
+    Ramp::new([0xa4_a6a2, 0xc0_c1bb, 0xd7_d6ce, 0xe6_e4db, 0xf1_efe6]),
+    Ramp::new([0xa8_a08c, 0xc4_bca5, 0xda_d2bb, 0xe8_e1cc, 0xf2_ecdb]),
+    Ramp::new([0x96_9a9c, 0xb2_b5b5, 0xc9_cbc9, 0xda_dbd7, 0xe8_e8e3]),
+    Ramp::new([0x92_a0aa, 0xae_bac1, 0xc6_d0d4, 0xd8_e0e1, 0xe7_eceb]),
+];
+
+/// Glazed tiles of bathrooms and kitchens: white, pale blue, pale green, beige. Estimates.
+pub const GLAZES: [Ramp; 4] = [
+    Ramp::new([0x9c_a2a4, 0xba_bfbf, 0xd2_d5d2, 0xe2_e4e0, 0xef_f0ec]),
+    Ramp::new([0x6e_8ea4, 0x8a_a8bb, 0xa6_c0ce, 0xbe_d2dc, 0xd4_e2e8]),
+    Ramp::new([0x6e_9282, 0x8a_ac9a, 0xa6_c4b2, 0xbe_d6c6, 0xd4_e6d8]),
+    Ramp::new([0x9a_8c72, 0xb6_a88c, 0xcc_bfa4, 0xdc_d1b8, 0xea_e1cc]),
+];
+
+/// Laminate planks of the 1990s and 2000s: light oak, beech, grey. Estimates.
+pub const LAMINATES: [Ramp; 3] = [
+    Ramp::new([0x7c_6244, 0x9a_7c58, 0xb6_986e, 0xca_b086, 0xdc_c6a0]),
+    Ramp::new([0x8a_5e3e, 0xa8_7652, 0xc2_8e66, 0xd4_a67e, 0xe2_bc98]),
+    Ramp::new([0x6a_6a66, 0x84_8480, 0x9c_9b96, 0xb2_b0aa, 0xc6_c4bd]),
+];
+
+/// Linoleum: brown, red-brown, grey-green, ochre. Estimates.
+pub const LINOS: [Ramp; 4] = [
+    WOOD,
+    Ramp::new([0x5a_2e28, 0x74_3c32, 0x8e_5040, 0xa4_6652, 0xb8_7e68]),
+    Ramp::new([0x56_5e52, 0x6e_7666, 0x86_8e7c, 0x9c_a492, 0xb2_b8a6]),
+    Ramp::new([0x7a_5e30, 0x96_783e, 0xb0_9050, 0xc4_a668, 0xd6_bc86]),
+];
+
+/// More oil paint of Soviet stairwells: brown, beige. Estimates.
+pub const DADOS: [Ramp; 2] = [
+    Ramp::new([0x4a_3226, 0x60_4232, 0x78_5642, 0x8e_6c56, 0xa4_846c]),
+    Ramp::new([0x8a_7a5e, 0xa6_9474, 0xbe_ac8a, 0xd0_c0a0, 0xe0_d2b6]),
+];
+
+/// The green dado of Chinese stairwells and corridors. An estimate.
+pub const DADO_GREEN: Ramp = Ramp::new([0x3e_6450, 0x52_7c64, 0x68_967a, 0x82_ac92, 0x9e_c2aa]);
+
+/// The yellow wash of Hanoi's stairwells, around `#d8b860`. An estimate.
+pub const WASH_HANOI: Ramp = Ramp::new([0x8c_7234, 0xae_9040, 0xc8_a650, 0xd8_b860, 0xe6_cc84]);
+
+/// Green terrazzo of HDB flats, around `#6f8f74`. An estimate.
+pub const TERRAZZO_GREEN: Ramp = Ramp::new([0x48_5e4c, 0x5a_7460, 0x6f_8f74, 0x88_a68c, 0xa2_bca6]);
+
+/// Straw of tatami mats. An estimate.
+pub const TATAMI: Ramp = Ramp::new([0x7a_7340, 0x96_8e52, 0xb0_a666, 0xc4_ba7e, 0xd6_cc98]);
+
+/// Varnished timber of doors.
+pub const TIMBER: Ramp = Ramp::new([0x5c_3a22, 0x7a_4e2e, 0x98_663c, 0xb2_7e50, 0xc8_9a6a]);

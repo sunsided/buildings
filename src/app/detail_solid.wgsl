@@ -306,7 +306,11 @@ fn sheet(s: Spot) -> Surface {
     return out;
 }
 
+// The front door of a flat: quilted (detail 0), hardboard (1) or timber with a mail slot (2).
 fn flat_door(s: Spot) -> Surface {
+    if s.details.x > 0.5 {
+        return flush_door(s);
+    }
     // Vinyl over wadding, held by tacks on a lattice.
     let p = s.p - vec2<f32>(s.size.x * 0.5, 0.0);
     let q = vec2<f32>(p.x + p.y, p.x - p.y) / 0.22;
@@ -321,6 +325,25 @@ fn flat_door(s: Spot) -> Surface {
     out.color *= 1.0 - 0.45 * smoothstep(0.06, 0.0, away);
     let tack = below(length(fract(q + 0.5) - 0.5) * 0.22, 0.011, s.px);
     out.color = mix(out.color, vec3<f32>(0.55, 0.40, 0.16), tack);
+    return out;
+}
+
+// A flush leaf, with a spy hole; the timber one also with a mail slot.
+fn flush_door(s: Spot) -> Surface {
+    let g = grain(vec2<f32>(s.p.y, s.p.x), s.px, s.seed.x);
+    let timber = s.details.x > 1.5;
+    let level = select(0.30 + g * 0.08, 0.45 + g * 0.30, timber);
+    let edge = edge_of(s.p, vec2<f32>(0.0), s.size);
+    var out = glossy(tone(s, level), edge.yz * band(edge.x, 0.0, 0.012, s.px) * 0.6, select(0.10, 0.22, timber), 24.0);
+    let spy = length(s.p - vec2<f32>(s.size.x * 0.5, 1.55));
+    out.color = mix(out.color, s.second * 0.7, below(spy, 0.012, s.px));
+    if timber {
+        let slot = edge_of(s.p, vec2<f32>(s.size.x * 0.5 - 0.15, 1.0), vec2<f32>(s.size.x * 0.5 + 0.15, 1.05));
+        out.color = mix(out.color, vec3<f32>(0.05), below(-slot.x, 0.0, s.px));
+        out.color = mix(out.color, s.second * 0.8, band(-slot.x, 0.0, 0.012, s.px));
+    }
+    let knob = length(s.p - vec2<f32>(s.size.x - 0.08, 0.98));
+    out.color = mix(out.color, s.second, below(knob, 0.026, s.px));
     return out;
 }
 
@@ -401,6 +424,24 @@ fn wallpaper(s: Spot) -> Surface {
         mark = 0.8 * below(lattice, 0.0035, s.px);
         mark += below(length(fract(q + 0.5) - 0.5) * 0.1325, 0.011, s.px);
         mark += 0.55 * below(abs(length(fract(q) - 0.5) * 0.1325 - 0.022), 0.004, s.px);
+    } else if s.details.x > 4.5 {
+        // Plain: white woodchip paper, or paint.
+        mark = 0.0;
+    } else if s.details.x > 3.5 {
+        // Rings of the 1970s, every other row shifted.
+        let row = floor(p.y / 0.2);
+        let q = vec2<f32>(fract(p.x / 0.2 + 0.5 * fract(row * 0.5) * 2.0) - 0.5, fract(p.y / 0.2) - 0.5) * 0.2;
+        let r = length(q);
+        mark = band(r, 0.045, 0.075, s.px) + 0.6 * below(r, 0.022, s.px);
+    } else if s.details.x > 2.5 {
+        // Large flowers, every other row shifted.
+        let row = floor(p.y / 0.4);
+        let q = vec2<f32>(fract(p.x / 0.4 + 0.5 * fract(row * 0.5) * 2.0) - 0.5, fract(p.y / 0.4) - 0.5) * 0.4;
+        let r = length(q);
+        let turn = atan2(q.y, q.x);
+        let petals = below(r, 0.07 + 0.05 * cos(turn * 5.0), s.px);
+        mark = petals * (0.7 + 0.3 * smoothstep(0.0, 0.1, r)) - 0.5 * below(r, 0.025, s.px);
+        mark += 0.5 * band(abs(q.x - q.y * 0.6), 0.0, 0.004, s.px) * step(0.1, -q.y) * step(-0.2, q.y);
     } else {
         // Sprigs, shifted in every other row.
         let row = floor(p.y / 0.16);
@@ -413,7 +454,18 @@ fn wallpaper(s: Spot) -> Surface {
         let leaf_at = abs(q - vec2<f32>(0.014, -0.026));
         mark += 0.7 * below(leaf_at.x * 0.7 + leaf_at.y * 1.6, 0.011, s.px);
     }
-    let color = mix(ground, ink, clamp(mark, 0.0, 1.0) * 0.55) * (1.0 + fibre * 0.06);
+    // Faded: the print bleaches towards the paper, which yellows.
+    let faded = s.details.y > 0.5;
+    let ink_share = select(0.55, 0.25, faded);
+    var color = mix(ground, ink, clamp(mark, 0.0, 1.0) * ink_share) * (1.0 + fibre * 0.06);
+    if faded {
+        color = mix(color, vec3<f32>(0.62, 0.55, 0.40), 0.12 + 0.12 * fade);
+    }
+    if s.details.x > 4.5 {
+        // Woodchips under the paint.
+        let chip = pebble(p * 140.0);
+        color *= 1.0 - 0.05 * below(chip.dist, 0.3, s.px * 140.0) * keep(s.px, 0.004);
+    }
     let dirt = 1.0 - 0.12 * s.wear * smoothstep(1.4, 0.2, p.y) * smoothstep(0.0, 0.5, fade + 0.2);
     let wall = matt(color * dirt * (1.0 - 0.3 * seam) * (0.985 + 0.03 * fract(sheet_number * 0.37)), vec2<f32>(0.0));
     return skirted(wall, s, s.first);
@@ -427,10 +479,11 @@ fn tiles(s: Spot) -> Surface {
         above.sharp = 12.0;
         return above;
     }
-    let pitch = 0.15;
-    let q = s.p / pitch;
+    // Small, large, or upright plastic panels.
+    let size = select(select(vec2<f32>(0.15), vec2<f32>(0.30), s.details.y > 0.5), vec2<f32>(0.25, 99.0), s.details.y > 1.5);
+    let q = s.p / size;
     let id = hash_cell(floor(q) + floor(s.seed * 70.0));
-    let edge = edge_of(fract(q) * pitch, vec2<f32>(0.0), vec2<f32>(pitch));
+    let edge = edge_of(fract(q) * size, vec2<f32>(0.0), size);
     let joint = below(edge.x, 0.0018, s.px);
     let glaze = layers(s.p * 5.0 + id * 30.0, s.px * 5.0, 3);
     let color = tone(s, 0.78 + (id.x - 0.5) * 0.22 + glaze.x * 0.12);
@@ -443,8 +496,12 @@ fn tiles(s: Spot) -> Surface {
 fn oil_paint(s: Spot) -> Surface {
     // Landings repeat every storey; below the ground floor it is paint all the way.
     let y = s.p.y;
+    if s.details.x < 0.5 {
+        // No dado: the wash all the way up.
+        return whitewash(s.p, s.px, s.second, s.wear);
+    }
     let wobble = 0.004 * bumps(vec2<f32>(s.p.x * 3.0, 1.0)).x;
-    let edge = 1.5 + wobble;
+    let edge = s.details.x / 16.0 + wobble;
     let sag = layers(s.p * 3.2, s.px * 3.2, 5);
     let chip = smoothstep(0.37, 0.385, layers(s.p * 4.4 + 60.0, s.px * 4.4, 6).x + 0.08 * smoothstep(0.5, 0.0, y) + spread(s.wear, 0.09));
     var paint = glossy(tone(s, 0.52 + sag.x * 0.35 * stained(s.wear)), sag.yz * 0.016, 0.42, 34.0);
@@ -478,28 +535,83 @@ fn parquet(s: Spot) -> Surface {
     return glossy(color * (1.0 - 0.7 * joint), (id - 0.5) * 0.012, 0.30 * (0.8 + worn), 36.0);
 }
 
+// Small tiles in a check (detail 0), or large ones of the first accent (1).
 fn tile_floor(s: Spot) -> Surface {
-    let pitch = 0.10;
+    let large = s.details.x > 0.5;
+    let pitch = select(0.10, 0.33, large);
     let q = floor(s.p / pitch);
     let id = hash_cell(q);
     let edge = edge_of(fract(s.p / pitch) * pitch, vec2<f32>(0.0), vec2<f32>(pitch));
     let joint = below(edge.x, 0.0016, s.px);
-    let dark = fract((q.x + q.y) * 0.5) < 0.25;
-    var color = select(s.medium, s.first * 0.8, dark) * (0.9 + 0.2 * id.x);
+    let dark = fract((q.x + q.y) * 0.5) < 0.25 && !large;
+    var color = select(select(s.medium, s.first, large), s.first * 0.8, dark) * (0.9 + 0.2 * id.x);
     color *= 1.0 + 0.2 * layers(s.p * 8.0, s.px * 8.0, 3).x;
     return glossy(mix(color, vec3<f32>(0.16, 0.15, 0.13), joint * 0.85), edge.yz * band(edge.x, 0.0016, 0.005, s.px) * 0.5, 0.35 * (1.0 - joint), 50.0);
 }
 
+// Diamonds (detail 0), speckles (1), or square tiles (2).
 fn linoleum(s: Spot) -> Surface {
     let pitch = 0.25;
     let q = s.p / pitch;
     let f = abs(fract(q) - 0.5);
-    let diamond = below((f.x + f.y - 0.22) * pitch, 0.0, s.px);
-    let line = below(abs(f.x + f.y - 0.5) * pitch, 0.004, s.px);
+    var diamond = below((f.x + f.y - 0.22) * pitch, 0.0, s.px);
+    var line = below(abs(f.x + f.y - 0.5) * pitch, 0.004, s.px);
     let speck = layers(s.p * 60.0, s.px * 60.0, 2).x;
     let worn = layers(s.p * 0.9, s.px * 0.9, 5).x;
+    if s.details.x > 1.5 {
+        diamond = 0.0;
+        line = -0.6 * below((0.5 - max(f.x, f.y)) * pitch, 0.003, s.px);
+    } else if s.details.x > 0.5 {
+        diamond = 0.6 * smoothstep(0.1, 0.4, layers(s.p * 14.0, s.px * 14.0, 3).x);
+        line = 0.0;
+    }
     let color = tone(s, 0.72 - diamond * 0.45 - line * 0.5 + speck * 0.25 + worn * 0.3);
     return glossy(color, vec2<f32>(0.0), 0.22, 30.0);
+}
+
+// Herringbone parquet: staves of 7 by 42 cm, at right angles in columns.
+fn herringbone(s: Spot) -> Surface {
+    let w = 0.07;
+    let len = 0.42;
+    let column = floor(s.p.x / (len * 0.7071));
+    let flip = select(1.0, -1.0, fract(column * 0.5) > 0.25);
+    let r = vec2<f32>(s.p.x * flip + s.p.y, s.p.y - s.p.x * flip) * 0.7071;
+    let stave = floor(vec2<f32>(r.x / len + floor(r.y / w) * 0.1667, r.y / w));
+    let id = hash_cell(stave + vec2<f32>(column * 13.0, 0.0));
+    let inner = vec2<f32>(fract(r.x / len + floor(r.y / w) * 0.1667) * len, fract(r.y / w) * w);
+    let joint = below(min(min(inner.x, len - inner.x), min(inner.y, w - inner.y)), 0.0012, s.px);
+    let g = grain(inner + id * 9.0, s.px, id.y);
+    let worn = layers(s.p * 0.8, s.px * 0.8, 4).x;
+    let color = tone(s, 0.40 + (id.x - 0.5) * 0.5 + g * 0.35) * (1.0 + worn * 0.15 * stained(s.wear));
+    return glossy(color * (1.0 - 0.7 * joint), (id - 0.5) * 0.012, 0.32 * (0.8 + worn), 36.0);
+}
+
+// Tatami: mats of 0.9 by 1.8 m in offset rows, dark cloth along their long sides, the rush across.
+fn tatami(s: Spot) -> Surface {
+    let row = floor(s.p.y / 0.9);
+    let x = s.p.x + fract(row * 0.5) * 1.8;
+    let inner = vec2<f32>(fract(x / 1.8) * 1.8, s.p.y - row * 0.9);
+    let id = hash_cell(vec2<f32>(floor(x / 1.8), row));
+    let rush = bumps(vec2<f32>(inner.x * 160.0, inner.y * 3.0)).x * keep(s.px, 0.006);
+    let sun = layers(s.p * 0.5, s.px * 0.5, 3).x;
+    var color = tone(s, 0.55 + (id.x - 0.5) * 0.25 + rush * 0.12 + sun * 0.2);
+    let cloth = below(min(inner.y, 0.9 - inner.y), 0.03, s.px);
+    let end = below(min(inner.x, 1.8 - inner.x), 0.002, s.px);
+    color = mix(color * (1.0 - 0.5 * end), s.first * 0.6, cloth);
+    return matt(color, vec2<f32>(rush * 0.08, 0.0) * (1.0 - cloth));
+}
+
+// Laminate: planks of 19 by 128 cm, each row shifted, printed with a wood grain.
+fn laminate(s: Spot) -> Surface {
+    let size = vec2<f32>(1.28, 0.19);
+    let row = floor(s.p.y / size.y);
+    let x = s.p.x + fract(row * 0.37) * size.x;
+    let inner = vec2<f32>(fract(x / size.x) * size.x, s.p.y - row * size.y);
+    let id = hash_cell(vec2<f32>(floor(x / size.x), row));
+    let g = grain(inner + id * 9.0, s.px, id.y);
+    let joint = below(min(min(inner.x, size.x - inner.x), min(inner.y, size.y - inner.y)), 0.001, s.px);
+    let color = tone(s, 0.55 + (id.x - 0.5) * 0.18 + g * 0.25);
+    return glossy(color * (1.0 - 0.5 * joint), vec2<f32>(0.0), 0.35, 40.0);
 }
 
 // The casing of an outdoor unit; on the side with the fan a grille of wire rings before it.
@@ -562,6 +674,9 @@ fn surface(s: Spot, kind: i32, up: f32) -> Surface {
         case 30: { return ceramic(s); }
         case 31: { return cooler(s); }
         case 32: { return laundry(s); }
+        case 33: { return herringbone(s); }
+        case 34: { return tatami(s); }
+        case 35: { return laminate(s); }
         default: { return matt(painted_wood(s, 0.4), vec2<f32>(0.0)); }
     }
 }
