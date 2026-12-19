@@ -28,14 +28,16 @@ pub(super) fn mesh(gfx: &mut Graphics, building: &Building) -> Option<MeshId> {
     (!indices.is_empty()).then(|| gfx.create_mesh(&vertices, &indices))
 }
 
-/// Draw `mesh` at `place`. A pixel of the picture is `pixel` metres wide a metre away.
+/// Draw `mesh` at `place`. A pixel of the picture is `pixel` metres wide a metre away. Like far
+/// houses, they fade into the haze toward [`super::town::VIEW`].
 pub(super) fn draw(
     painter: &mut Painter<'_>,
     (mesh, material): (MeshId, MaterialId),
     place: Mat4,
     pixel: f32,
 ) {
-    let instance = MeshInstance::new(place.to_cols_array_2d(), [1.0; 4]);
+    // The far boxes fade into the haze toward `VIEW`; their aerials have to go with them.
+    let instance = MeshInstance::new(place.to_cols_array_2d(), [1.0, 1.0, 1.0, super::town::VIEW]);
     painter.mesh_ex(mesh, instance.with_params([pixel, 0.0, 0.0, 0.0]), material);
 }
 
