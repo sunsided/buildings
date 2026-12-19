@@ -9,7 +9,7 @@ use crate::spec::{Kind, Look, Spec, Wear};
 pub(super) struct Options {
     /// The building.
     pub spec: Spec,
-    /// How it is drawn.
+    /// How it is drawn: detailed at the start.
     pub look: Look,
     /// Large pixels and few colours. Without a choice, whatever suits the look.
     pub coarse: bool,
@@ -36,8 +36,8 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             spec: Spec::default(),
-            look: Look::default(),
-            coarse: true,
+            look: Look::Detailed,
+            coarse: false,
             weather: Weather::default(),
             time: Time::default(),
             sun: 0.62,
@@ -241,7 +241,8 @@ mod tests {
     #[test]
     fn the_look_decides_how_coarse_only_if_nobody_does() {
         for (text, coarse) in [
-            ("", true),
+            ("", false),
+            ("look=painted", true),
             ("look=detailed", false),
             ("coarse=1&look=detailed", true),
             ("coarse=0 look=painted", false),
