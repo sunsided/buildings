@@ -41,13 +41,29 @@ fn bars(s: Spot) -> Surface {
 // colours of the room, see `behind.wgsl`.
 fn room_behind(s: Spot) -> vec3<f32> {
     let is_lit = any(s.lamp > vec3<f32>(0.0));
-    if s.room > 0 {
-        // In units, as the box.
-        let p = vec3<f32>(s.p * 16.0, 0.0);
-        let seen = room_seen(room_box(s.room), p, vec3<f32>(-s.eye.xy, max(s.eye.z, 0.08)));
-        // As dim as the rooms without boxes by day.
-        return seen.rgb * select(0.32, 1.4 - 0.4 * seen.a, is_lit);
+    // Seen steeply from below, the room without a box does.
+    let shown = select(0.0, room_shown(-s.eye.y / max(s.eye.z, 0.08)), s.room > 0);
+    if shown >= 1.0 {
+        return room_boxed(s, is_lit);
     }
+    let plain = room_plain(s, is_lit);
+    if shown > 0.0 {
+        return mix(plain, room_boxed(s, is_lit), shown);
+    }
+    return plain;
+}
+
+// The room of `s` in its box, see `behind.wgsl`.
+fn room_boxed(s: Spot, is_lit: bool) -> vec3<f32> {
+    // In units, as the box.
+    let p = vec3<f32>(s.p * 16.0, 0.0);
+    let seen = room_seen(room_box(s.room), p, vec3<f32>(-s.eye.xy, max(s.eye.z, 0.08)));
+    // As dim as the rooms without boxes by day.
+    return seen.rgb * select(0.32, 1.4 - 0.4 * seen.a, is_lit);
+}
+
+// The room of `s` without a box: whitewashed for a stairwell, else the same box for every window.
+fn room_plain(s: Spot, is_lit: bool) -> vec3<f32> {
     if is_lit && s.details.y > 3.5 {
         // A stairwell is whitewashed.
         return vec3<f32>(0.40 + 0.12 * smoothstep(0.0, s.size.y, s.p.y));

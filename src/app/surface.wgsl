@@ -96,8 +96,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let area = round(in.data);
     let code = i32(in.color.w + 0.5);
     let pane = code % ROOM_CODE;
-    // Glass in front of a room that is not on display shows the room as it would be.
-    let number = select(0, code / ROOM_CODE, in.color.x < 0.5 && pane > 0 && !is_shown(in));
+    // Glass in front of a room that is not on display shows the room as it would be, unless one looks
+    // up at it so steeply that the glass as it is painted, lit or not, would do.
+    let shown = room_shown_at(normalize(in.normal), in.world);
+    let number = select(0, code / ROOM_CODE, in.color.x < 0.5 && pane > 0 && shown > 0.0 && !is_shown(in));
     var room = vec3<f32>(0.0);
     if number > 0 {
         room = room_behind(number, in.uv, area.xy, axes, in);
@@ -114,7 +116,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 let is_glass = (is_lit || number > 0) && in.color.x < 0.5 && is_pane(floor(at) - area.xy, area.zw - area.xy, pane);
                 var hides = 1.0;
                 if number > 0 && is_glass && abs(texel.a - 0.5) < 0.1 {
-                    hides = hiding(color);
+                    hides = mix(1.0, hiding(color), shown);
                     through += 1.0 - hides;
                 }
                 sum += color * hides;

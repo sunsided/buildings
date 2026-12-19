@@ -16,6 +16,20 @@ struct RoomBox {
     variant: i32,
 };
 
+// How much one sees of the room behind a window, from how steeply one looks up into it: `up` is how
+// far the gaze rises along the wall per step into the room. Nearly level, all of it; from further
+// below, little but the ceiling would show, so the glass as it is painted takes over, and at 0 there
+// is no need to look into the room at all.
+fn room_shown(up: f32) -> f32 {
+    return 1.0 - smoothstep(0.8, 1.6, up);
+}
+
+// The same, for a face with normal `n` at `world`.
+fn room_shown_at(n: vec3<f32>, world: vec3<f32>) -> f32 {
+    let gaze = normalize(world - scene.eye_time.xyz);
+    return room_shown(gaze.y / max(-dot(gaze, n), 0.05));
+}
+
 // Byte `k` of the table. Kept within the texture, so a wrong number gives a wrong room, not an
 // indeterminate texel.
 fn room_byte(k: i32) -> f32 {

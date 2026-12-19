@@ -53,8 +53,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let axes = room_axes(in.uv, in.world);
     var room = vec4<f32>(0.0);
     let middle = textureLoad(mesh_texture, vec2<i32>(in.uv), 0).a;
-    if middle < 0.999 {
+    let shown = room_shown_at(normalize(in.normal), in.world);
+    if middle < 0.999 && shown > 0.0 {
         room = far_room(in, axes, lamp_state(i32(middle * 255.0 + 0.5), in.color.b));
+        room.a *= shown;
     }
     var sum = vec3<f32>(0.0);
     var passing = vec3<f32>(0.0);
