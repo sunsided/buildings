@@ -1,5 +1,7 @@
 # Microdistrict
 
+[![Built with game-toolkit](https://img.shields.io/badge/built%20with-game--toolkit-ffb85c)](https://game-toolkit.dev/)
+
 > 🇺🇦 **Support Ukraine:** the first two building types here come from Kyiv, and homes like them are being destroyed by Russia's war. You can [donate through UNITED24](https://u24.gov.ua/donate), the official fundraising platform of Ukraine, or [read the stories of destroyed apartment buildings](https://u24.gov.ua/rebuild).
 
 A generator for socialist-era mass housing, and some of its relatives elsewhere, in pixel-art 3D. Pick a type and a house number (that's the seed), and you get a building with stairwells, lifts, flats and somebody's questionable balcony glazing, and you can walk through all of it. Or let it build an endless city of them and get lost between the blocks, preferably at night.
