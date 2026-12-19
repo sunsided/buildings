@@ -10,8 +10,9 @@
 //!
 //! The atlas goes below the texture of a chunk, and above it a table of the boxes of its windows, in
 //! alpha only, as the texture is sRGB, see [`texture`]. Faces find their entry by a number that comes
-//! with their vertices, see [`Behind::add`]. Far boxes have no table: a copy of their picture beside
-//! it says in alpha how deep the room behind each texel is, and its variant, see [`far_texel`].
+//! with their vertices, see [`Behind::add`]. Far boxes have no table: two copies of their picture
+//! beside it say in alpha how deep the room behind each texel is, its variant, and how far it reaches
+//! to each side, see [`far_texel`].
 //!
 //! The atlas is flat and part of the chunk's texture, as a material has only that one texture and
 //! WebGL2 has no arrays of cube maps.
@@ -254,22 +255,34 @@ pub fn room_box(
     (depth > 0).then(|| found.fitted())
 }
 
-/// What a texel of the far picture says in alpha about the room behind the glass of `solid` on its
-/// side `dir`: its variant in the lowest three bits, and in the rest how deep it is, in steps of
-/// four units from `plane`. 0 if one sees none.
+/// What the two copies beside the far picture say in alpha about the room behind the glass of
+/// `solid` on its side `dir`, at `along` units along the side, in the middle of a texel of `texel`
+/// units. The first: the variant in the lowest three bits, and in the rest how deep the room is, in
+/// steps of four units from `plane`. The second: in its high four bits how many texels the room
+/// reaches from that middle towards lower coordinates along the side, in the low four bits towards
+/// higher ones. Zeros if one sees no room.
 #[must_use]
 pub fn far_texel(
     building: &Building,
     atlas: &Atlas,
     (solid, dir, plane): (&Solid, Dir, i32),
-) -> u8 {
-    let found = room_box(building, atlas, (solid, dir, plane), [0; 2]);
-    let byte = found.map(|room| {
+    (along, texel): (i32, i32),
+) -> [u8; 2] {
+    // Measured from `along`, so the box stays near 0 where it is fitted into bytes.
+    let found = room_box(building, atlas, (solid, dir, plane), [along, 0]);
+    let bytes = found.map(|room| {
         let depth = (room.depth / FAR_DEPTH).clamp(1, 31);
-        (u8::try_from(depth).unwrap_or(31) << 3) | room.variant
+        let reach = |units: i32| u8::try_from(((units + texel / 2) / texel).clamp(0, 15));
+        let low = reach(-room.low[0]).unwrap_or_default();
+        let high = reach(room.low[0] + room.size[0]).unwrap_or_default();
+
+        [
+            (u8::try_from(depth).unwrap_or(31) << 3) | room.variant,
+            (low << 4) | high,
+        ]
     });
 
-    byte.unwrap_or(0)
+    bytes.unwrap_or_default()
 }
 
 /// What a chunk shows behind its windows.
@@ -282,8 +295,8 @@ pub struct Behind {
     scale: u8,
     /// The boxes of the windows, in the order of their numbers.
     rooms: Vec<RoomBox>,
-    /// For far boxes, the alpha of a copy of the picture beside it, see [`far_texel`].
-    beside: Option<Vec<u8>>,
+    /// For far boxes, the alpha of two copies of the picture beside it, see [`far_texel`].
+    beside: Option<Vec<[u8; 2]>>,
 }
 
 impl Behind {
@@ -300,7 +313,7 @@ impl Behind {
 
     /// The same for a far box, with `beside`: what [`far_texel`] says about each of its texels.
     #[must_use]
-    pub fn far(atlas: Arc<Atlas>, beside: Vec<u8>) -> Self {
+    pub fn far(atlas: Arc<Atlas>, beside: Vec<[u8; 2]>) -> Self {
         Self {
             atlas: Some(atlas),
             beside: Some(beside),
@@ -365,12 +378,8 @@ pub fn size(chunk: &Chunk) -> Option<[i32; 2]> {
     let Some(behind) = chunk.behind.as_ref().filter(|b| b.atlas.is_some()) else {
         return Some([width, height]);
     };
-    let width = if behind.beside.is_some() {
-        2 * width
-    } else {
-        width
-    }
-    .max(WIDTH);
+    let copies = if behind.beside.is_some() { 3 } else { 1 };
+    let width = (copies * width).max(WIDTH);
     let height = height + behind.table_rows(width) + ROWS;
 
     (width <= MAX_SIZE && height <= MAX_SIZE).then_some([width, height])
@@ -387,18 +396,24 @@ pub fn texture(chunk: &Chunk) -> ([u32; 2], Cow<'_, [u8]>) {
         return (chunk.size, Cow::Borrowed(&chunk.texels));
     };
     let [old_width, old_height] = chunk.size.map(u32::cast_signed);
+    debug_assert!(
+        behind
+            .beside
+            .as_ref()
+            .is_none_or(|b| b.len() == index(old_width * old_height))
+    );
     let mut texels = vec![0; index(width * height * 4)];
     let row = |y: i32| index(y * width * 4);
-    for (y, line) in (0..).zip(chunk.texels.chunks(index(old_width * 4))) {
+    let lines = chunk.texels.chunks(index(old_width * 4));
+    for (y, line) in (0..).zip(lines) {
         texels[row(y)..row(y) + line.len()].copy_from_slice(line);
-        let beside = behind
-            .beside
-            .iter()
-            .flat_map(|b| b.chunks(index(old_width)));
-        if let Some(alphas) = beside.into_iter().nth(index(y)) {
-            let start = row(y) + line.len();
-            for (x, alpha) in (0..).zip(alphas) {
-                texels[start + x * 4 + 3] = *alpha;
+        let Some(beside) = &behind.beside else {
+            continue;
+        };
+        let alphas = &beside[index(y * old_width)..index((y + 1) * old_width)];
+        for (x, pair) in (0..).zip(alphas) {
+            for (copy, alpha) in (1..).zip(pair) {
+                texels[row(y) + index(copy * old_width + x) * 4 + 3] = *alpha;
             }
         }
     }
@@ -661,6 +676,15 @@ mod tests {
             assert_eq!(found.depth, behind_glass);
             // Rooms of a Khrushchyovka are between two and seven metres deep.
             assert!((32..=112).contains(&found.depth), "{found:?}");
+
+            // From afar the same room, in texels from the middle of the window.
+            let middle = i32::midpoint(window.bounds.min[u], window.bounds.max[u]);
+            let [kind, reach] = far_texel(&building, &atlas, (window, dir, plane), (middle, 8));
+            assert_eq!(kind & 7, found.variant);
+            assert_eq!(i32::from(kind >> 3), (found.depth / FAR_DEPTH).clamp(1, 31));
+            let steps = |units: i32| ((units + 4) / 8).clamp(0, 15);
+            let reaches = [middle - volume.min[u], volume.max[u] - middle].map(steps);
+            assert_eq!([i32::from(reach >> 4), i32::from(reach & 15)], reaches);
             checked += 1;
         }
         assert!(checked > 40, "{checked}");

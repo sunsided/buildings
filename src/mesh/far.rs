@@ -36,13 +36,13 @@ struct Atlas {
     /// The finished rows.
     texels: Vec<u8>,
     /// What each texel says about the room behind it, see [`behind::far_texel`].
-    beside: Vec<u8>,
+    beside: Vec<[u8; 2]>,
 }
 
 impl Atlas {
     /// Add a picture of `size` (in units) whose colour and lamp at the middle of each texel come from
     /// `colour`, along with what it says about the room behind it. Returns its first row.
-    fn add(&mut self, size: [i32; 2], colour: impl Fn([i32; 2]) -> ([u8; 4], u8)) -> i32 {
+    fn add(&mut self, size: [i32; 2], colour: impl Fn([i32; 2]) -> ([u8; 4], [u8; 2])) -> i32 {
         let first = self.height();
         let [width, height] = size.map(texels);
         for row in 0..height {
@@ -50,7 +50,7 @@ impl Atlas {
                 let (colour, room) = if col < width {
                     colour([col, row].map(|i| i * TEXEL + TEXEL / 2))
                 } else {
-                    ([0, 0, 0, DARK], 0)
+                    ([0, 0, 0, DARK], [0; 2])
                 };
                 self.texels.extend(colour);
                 self.beside.push(room);
@@ -71,7 +71,7 @@ impl Atlas {
             let colour = colours.get(index(row * width + col));
             let [r, g, b] = colour.copied().unwrap_or_default();
 
-            ([r, g, b, DARK], 0)
+            ([r, g, b, DARK], [0; 2])
         })
     }
 
@@ -336,13 +336,13 @@ fn around(
     (building, rooms): Painting<'_>,
     (dir, plane): (Dir, i32),
     [u, v]: [i32; 2],
-) -> ([u8; 4], u8) {
+) -> ([u8; 4], [u8; 2]) {
     let off = TEXEL / 4;
     let looks = [[-off, -off], [off, -off], [-off, off], [off, off]]
         .map(|[a, b]| thumbnail::look(building, dir, [u + a, v + b]));
     let [red, green, blue] = average(looks);
-    let room = window(looks).map_or(0, |window| {
-        behind::far_texel(building, rooms, (window, dir, plane))
+    let room = window(looks).map_or([0; 2], |window| {
+        behind::far_texel(building, rooms, (window, dir, plane), (u, TEXEL))
     });
 
     ([red, green, blue, lamp(building, looks)], room)

@@ -2,44 +2,30 @@
 // rectangle of the side in the texture. Of the instance's colour, `g` is the share of pixels that its
 // parts already fill as one comes closer, `b` the number of the house, and `a` where the land has faded,
 // in metres. The texture says in alpha which lamp is behind a window, 255 for none. Beside it, `params.z`
-// texels further on, a copy says in alpha what is behind it, see `behind::far_texel`; `params.x` is
-// how far the foot of the box is above the lowest storey, `params.y` how high a storey is, both in
-// units. Texels are `FAR_TEXEL` units.
+// and twice as many texels further on, two copies say in alpha what room is behind it, see
+// `behind::far_texel`; `params.x` is how far the foot of the box is above the lowest storey,
+// `params.y` how high a storey is, both in units. Texels are `FAR_TEXEL` units.
 
 const FAR_TEXEL: f32 = 8.0;
-// How much wider a room is than its window on each side, in texels.
-const FAR_MARGIN: f32 = 1.5;
 
-// Whether there is a window at `x` in the row `y`.
-fn is_window(x: i32, y: i32) -> bool {
-    return textureLoad(mesh_texture, vec2<i32>(x, y), 0).a < 0.999;
-}
-
-// The room behind the window at `uv`, seen through the middle of its texel. Its box is as wide as the
-// window and a bit, as high as the storey and as deep as the picture beside says. Lit by what
-// daylight gets in and by the lamp in state `lamp`. In alpha, whether there is one.
+// The room behind the window at `uv`, seen through the middle of its texel: as wide and deep as the
+// copies beside say, and as high as the storey. Lit by what daylight gets in and by the lamp in state
+// `lamp`. In alpha, whether there is one.
 fn far_room(in: VsOut, axes: mat2x3<f32>, lamp: f32) -> vec4<f32> {
     let cell = vec2<i32>(floor(in.uv));
     let beside = i32(in.params.z + 0.5);
-    let byte = i32(textureLoad(mesh_texture, cell + vec2<i32>(beside, 0), 0).a * 255.0 + 0.5);
-    if beside == 0 || byte == 0 {
+    let kind = i32(textureLoad(mesh_texture, cell + vec2<i32>(beside, 0), 0).a * 255.0 + 0.5);
+    if beside == 0 || kind == 0 {
         return vec4<f32>(0.0);
     }
-    var left = cell.x;
-    var right = cell.x;
-    let low = i32(in.data.x);
-    let high = i32(in.data.z) - 1;
-    for (var i = 0; i < 6; i++) {
-        if left > low && is_window(left - 1, cell.y) { left -= 1; }
-        if right < high && is_window(right + 1, cell.y) { right += 1; }
-    }
+    let reach = i32(textureLoad(mesh_texture, cell + vec2<i32>(2 * beside, 0), 0).a * 255.0 + 0.5);
     let p = floor(in.uv) + 0.5;
     let up = (p.y - in.data.y) * FAR_TEXEL + in.params.x;
     let floor_at = p.y - (up - floor(up / in.params.y) * in.params.y) / FAR_TEXEL;
     var room: RoomBox;
-    room.low = vec3<f32>(f32(left) - FAR_MARGIN, floor_at, 0.0);
-    room.high = vec3<f32>(f32(right + 1) + FAR_MARGIN, floor_at + in.params.y / FAR_TEXEL, f32(byte >> 3u) * FAR_DEPTH / FAR_TEXEL);
-    room.variant = byte & 7;
+    room.low = vec3<f32>(p.x - f32(reach >> 4u), floor_at, 0.0);
+    room.high = vec3<f32>(p.x + f32(reach & 15), floor_at + in.params.y / FAR_TEXEL, f32(kind >> 3u) * FAR_DEPTH / FAR_TEXEL);
+    room.variant = kind & 7;
     let seen = room_seen(room, vec3<f32>(p, 0.0), room_gaze(axes, normalize(in.normal), in.world));
     return vec4<f32>(seen.rgb * (vec3<f32>(0.34) * indoors() + lamp_light(lamp) * 1.3), 1.0);
 }
