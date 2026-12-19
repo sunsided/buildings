@@ -74,6 +74,9 @@ pub(super) const LANTERN: &str = concat!(
     include_str!("../lantern.wgsl")
 );
 
+/// Aerials far away, see `aerials.rs`.
+pub(super) const AERIAL: &str = include_str!("../aerial.wgsl");
+
 /// House number plates.
 pub(super) const PLATE: &str = concat!(
     include_str!("../lamps.wgsl"),
@@ -296,6 +299,7 @@ mod tests {
         let plain = [
             ("blind", BLIND),
             ("lantern", LANTERN),
+            ("aerial", AERIAL),
             ("plate", PLATE),
             ("part blind", PART_BLIND),
             ("dust", DUST),
@@ -388,6 +392,8 @@ mod tests {
                 "--enable-logging=stderr",
             ])
             .args(["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader"])
+            // Chrome 159 and later offer SwiftShader to WebGPU only with this.
+            .arg("--enable-unsafe-swiftshader")
             .arg(format!("--user-data-dir={}", dir.join("profile").display()))
             .arg(format!("file://{}", page.display()))
             .stderr(Stdio::piped())
