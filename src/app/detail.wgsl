@@ -31,6 +31,8 @@ struct Spot {
     open: bool,
     // The light of the lamp in the room it faces or that is behind it.
     lamp: vec3<f32>,
+    // The number of the box of the room behind its glass, 0 for none, see `behind.wgsl`.
+    room: i32,
 };
 
 struct Surface {
@@ -182,6 +184,7 @@ fn draw(in: VsOut) -> vec4<f32> {
     s.details = floor(vec2<f32>(d.a, e.a) * 255.0 + 0.5);
     s.seed = vec2<f32>(b.a, c.a);
     s.wear = floor(record(number, 5).a * 255.0 + 0.5);
+    s.room = i32(record(number, 7).a * 255.0 + 0.5);
     s.inside = in.color.x > 0.75;
     let adapted = 2.0 * (in.color.x - select(0.0, 1.0, s.inside));
     let bright = daylight(adapted);

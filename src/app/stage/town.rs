@@ -35,7 +35,7 @@ use crate::city::{self, Address, BLOCK, City, Lot, Plot, Road};
 use crate::kit::{self, Copy, Kit};
 use crate::lamps::{self, LoneWindow};
 use crate::mesh::bake::Chunk;
-use crate::mesh::far;
+use crate::mesh::{behind, far};
 use crate::spec::{Kind, Look, Spec};
 use crate::units::{float, metres};
 
@@ -933,13 +933,14 @@ fn drives(site: &Site) -> [Vec2; 2] {
 fn upload(gfx: &mut Graphics, chunk: &Chunk) -> Loaded {
     let mut mesh = |geometry: &Geometry| upload_mesh(gfx, geometry);
     let [solid, open, glazing] = [&chunk.solid, &chunk.open, &chunk.glazing].map(&mut mesh);
-    let [width, height] = chunk.size;
+    // With the rooms behind its windows.
+    let ([width, height], texels) = behind::texture(chunk);
 
     Loaded {
         solid,
         open,
         glazing,
-        texture: gfx.create_texture_rgba(width, height, &chunk.texels, Some("part")),
+        texture: gfx.create_texture_rgba(width, height, &texels, Some("part")),
     }
 }
 

@@ -37,9 +37,17 @@ fn bars(s: Spot) -> Surface {
 
 // The room behind a window, seen along the gaze through the glass: an empty box with a floor,
 // a ceiling and papered walls. Its light is what the window lets in, or that of its lamp, which gets
-// everywhere but through the doorway.
+// everywhere but through the doorway. Where the window has the box of its real room, that and the
+// colours of the room, see `behind.wgsl`.
 fn room_behind(s: Spot) -> vec3<f32> {
     let is_lit = any(s.lamp > vec3<f32>(0.0));
+    if s.room > 0 {
+        // In units, as the box.
+        let p = vec3<f32>(s.p * 16.0, 0.0);
+        let seen = room_seen(room_box(s.room), p, vec3<f32>(-s.eye.xy, max(s.eye.z, 0.08)));
+        // As dim as the rooms without boxes by day.
+        return seen.rgb * select(0.32, 1.4 - 0.4 * seen.a, is_lit);
+    }
     if is_lit && s.details.y > 3.5 {
         // A stairwell is whitewashed.
         return vec3<f32>(0.40 + 0.12 * smoothstep(0.0, s.size.y, s.p.y));

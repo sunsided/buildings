@@ -1,5 +1,6 @@
 // Painted building surfaces. `uv` is in texels, `data` the face's rectangle in the texture,
-// `color` what `carried` makes of it, with the number of a `Pane` at the end. What `params` are, and
+// `color` what `carried` makes of it, with the number of a `Pane` at the end, plus `ROOM_CODE` times
+// that of the box of the room behind its glass, see `behind.wgsl`. What `params` are, and
 // what a texel means, is up to `own.wgsl` or `kit.wgsl`.
 
 @vertex
@@ -58,10 +59,30 @@ fn room_light(world: vec3<f32>, n: vec3<f32>, level: f32) -> vec3<f32> {
     return vec3<f32>(1.0, 0.95, 0.86) * indoors_at(level) * bounced + scene.dir_color.rgb * sun;
 }
 
+// What the number of the box of a room adds to that of the `Pane` per step.
+const ROOM_CODE: i32 = 8;
+
+// How much of a texel of glass hides the room behind it: dark glass little, a reflection of the sky
+// or net curtains more.
+fn hiding(color: vec3<f32>) -> f32 {
+    return 0.15 + 0.85 * smoothstep(0.06, 0.28, dot(color, vec3<f32>(0.2126, 0.7152, 0.0722)));
+}
+
+// The room with box `number` behind the face at the place `uv` on it, which starts at `corner`, seen
+// through the middle of its texel, so that it moves in whole texels. Lit by what daylight gets in, and
+// by the lamp in state `lamp`.
+fn room_behind(number: i32, uv: vec2<f32>, corner: vec2<f32>, axes: mat2x3<f32>, in: VsOut) -> vec3<f32> {
+    let room = room_box(number);
+    let p = vec3<f32>((floor(uv) + 0.5 - corner) * room_byte(0), 0.0);
+    let seen = room_seen(room, p, room_gaze(axes, normalize(in.normal), in.world));
+    return seen.rgb * (vec3<f32>(0.34) * indoors() + lamp_light(in.color.z) * 1.3);
+}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let dx = dpdx(in.uv);
     let dy = dpdy(in.uv);
+    let axes = room_axes(in.uv, in.world);
     let reach = max(abs(dx) + abs(dy), vec2<f32>(0.0));
     // There are no mipmaps: average the texels a pixel covers, up to 5 x 5 of them.
     let taps = clamp(i32(ceil(max(reach.x, reach.y))), 1, 5);
@@ -73,6 +94,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let is_lit = abs(in.color.z) > 0.05;
     // The same at all corners, but not exactly once it has been interpolated.
     let area = round(in.data);
+    let code = i32(in.color.w + 0.5);
+    let pane = code % ROOM_CODE;
+    // Glass in front of a room that is not on display shows the room as it would be.
+    let number = select(0, code / ROOM_CODE, in.color.x < 0.5 && pane > 0 && !is_shown(in));
+    var room = vec3<f32>(0.0);
+    if number > 0 {
+        room = room_behind(number, in.uv, area.xy, axes, in);
+    }
+    var through = 0.0;
     for (var i = 0; i < taps; i++) {
         for (var j = 0; j < taps; j++) {
             let off = (vec2<f32>(f32(i), f32(j)) + 0.5) / f32(taps) - 0.5;
@@ -81,11 +111,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let texel = textureLoad(mesh_texture, vec2<i32>(at), 0);
             if !is_hole(texel, in) {
                 let color = paint(texel, in);
-                sum += color;
+                let is_glass = (is_lit || number > 0) && in.color.x < 0.5 && is_pane(floor(at) - area.xy, area.zw - area.xy, pane);
+                var hides = 1.0;
+                if number > 0 && is_glass && abs(texel.a - 0.5) < 0.1 {
+                    hides = hiding(color);
+                    through += 1.0 - hides;
+                }
+                sum += color * hides;
                 covered += 1.0;
                 level += reached(texel.a);
-                if is_lit && in.color.x < 0.5 && is_pane(floor(at) - area.xy, area.zw - area.xy, i32(in.color.w + 0.5)) {
-                    passing += passed(texel, color);
+                if is_lit && is_glass {
+                    passing += passed(texel, color) * hides;
                 }
             }
         }
@@ -104,7 +140,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         // Less sky from below, so ledges and balconies stand out.
         light = scene_light(in.world, n) - scene.ambient.rgb * (0.25 - 0.25 * n.y);
     }
-    let lit = albedo * (light + lamp(in.world, n)) + passing / covered * lamp_light(in.color.z);
+    let lit = albedo * (light + lamp(in.world, n)) + (passing * lamp_light(in.color.z) + room * through) / covered;
     let fog = scene_fog_amount(in.world) * misty(in.color.x > 0.5);
     return vec4<f32>(mix(lit, scene.fog.rgb, fog), 1.0);
 }

@@ -15,6 +15,7 @@ use crate::building::Building;
 use crate::city::Lot;
 use crate::mesh::Zone;
 use crate::mesh::bake::{Chunk, Geometry, Grade};
+use crate::mesh::behind;
 use crate::plan::RoomKind;
 use crate::spec::{Kind, Look};
 use crate::units::{Dir, float, metres};
@@ -706,7 +707,8 @@ fn inside_zones(open: &[(usize, Open)]) -> Vec<Spot> {
 
 /// Send a chunk to the GPU.
 fn upload(gfx: &mut Graphics, chunk: &Chunk, grade: Grade) -> Loaded {
-    let [width, height] = chunk.size;
+    // With the rooms behind its windows.
+    let ([width, height], texels) = behind::texture(chunk);
     let positions = [&chunk.solid, &chunk.open]
         .into_iter()
         .flat_map(|g| &g.vertices);
@@ -718,7 +720,7 @@ fn upload(gfx: &mut Graphics, chunk: &Chunk, grade: Grade) -> Loaded {
         solid: upload_mesh(gfx, &chunk.solid),
         open: upload_mesh(gfx, &chunk.open),
         glazing: upload_mesh(gfx, &chunk.glazing),
-        texture: gfx.create_texture_rgba(width, height, &chunk.texels, Some("chunk")),
+        texture: gfx.create_texture_rgba(width, height, &texels, Some("chunk")),
         bounds: [low, high],
         grade,
     }
