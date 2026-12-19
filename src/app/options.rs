@@ -232,6 +232,7 @@ mod tests {
             ("type=RingHouse&sections=3", Kind::RingHouse, 26),
             ("type=Falowiec", Kind::Falowiec, 5),
             ("type=Falowiec&sections=many", Kind::Falowiec, 5),
+            ("type=schlangenbaderstr", Kind::Schlangenbader, 2),
         ] {
             let spec = Options::parse(text).spec;
             assert_eq!((spec.kind, spec.sections), (kind, sections), "{text}");

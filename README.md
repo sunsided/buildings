@@ -72,7 +72,7 @@ cargo run --release -- type=wbs70 seed=114 time=night look=detailed
 
 | Option | Values |
 |---|---|
-| `type` | the name of a type in letters and digits, e.g. `p44`, `hdbslab` |
+| `type` | the name of a type in letters and digits, e.g. `p44`, `hdbslab`, `schlangenbaderstr` |
 | `seed` | the house number |
 | `sections` | number of stairwells |
 | `wear` | `new`, `worn`, `grimy` |

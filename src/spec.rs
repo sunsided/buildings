@@ -122,7 +122,7 @@ impl Kind {
             Self::KhuTapThe => "Khu tap the",
             Self::TwinTower => "Twin Tower",
             Self::MarkOne => "Mark I",
-            Self::Schlangenbader => "Schlangenbader",
+            Self::Schlangenbader => "Schlangenbader Str.",
         }
     }
 
