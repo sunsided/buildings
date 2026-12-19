@@ -216,7 +216,10 @@ fn draw(in: VsOut) -> vec4<f32> {
 
     if look.glass > 0.0 {
         let m = normalize(flat_normal - u * look.tilt.x - v * look.tilt.y);
-        let mirror = 0.09 + 0.91 * pow(1.0 - max(dot(m, eye), 0.0), 5.0);
+        // Where the room behind is in its box and in view, it shows through more than the sky
+        // mirrors, as through the glass of a room on display, which has none.
+        let boxed = select(0.0, room_shown(-s.eye.y / max(s.eye.z, 0.08)), s.room > 0);
+        let mirror = min(0.09 + 0.91 * pow(1.0 - max(dot(m, eye), 0.0), 5.0), 1.0 - 0.7 * boxed);
         let r = reflect(-eye, m);
         var seen = scene.ambient.rgb * vec3<f32>(0.24, 0.27, 0.18);
         if r.y > 0.0 { seen = sky_fine(normalize(r), 4, 0.0); }
