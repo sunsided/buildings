@@ -147,6 +147,9 @@ pub(super) struct Stage {
     specks: Specks,
     /// A cube to draw the sky on.
     sky: MeshId,
+    /// Counts up whenever something was put up or torn down, which may cast other shadows: the street
+    /// lanterns keep their shadows while it stays the same.
+    casters: u64,
 }
 
 impl Stage {
@@ -177,6 +180,7 @@ impl Stage {
             plates: Plates::new(gfx, building),
             specks: Specks::new(gfx),
             sky: sky_mesh(gfx),
+            casters: 0,
         };
         stage.replace(building, look);
 
@@ -272,6 +276,22 @@ impl Stage {
     /// Put up the zones that are finished and begin missing ones. What is close to `eye` comes
     /// first. Returns whether there was anything to do, which can take longer than a frame should.
     pub fn load(
+        &mut self,
+        gfx: &mut Graphics,
+        building: &Arc<Building>,
+        walker: Option<&Walker>,
+        eye: Vec3,
+    ) -> bool {
+        let has_worked = self.load_zones(gfx, building, walker, eye);
+        if has_worked {
+            self.casters += 1;
+        }
+
+        has_worked
+    }
+
+    /// [`Self::load`], without counting what changed.
+    fn load_zones(
         &mut self,
         gfx: &mut Graphics,
         building: &Arc<Building>,
@@ -416,6 +436,7 @@ impl Stage {
 
     /// Tear down what is on display, and lay out the land for `building`.
     fn clear_site(&mut self, gfx: &mut Graphics, building: &Building) {
+        self.casters += 1;
         for old in std::mem::take(&mut self.shown).into_values() {
             free(gfx, &old);
         }
@@ -448,9 +469,10 @@ impl Stage {
         }
     }
 
-    /// The light of `all` street lanterns, or only of those nearest to `eye`.
+    /// The light of `all` street lanterns, or only of those nearest to `eye`. With `all`, the nearest
+    /// also cast shadows.
     pub fn lantern_light(&self, eye: Vec3, all: bool) -> Vec<PointLight> {
-        self.lanterns.lights(eye, all)
+        self.lanterns.lights(eye, all, self.casters)
     }
 
     /// Stir up the dust around a `walker` whose eye is at `eye`. There is none where no rooms are.

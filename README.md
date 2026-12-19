@@ -90,7 +90,7 @@ cargo run --release -- type=wbs70 seed=114 time=night look=detailed
 - The browser build uses WebGPU where it can and falls back to WebGL2. The detailed finish takes a while to compile with the latter.
 - Screen readers cannot read the panel in the browser, as it is painted into a canvas. The options [above](#start-options) work there, too.
 - A computer that is too slow for it draws the large pixels of the painted finish from fewer places each, and at worst from one. Distant railings and window bars flicker then while you walk.
-- At night, in browsers without WebGPU, only the six nearest street lanterns light up walls; on the ground all of them do.
+- At night, in browsers without WebGPU, only the six nearest street lanterns light up walls, and none casts shadows; on the ground all of them do. Elsewhere the four nearest cast shadows, and the light of all others goes through houses.
 - Lit windows and stairwells give no real light: a lamp lights its own room evenly, but nothing beyond the open door or in front of the house.
 - Televisions flicker softly, and a few house numbers have a failing tube. They hold steady if the system asks for reduced motion, but only in the browser.
 
