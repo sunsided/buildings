@@ -108,7 +108,7 @@ impl Material {
     /// Whether one can walk through it: doors stand open.
     #[must_use]
     pub const fn passable(self) -> bool {
-        matches!(self, Self::StreetDoor | Self::Leaf)
+        matches!(self, Self::BalconyDoor | Self::StreetDoor | Self::Leaf)
     }
 }
 
