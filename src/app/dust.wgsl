@@ -35,7 +35,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // Dust mostly passes light on: it shines against the sun or moon.
     let against = max(dot(ahead, scene.dir_direction.xyz), 0.0);
     let beam = scene_dir_lit(in.world, vec3<f32>(0.0)) * (1.0 + 2.0 * against * against * against);
-    let light = scene.dir_color.rgb * beam + 1.5 * lamp(in.world, -ahead) + 0.20 * indoors();
+    // By day the sun would light every speck to the full; half of that is enough to notice them.
+    let sun = max(scene.dir_color.r, max(scene.dir_color.g, scene.dir_color.b));
+    let day = 1.0 - 0.5 * smoothstep(0.4, 1.0, sun);
+    let light = scene.dir_color.rgb * beam * day + 1.5 * lamp(in.world, -ahead) + 0.20 * indoors();
 
     // It has no colour but that of the light, and without any it cannot be seen.
     let bright = max(light.r, max(light.g, light.b));
