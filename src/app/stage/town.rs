@@ -410,10 +410,16 @@ impl Town {
         }
     }
 
-    /// The spec of the house closest to `eye` that is `wanted`, up to `reach` metres away.
+    /// The spec of the house closest to `eye` that is `wanted`, up to `reach` metres away. The home
+    /// comes first wherever it stands: the camera circling it is further from it than from houses
+    /// behind the camera.
     fn nearest(&self, eye: Vec3, reach: f32, wanted: impl Fn(&House<'_>) -> bool) -> Option<Spec> {
         let wanted = self.houses(eye).filter(|h| h.distance < reach && wanted(h));
-        let nearest = wanted.min_by(|a, b| a.distance.total_cmp(&b.distance));
+        let is_away = |h: &House<'_>| h.address() != self.home;
+        let nearest = wanted.min_by(|a, b| {
+            let order = is_away(a).cmp(&is_away(b));
+            order.then(a.distance.total_cmp(&b.distance))
+        });
 
         nearest.map(|h| h.lot.spec)
     }
