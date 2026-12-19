@@ -194,6 +194,7 @@ impl Conditions {
             intensity: 0.0,
             range: 1.0,
             shadow: None,
+            cone: None,
         });
 
         Lights {
@@ -211,6 +212,7 @@ impl Conditions {
                 height: self.mist,
             }),
             points: points.collect(),
+            sky: None,
         }
     }
 }
