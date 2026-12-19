@@ -4,6 +4,8 @@
 
 // The lowest number of a stairwell. Those of living rooms are odd.
 const STAIRS: i32 = 200;
+// The lowest number of the lamps of corridors, which are lit all night.
+const CORRIDORS: i32 = 240;
 
 // From here on the number of a house says that all of it is dark, but for the lamp that comes on top.
 const QUIET: i32 = 8192;
@@ -26,6 +28,10 @@ const FAILING: f32 = 0.03;
 const STEP: f32 = 0.2;
 const SPELL: u32 = 17u;
 const RESTLESS: f32 = 0.5;
+// The share of tubes and bulbs in corridors, on galleries and on landings that fail, and of those that
+// are dead.
+const TIRED: f32 = 0.08;
+const DEAD: f32 = 0.05;
 
 fn mixed(a: u32, b: u32) -> u32 {
     var h = (a ^ (a >> 16u)) * 0x85ebca6bu + b * 0x9e3779b1u;
@@ -60,6 +66,9 @@ fn lamp_state(lamp: i32, house: f32) -> f32 {
         return select(0.0, 0.6, lamp == left);
     }
     let own = mixed(u32(lamp), u32(abs(house) + 0.5));
+    if lamp >= CORRIDORS {
+        return select(0.0, 2.0, tube_light(f32(lamp), house) > 0.5);
+    }
     if lamp >= STAIRS {
         let time = scene.eye_time.w / WALK + share_of(own);
         let is_on = share_of(mixed(own, u32(time))) < ENTERED && fract(time) < TIMER;
@@ -81,8 +90,27 @@ fn plate_light(lamp: f32, house: f32) -> f32 {
     if scene.ambient.b >= 0.15 {
         return 0.0;
     }
+    return failing(mixed(u32(lamp + 0.5), u32(abs(house) + 0.5)), FAILING, house);
+}
+
+// How bright a tube or bulb of a corridor, gallery or landing is at night, 0 to 1, for its lamp and that of
+// the house: some are dead, and more fail than the tubes behind house numbers.
+fn tube_light(lamp: f32, house: f32) -> f32 {
+    if scene.ambient.b >= 0.15 {
+        return 0.0;
+    }
     let own = mixed(u32(lamp + 0.5), u32(abs(house) + 0.5));
-    if share_of(own) >= FAILING || house < 0.0 {
+    if share_of(mixed(own, 3u)) < DEAD {
+        return 0.0;
+    }
+    return failing(own, TIRED, house);
+}
+
+// How bright the lamp `own` is, 0 to 1, if that `share` of all fail. A failing one has quiet spells and
+// others in which it goes out at random. The number of the house is negative for people who want to see
+// nothing flicker.
+fn failing(own: u32, share: f32, house: f32) -> f32 {
+    if share_of(own) >= share || house < 0.0 {
         return 1.0;
     }
     let step = u32(scene.eye_time.w / STEP);
