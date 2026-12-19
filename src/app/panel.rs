@@ -474,8 +474,8 @@ mod tests {
         node("Type: P-44, close the list");
         assert!(node("Stairwells: 1, fewer").is_disabled());
         assert!(!node("Stairwells: 1, more").is_disabled());
-        assert_eq!(node("Picture: Coarse").toggled(), Some(Toggled::True));
-        assert_eq!(node("Picture: Fine").toggled(), Some(Toggled::False));
+        assert_eq!(node("Picture: Coarse").toggled(), Some(Toggled::False));
+        assert_eq!(node("Picture: Fine").toggled(), Some(Toggled::True));
         assert_eq!(node("P-44, from 1978").toggled(), Some(Toggled::True));
         assert_eq!(node("East Germany").role(), Role::Heading);
         let sun = node("Sun");
