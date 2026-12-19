@@ -75,8 +75,8 @@ cargo run --release -- type=wbs70 seed=114 time=night look=detailed
 | `seed` | the house number |
 | `sections` | number of stairwells |
 | `wear` | `new`, `worn`, `grimy` |
-| `look` | `painted`, `detailed`, `voxel` |
-| `coarse` | `1` for large pixels, `0` for fine ones |
+| `look` | `detailed` (the start), `painted`, `voxel` |
+| `coarse` | `1` for large pixels, `0` for fine ones; without it, large ones only for `painted` and `voxel` |
 | `weather` | `clear`, `hazy` |
 | `time` | `day`, `night` |
 | `sun` | where the sun or moon stands, from 0 to 1 around the sky |
