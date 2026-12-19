@@ -2,6 +2,7 @@
 
 use glam::{IVec3, Mat4, Vec3};
 
+use super::behind::{self, Behind};
 use super::daylight::Daylight;
 use super::space::Space;
 use super::{Face, Zone, detailed};
@@ -69,6 +70,8 @@ pub struct Chunk {
     /// In the other looks [`Making::finish`] adds that light to what is solid and faces a room: alpha then
     /// runs from 192, where none gets, to 255.
     pub texels: Vec<u8>,
+    /// The rooms behind its windows, which go into the texture as well, see [`behind::texture`].
+    pub behind: Option<Behind>,
 }
 
 /// By how much the faces of shared parts are larger on each side than what they show, in metres: a
@@ -110,6 +113,7 @@ impl Chunk {
             glazing: Geometry::default(),
             size: size.map(i32::cast_unsigned),
             texels: vec![fill; index(size[0] * size[1]) * 4],
+            behind: None,
         }
     }
 }
@@ -136,6 +140,29 @@ pub(crate) fn part(
     }
 
     chunk
+}
+
+/// What the number of the box of a room adds to [`Vertex::record`] per step: all [`Pane`]s are below
+/// it. `surface.wgsl` has the same number.
+const ROOM_CODE: i32 = 8;
+
+/// Take the boxes of rooms from `chunk` again, as its texture would be too large with them: out of
+/// its first `records` records if it has any, as in the detailed look, else out of its vertices.
+fn forget_rooms(chunk: &mut Chunk, records: Option<usize>) {
+    chunk.behind = None;
+    if let Some(records) = records {
+        let texels = index(detailed::RECORD) * 4;
+        for record in chunk.texels.chunks_exact_mut(texels).take(records) {
+            record[texels - 1] = 0;
+        }
+        return;
+    }
+
+    for geometry in [&mut chunk.solid, &mut chunk.open, &mut chunk.glazing] {
+        for vertex in &mut geometry.vertices {
+            vertex.record %= float(ROOM_CODE);
+        }
+    }
 }
 
 /// Make a face larger by `by` metres on each side. Faces meet where others have no corners, and
@@ -243,8 +270,13 @@ impl Making {
             atlas
         };
 
+        let mut chunk = Chunk::empty(atlas.size, 0);
+        if look == Look::Painted {
+            chunk.behind = Some(Behind::new(texel));
+        }
+
         Self {
-            chunk: Chunk::empty(atlas.size, 0),
+            chunk,
             finishes: None,
             sizes,
             corners: atlas.corners,
@@ -288,8 +320,11 @@ impl Making {
         let records = detailed::rows(faces.len() + sheets.len(), width);
         let corner = |[x, y]: [i32; 2]| [x, y + records];
 
+        let mut chunk = Chunk::empty([width, records + height], 255);
+        chunk.behind = Some(Behind::new(1));
+
         Self {
-            chunk: Chunk::empty([width, records + height], 255),
+            chunk,
             finishes: Some(finishes),
             sizes,
             corners: atlas.corners.into_iter().map(corner).collect(),
@@ -346,6 +381,10 @@ impl Making {
     #[must_use]
     pub fn finish(self) -> Chunk {
         let mut chunk = self.chunk;
+        if behind::size(&chunk).is_none() {
+            let records = self.faces.len() + self.sheets.len();
+            forget_rooms(&mut chunk, self.finishes.as_ref().map(|_| records));
+        }
         let (texels, _) = chunk.texels.as_chunks_mut::<4>();
         for ([.., alpha], light) in texels.iter_mut().zip(self.light) {
             if *alpha == 255 {
@@ -388,6 +427,8 @@ impl Making {
             );
         }
         self.light_painted(building);
+        let origin = self.faces[self.next].rect.min;
+        self.add_room(building, origin);
     }
 
     /// Note the daylight on every texel of the next face, if it faces a room.
@@ -423,6 +464,42 @@ impl Making {
         if let Some(daylight) = daylight_on(self.daylight.as_ref(), building, face) {
             let place = (self.corners[i], self.sizes[i]);
             detailed::add_daylight(&mut self.chunk, daylight, face, place);
+        }
+        self.add_room(building, finish.frame.min);
+    }
+
+    /// Give the last face added the box of the room behind its glass, measured from `origin`, if it is
+    /// a window or balcony door with a room behind it. In the looks made of texels its vertices take
+    /// the number of the box in their [`Vertex::record`], beside that of the [`Pane`]; in the detailed
+    /// look its record does, in the alpha of its last texel.
+    fn add_room(&mut self, building: &Building, origin: [i32; 2]) {
+        let face = &self.faces[self.next];
+        let solid = &building.solids[face.solid as usize];
+        let is_window = face.room.is_none()
+            && matches!(
+                Pane::of(building, solid, face.dir),
+                Some(p) if !matches!(p, Pane::StreetDoor)
+            );
+        let Some(behind) = self.chunk.behind.as_mut().filter(|_| is_window) else {
+            return;
+        };
+        let room = behind.find(building, (solid, face.dir, face.plane), origin);
+        let Some(number) = room.and_then(|room| behind.add(room)) else {
+            return;
+        };
+
+        if self.finishes.is_some() {
+            let at = (self.next * index(detailed::RECORD) + 7) * 4 + 3;
+            self.chunk.texels[at] = u8::try_from(number).unwrap_or_default();
+            return;
+        }
+        let code = float(number.cast_signed() * ROOM_CODE);
+        for geometry in [&mut self.chunk.open, &mut self.chunk.glazing] {
+            let last = geometry.vertices.len().saturating_sub(4);
+            let added = geometry.vertices[last..].iter_mut();
+            for vertex in added.filter(|v| v.record > 0.0 && v.record < float(ROOM_CODE)) {
+                vertex.record += code;
+            }
         }
     }
 
@@ -762,6 +839,32 @@ mod tests {
         let sides = faces.map(|f| [1, 3].map(|i| f[i].position.distance(f[0].position)));
 
         sides.map(|[a, b]| a * b).sum()
+    }
+
+    /// Windows of a house whose rooms are not loaded carry the boxes of their rooms, in both looks, and
+    /// every texture keeps within what WebGL2 takes.
+    #[test]
+    fn windows_carry_the_rooms_behind_them() {
+        let shader = include_str!("../app/surface.wgsl");
+        assert!(shader.contains(&format!("const ROOM_CODE: i32 = {ROOM_CODE};")));
+
+        for kind in [Kind::Khrushchyovka, Kind::Wbs70, Kind::TwinTower] {
+            let building = Building::generate(Spec::usual(kind, 17));
+            for zone in Zone::outside(&building) {
+                let painted = Chunk::new(&building, zone, Look::Painted);
+                let numbers = painted.open.vertices.iter().map(|v| v.record);
+                let with_room = numbers.filter(|r| *r >= float(ROOM_CODE)).count();
+                let rooms = painted.behind.as_ref().map_or(0, Behind::len);
+                assert!(with_room > 0 && rooms > 0, "{kind:?} {zone:?}");
+                assert!(behind::size(&painted).is_some(), "{kind:?} {zone:?}");
+
+                let detailed = Chunk::new(&building, zone, Look::Detailed);
+                let records = detailed.texels.chunks(index(detailed::RECORD) * 4);
+                let numbered = records.filter(|r| r[31] > 0).count();
+                assert!(numbered > 0, "{kind:?} {zone:?}");
+                assert!(behind::size(&detailed).is_some(), "{kind:?} {zone:?}");
+            }
+        }
     }
 
     #[test]

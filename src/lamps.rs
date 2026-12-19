@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 
-use glam::Vec3;
+use glam::{IVec3, Vec3};
 
 use crate::building::{Building, Room};
 use crate::noise;
@@ -94,19 +94,34 @@ pub fn behind(building: &Building, solid: &Solid) -> u8 {
         return in_stairwell(building.stairwells_before + section);
     }
 
-    // The nearest room, as the panes of a glazed balcony stand apart from it.
-    let far = |v: &IBox| {
-        (middle.clamp(v.min, v.max - 1) - middle)
-            .abs()
-            .element_sum()
-    };
+    room_behind(building, solid).map_or(NONE, |number| in_room(building, number))
+}
+
+/// The room behind the glass of `solid`, an index into [`Building::rooms`]: the nearest one of its
+/// section, as the panes of a glazed balcony stand apart from it. `None` if the section has no room.
+#[must_use]
+pub fn room_behind(building: &Building, solid: &Solid) -> Option<u32> {
+    let bounds = solid.bounds;
+    let middle = (bounds.min + bounds.max) / 2;
+    let section = middle.x.div_euclid(building.design.section.length());
+    let section = section.clamp(0, building.spec.sections - 1);
     let rooms = (0..).zip(&building.rooms);
     let near = rooms
         .filter(|(_, room)| room.section == section)
-        .filter_map(|(number, room)| Some((room.volumes.iter().map(far).min()?, number)));
+        .filter_map(|(number, room)| Some((nearest(room, middle)?.0, number)));
 
-    near.min()
-        .map_or(NONE, |(_, number)| in_room(building, number))
+    near.min().map(|(_, number)| number)
+}
+
+/// The volume of `room` nearest to `p`, with how far it is, in units along the axes.
+#[must_use]
+pub fn nearest(room: &Room, p: IVec3) -> Option<(i32, IBox)> {
+    let far = |v: &IBox| (p.clamp(v.min, v.max - 1) - p).abs().element_sum();
+
+    room.volumes
+        .iter()
+        .map(|v| (far(v), *v))
+        .min_by_key(|(far, _)| *far)
 }
 
 /// A window that can be lit alone.

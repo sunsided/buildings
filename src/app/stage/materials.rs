@@ -41,6 +41,7 @@ macro_rules! detail_own {
             include_str!("../pattern.wgsl"),
             include_str!("../night.wgsl"),
             include_str!("../lamp.wgsl"),
+            include_str!("../behind.wgsl"),
             include_str!("../detail_own.wgsl"),
             detail!($own)
         )
@@ -65,6 +66,8 @@ const PART_BLIND: &str = concat!(
 pub(super) const FAR: &str = concat!(
     include_str!("../lamps.wgsl"),
     include_str!("../pattern.wgsl"),
+    include_str!("../night.wgsl"),
+    include_str!("../behind.wgsl"),
     include_str!("../far.wgsl")
 );
 
@@ -127,6 +130,7 @@ const PAINTED: &str = concat!(
     include_str!("../pattern.wgsl"),
     include_str!("../night.wgsl"),
     include_str!("../lamp.wgsl"),
+    include_str!("../behind.wgsl"),
     include_str!("../own.wgsl"),
     include_str!("../shadow.wgsl"),
     include_str!("../surface.wgsl")
@@ -191,6 +195,7 @@ fn part_sources(look: Look) -> [String; 2] {
         include_str!("../pattern.wgsl"),
         include_str!("../night.wgsl"),
         include_str!("../lamp.wgsl"),
+        include_str!("../behind.wgsl"),
     ]
     .concat();
     if look == Look::Detailed {

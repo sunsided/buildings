@@ -24,6 +24,7 @@ use crate::spec::Look;
 use crate::units::{Dir, IBox, Rect};
 
 pub mod bake;
+pub mod behind;
 mod daylight;
 mod detailed;
 pub mod far;

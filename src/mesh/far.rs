@@ -4,9 +4,12 @@
 //! away is less than a pixel. Below a house on pillars one can look through, so there the box starts
 //! at the first storey, and everything that stands under it is a box of its own, as is all laundry.
 
+use std::sync::Arc;
+
 use glam::{IVec3, Vec3};
 
 use super::bake::{Chunk, Geometry, Vertex};
+use super::behind::{self, Behind};
 use crate::building::Building;
 use crate::catalog::Roof;
 use crate::lamps;
@@ -15,6 +18,9 @@ use crate::solids::sheet::Sheet;
 use crate::solids::{Material, Opacity, Solid};
 use crate::thumbnail;
 use crate::units::{Dir, IBox, VOXEL, float, id, index};
+
+/// What it takes to paint a side: the building, and the rooms its windows show.
+type Painting<'a> = (&'a Building, &'a behind::Atlas);
 
 /// Edge length of a texel, in units.
 const TEXEL: i32 = 8;
@@ -29,22 +35,25 @@ struct Atlas {
     width: i32,
     /// The finished rows.
     texels: Vec<u8>,
+    /// What each texel says about the room behind it, see [`behind::far_texel`].
+    beside: Vec<[u8; 2]>,
 }
 
 impl Atlas {
     /// Add a picture of `size` (in units) whose colour and lamp at the middle of each texel come from
-    /// `colour`. Returns its first row.
-    fn add(&mut self, size: [i32; 2], colour: impl Fn([i32; 2]) -> [u8; 4]) -> i32 {
+    /// `colour`, along with what it says about the room behind it. Returns its first row.
+    fn add(&mut self, size: [i32; 2], colour: impl Fn([i32; 2]) -> ([u8; 4], [u8; 2])) -> i32 {
         let first = self.height();
         let [width, height] = size.map(texels);
         for row in 0..height {
             for col in 0..self.width {
-                let colour = if col < width {
+                let (colour, room) = if col < width {
                     colour([col, row].map(|i| i * TEXEL + TEXEL / 2))
                 } else {
-                    [0, 0, 0, DARK]
+                    ([0, 0, 0, DARK], [0; 2])
                 };
                 self.texels.extend(colour);
+                self.beside.push(room);
             }
         }
 
@@ -62,7 +71,7 @@ impl Atlas {
             let colour = colours.get(index(row * width + col));
             let [r, g, b] = colour.copied().unwrap_or_default();
 
-            [r, g, b, DARK]
+            ([r, g, b, DARK], [0; 2])
         })
     }
 
@@ -92,7 +101,9 @@ pub fn chunk(building: &Building) -> Chunk {
     let mut atlas = Atlas {
         width: texels(size.x.max(size.z)),
         texels: Vec::new(),
+        beside: Vec::new(),
     };
+    let rooms = Arc::new(behind::Atlas::of(building));
     let mut far = Geometry::default();
     let foot = if building.design.is_on_pillars() {
         building.design.plinth + building.design.storey_height
@@ -102,7 +113,7 @@ pub fn chunk(building: &Building) -> Chunk {
     let bounds = IBox::new([0, size.x], [foot, size.y], [0, size.z]);
     for dir in [Dir::ZNeg, Dir::ZPos, Dir::Up, Dir::XNeg, Dir::XPos] {
         if dir.axis() != 0 || !building.is_closed() {
-            add_side(&mut far, &mut atlas, building, (dir, bounds));
+            add_side(&mut far, &mut atlas, (building, &rooms), (dir, bounds));
         }
     }
     let below = IBox::new([0, size.x], [0, foot], [0, size.z]);
@@ -115,13 +126,26 @@ pub fn chunk(building: &Building) -> Chunk {
     );
     add_sheets(&mut far, &mut atlas, building);
 
-    Chunk {
+    let width = atlas.width;
+    let mut chunk = Chunk {
         solid: far,
         open: Geometry::default(),
         glazing: Geometry::default(),
         size: [atlas.width, atlas.height()].map(i32::cast_unsigned),
         texels: atlas.texels,
+        behind: Some(Behind::far(rooms, atlas.beside)),
+    };
+    if behind::size(&chunk).is_none() {
+        chunk.behind = None;
     }
+    let design = &building.design;
+    let beside = if chunk.behind.is_some() { width } else { 0 };
+    let place = [foot - design.plinth, design.storey_height, beside].map(float);
+    for vertex in &mut chunk.solid.vertices {
+        vertex.place = place;
+    }
+
+    chunk
 }
 
 /// How many texels `units` take up.
@@ -133,14 +157,15 @@ const fn texels(units: i32) -> i32 {
 fn add_side(
     far: &mut Geometry,
     atlas: &mut Atlas,
-    building: &Building,
+    (building, rooms): Painting<'_>,
     (dir, bounds): (Dir, IBox),
 ) {
     let axis = dir.axis();
     let [u, v] = dir.tangents();
     let foot = bounds.min[v];
+    let plane = if dir.positive() { bounds.max[axis] } else { 0 };
     let first = atlas.add([bounds.max[u], bounds.max[v] - foot], |[along, up]| {
-        around(building, dir, [along, foot + up])
+        around((building, rooms), (dir, plane), [along, foot + up])
     });
     let mut lines = vec![0];
     if u == 0 {
@@ -304,15 +329,23 @@ fn colour_of(building: &Building, (solid, dir): (&Solid, Dir), cell: IVec3) -> [
 /// What one sees at a place on one side of the building, if anything.
 type Seen<'a> = Option<([u8; 3], &'a Solid)>;
 
-/// The colour around a place on one side of the building, and its lamp: four looks, or details would
-/// come and go at random.
-fn around(building: &Building, dir: Dir, [u, v]: [i32; 2]) -> [u8; 4] {
+/// The colour around a place on the side `dir` of the building, whose plane lies at `plane`, and its
+/// lamp: four looks, or details would come and go at random. Then what it says about the room
+/// behind it, see [`behind::far_texel`].
+fn around(
+    (building, rooms): Painting<'_>,
+    (dir, plane): (Dir, i32),
+    [u, v]: [i32; 2],
+) -> ([u8; 4], [u8; 2]) {
     let off = TEXEL / 4;
     let looks = [[-off, -off], [off, -off], [-off, off], [off, off]]
         .map(|[a, b]| thumbnail::look(building, dir, [u + a, v + b]));
     let [red, green, blue] = average(looks);
+    let room = window(looks).map_or([0; 2], |window| {
+        behind::far_texel(building, rooms, (window, dir, plane), (u, TEXEL))
+    });
 
-    [red, green, blue, lamp(building, looks)]
+    ([red, green, blue, lamp(building, looks)], room)
 }
 
 /// The average colour of some `looks`.
@@ -330,13 +363,16 @@ fn average(looks: [Seen<'_>; 4]) -> [u8; 3] {
 /// The lamp behind what `looks` see, if any of it is a window, else [`DARK`]. If more of it had to be,
 /// the corners of windows would be dark and lit ones look like crosses.
 fn lamp(building: &Building, looks: [Seen<'_>; 4]) -> u8 {
-    let seen = looks.iter().flatten().map(|(_, solid)| *solid);
+    window(looks).map_or(DARK, |window| lamps::behind(building, window))
+}
+
+/// The first window or balcony door that `looks` see, if any.
+fn window(looks: [Seen<'_>; 4]) -> Option<&Solid> {
+    let seen = looks.into_iter().flatten().map(|(_, solid)| solid);
     let mut windows =
         seen.filter(|s| matches!(s.material, Material::Window | Material::BalconyDoor));
 
-    windows
-        .next()
-        .map_or(DARK, |window| lamps::behind(building, window))
+    windows.next()
 }
 
 #[cfg(test)]
