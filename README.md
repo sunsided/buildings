@@ -85,10 +85,12 @@ cargo run --release -- type=wbs70 seed=114 time=night look=detailed
 | `walk` | `1` to start on foot |
 | `panel` | `0` to start without the panel |
 | `view` | yaw and pitch in degrees, then the distance in metres, e.g. `35,12,85` |
+| `ao` | `0` to leave corners as light as open walls (no ambient occlusion) |
 
 ## Known flaws
 
 - The browser build uses WebGPU where it can and falls back to WebGL2. The detailed finish takes a while to compile with the latter.
+- With WebGL2, corners and the foot of walls are not darkened: there is no ambient occlusion there.
 - Screen readers cannot read the panel in the browser, as it is painted into a canvas. The options [above](#start-options) work there, too.
 - A computer that is too slow for it draws the large pixels of the painted finish from fewer places each, and at worst from one. Distant railings and window bars flicker then while you walk.
 - At night, in browsers without WebGPU, only the six nearest street lanterns light up walls, and none casts shadows; on the ground all of them do. Elsewhere the four nearest cast shadows, and the light of all others goes through houses.
