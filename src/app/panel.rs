@@ -181,7 +181,8 @@ fn show_building(
 
     let text = pos2(plate.right() + 14.0, rect.top() - 2.0);
     let kind = options.spec.kind;
-    widgets::text(ui, text, kind.name(), theme::bold(23.0), theme::INK);
+    let font = widgets::fitted(ui, kind.name(), theme::bold(23.0), rect.right() - text.x);
+    widgets::text(ui, text, kind.name(), font, theme::INK);
     let (series, city) = kind
         .origin()
         .split_once(", ")

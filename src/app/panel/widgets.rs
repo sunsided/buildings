@@ -68,6 +68,20 @@ pub(super) fn text(ui: &egui::Ui, at: Pos2, text: &str, font: FontId, color: Col
     ui.painter().text(at, Align2::LEFT_TOP, text, font, color);
 }
 
+/// `font`, made smaller if needed so that `text` fits in `width` points, e.g. a long type name.
+pub(super) fn fitted(ui: &egui::Ui, text: &str, font: FontId, width: f32) -> FontId {
+    let wide = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE)
+        .size()
+        .x;
+    if wide <= width {
+        return font;
+    }
+
+    FontId::new((font.size * width / wide).floor(), font.family)
+}
+
 /// The label of a row; returns the space left for its control.
 pub(super) fn label(ui: &egui::Ui, row: Rect, name: &str) -> Rect {
     let at = row.left_center();
@@ -328,13 +342,8 @@ pub(super) fn chooser(
     }
     let color = if open { theme::INK } else { theme::CHALK };
     let centre = middle.center();
-    painter.text(
-        centre,
-        Align2::CENTER_CENTER,
-        value,
-        theme::bold(17.0),
-        color,
-    );
+    let font = fitted(ui, value, theme::bold(17.0), face.width() - 8.0);
+    painter.text(centre, Align2::CENTER_CENTER, value, font, color);
     focus_ring(ui, &list, middle);
 
     for (way, verb, left) in [
