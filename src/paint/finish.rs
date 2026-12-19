@@ -4,10 +4,11 @@
 //! All choices are those of the painter, so a building keeps its curtains, colours and wallpapers
 //! in every look.
 
+use super::interior::{self, Floor, Paper, State};
 use super::palette::{self, CHALK, CONCRETE, ENAMELS, Ramp, Rgb, WOOD};
 use super::part::{self, Slot};
 use super::{Texel, add_ons, cladding, facade, inside, window};
-use crate::building::Building;
+use crate::building::{Building, Room};
 use crate::catalog::Cladding;
 use crate::noise;
 use crate::plan::RoomKind;
@@ -45,25 +46,27 @@ pub enum Pattern {
     BalconyDoor = 11,
     /// The street door.
     StreetDoor = 12,
-    /// The quilted door of a flat.
+    /// The front door of a flat. Detail: 0 quilted, 1 hardboard, 2 timber with a mail slot.
     FlatDoor = 13,
     /// A white panelled door.
     RoomDoor = 14,
     /// Stairs: terrazzo above, whitewash below.
     Stair = 15,
-    /// Wallpaper. Detail: the motif.
+    /// Wallpaper. Detail: the motif, then 1 if it has faded.
     Wallpaper = 16,
-    /// Tiles up to a height, paint above. Detail: the height in units.
+    /// Tiles up to a height, paint above. Detail: the height in units, then how they are laid:
+    /// 0 small, 1 large, 2 upright plastic panels.
     Tiles = 17,
-    /// The stairwell's oil paint and whitewash.
+    /// The stairwell's oil paint and whitewash. Detail: the height of the oil paint in units, 0
+    /// for none.
     OilPaint = 18,
     /// A whitewashed ceiling.
     Ceiling = 19,
     /// Parquet.
     Parquet = 20,
-    /// A chequered tile floor.
+    /// A tile floor. Detail: 0 for a check of small tiles, 1 for large ones of one colour.
     TileFloor = 21,
-    /// Linoleum.
+    /// Linoleum. Detail: 0 diamonds, 1 speckles, 2 square tiles.
     Linoleum = 22,
     /// Plain painted wood: the edges of windows and doors.
     Plain = 23,
@@ -85,6 +88,12 @@ pub enum Pattern {
     Cooler = 31,
     /// Cloth hanging from a pole.
     Laundry = 32,
+    /// Herringbone parquet.
+    Herringbone = 33,
+    /// Tatami mats.
+    Tatami = 34,
+    /// Laminate planks.
+    Laminate = 35,
 }
 
 /// Everything the shader has to know about a surface.
@@ -334,7 +343,10 @@ fn bars(t: &Texel) -> Finish {
 /// An inner door.
 fn leaf(t: &Texel) -> Finish {
     if t.solid.seed == 1 {
-        return Finish::new(t, Pattern::FlatDoor, ENAMELS[3]).accents(WOOD, WOOD);
+        let door = interior::door(t.building);
+        return Finish::new(t, Pattern::FlatDoor, interior::door_paint(door))
+            .accents(WOOD, WOOD)
+            .details([door as u8, 0]);
     }
     if t.solid.seed > 1 {
         let paint = window::street_door_paint(t);
@@ -354,50 +366,80 @@ fn room(t: &Texel) -> Finish {
         seed: noise::mix(flat, room.kind as u32),
         ..finish
     };
-    let taste = |key| inside::taste(room, key);
+    let building = t.building;
     let finish = match (t.dir, room.kind) {
-        (Dir::Up, RoomKind::Living | RoomKind::Bedroom | RoomKind::Tower) => {
-            Finish::new(t, Pattern::Parquet, WOOD).endless()
-        }
-        (
-            Dir::Up,
-            RoomKind::Bath | RoomKind::InnerKitchen | RoomKind::Washroom | RoomKind::Toilets,
-        ) => Finish::new(t, Pattern::TileFloor, CHALK)
-            .accents(ENAMELS[3], CHALK)
-            .endless(),
         (Dir::Up, RoomKind::Landing | RoomKind::Corridor) => {
             Finish::new(t, Pattern::Stair, CONCRETE).endless()
         }
-        (Dir::Up, _) => Finish::new(t, Pattern::Linoleum, WOOD).endless(),
+        (Dir::Up, _) => floor(t, interior::floor(building, room)),
         (Dir::Down, _) | (_, RoomKind::Tower) => Finish::new(t, Pattern::Ceiling, CHALK).endless(),
         (_, RoomKind::Stair | RoomKind::Landing | RoomKind::Corridor) => {
-            Finish::new(t, Pattern::OilPaint, inside::stair_paint(t))
-                .accents(ENAMELS[3], CHALK)
+            let hall = interior::hall(building);
+            Finish::new(t, Pattern::OilPaint, hall.dado.unwrap_or(hall.wash))
+                .accents(ENAMELS[3], hall.wash)
+                .details([hall.dado.map_or(0, |_| inside::OIL_PAINT), 0])
                 .above(inside::stair_level(t))
         }
         (_, RoomKind::Bath | RoomKind::Washroom | RoomKind::Toilets) => {
-            Finish::new(t, Pattern::Tiles, taste(81))
+            let (ramp, laid) = interior::tiles(building, room, 81);
+            Finish::new(t, Pattern::Tiles, ramp)
                 .accents(CHALK, CHALK)
-                .details([u8::MAX, 0])
+                .details([u8::MAX, laid as u8])
                 .above(inside::floor(t, room))
         }
         (_, RoomKind::Lift) => Finish::new(t, Pattern::Cabin, WOOD)
             .accents(palette::METAL, palette::METAL)
             .above(inside::floor(t, room)),
         (_, RoomKind::Kitchen | RoomKind::InnerKitchen) => {
-            Finish::new(t, Pattern::Tiles, taste(82))
-                .accents(taste(83), WOOD)
-                .details([inside::TILES, 0])
+            let (ramp, laid) = interior::tiles(building, room, 82);
+            Finish::new(t, Pattern::Tiles, ramp)
+                .accents(interior::kitchen_paint(building, room), WOOD)
+                .details([inside::TILES, laid as u8])
                 .above(inside::floor(t, room))
         }
-        _ => {
-            let (motif, paper) = inside::paper(room);
-            Finish::new(t, Pattern::Wallpaper, paper)
-                .accents(WOOD, WOOD)
-                .details([motif, 0])
-                .above(inside::floor(t, room))
-        }
+        _ => wallpaper(t, room),
     };
 
     seeded(finish)
+}
+
+/// Wallpaper, or plain paint; faded and dirty in flats that were let go.
+fn wallpaper(t: &Texel, room: &Room) -> Finish {
+    let Paper { motif, ramp, faded } = interior::paper(t.building, room);
+    let finish = Finish::new(t, Pattern::Wallpaper, ramp)
+        .accents(WOOD, WOOD)
+        .details([motif, u8::from(faded)])
+        .above(inside::floor(t, room));
+    let neglected = interior::state(t.building, room) == State::Neglected;
+
+    Finish {
+        wear: if neglected {
+            Wear::Neglected
+        } else {
+            finish.wear
+        },
+        ..finish
+    }
+}
+
+/// A floor like `floor`.
+fn floor(t: &Texel, floor: Floor) -> Finish {
+    let finish = match floor {
+        Floor::Parquet => Finish::new(t, Pattern::Parquet, WOOD),
+        Floor::Herringbone => Finish::new(t, Pattern::Herringbone, WOOD),
+        Floor::Tatami => {
+            Finish::new(t, Pattern::Tatami, palette::TATAMI).accents(palette::FELT, palette::FELT)
+        }
+        Floor::Laminate(ramp) => Finish::new(t, Pattern::Laminate, ramp),
+        Floor::Terrazzo(ramp) => Finish::new(t, Pattern::Stair, ramp),
+        Floor::Cement => Finish::new(t, Pattern::Concrete, CONCRETE),
+        Floor::Linoleum(ramp, pattern) => {
+            Finish::new(t, Pattern::Linoleum, ramp).details([pattern, 0])
+        }
+        Floor::Tiles(ramp, large) => Finish::new(t, Pattern::TileFloor, CHALK)
+            .accents(ramp, CHALK)
+            .details([u8::from(large), 0]),
+    };
+
+    finish.endless()
 }

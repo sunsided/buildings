@@ -20,6 +20,7 @@ mod cladding;
 mod facade;
 pub mod finish;
 mod inside;
+mod interior;
 pub mod palette;
 pub mod part;
 mod window;
