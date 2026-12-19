@@ -705,4 +705,24 @@ mod tests {
         let all: BTreeSet<u32> = house.rooms.iter().filter_map(|room| room.flat).collect();
         assert_eq!(flats, super::super::count(all.len()));
     }
+
+    /// Behind every street door of a type with entrance plates there are flats, so no plate reads like
+    /// `кв. 21-20`, in every block and section of several houses.
+    #[test]
+    fn every_entrance_plate_has_flats() {
+        let kinds = Kind::ALL.into_iter();
+        let kinds = kinds.filter(|k| matches!(Region::of(*k), Region::Russia | Region::Ukraine));
+        for kind in kinds {
+            for seed in [1, 17, 99] {
+                let house = Building::generate(Spec::usual(kind, seed));
+                for (_, block) in house.blocks() {
+                    let doors = block.openings.iter();
+                    for door in doors.filter(|o| o.kind == OpeningKind::StreetDoor) {
+                        let section = door.x[0].div_euclid(block.design.section.length());
+                        assert!(flats_of(block, section) > 0, "{kind:?} {seed}: {door:?}");
+                    }
+                }
+            }
+        }
+    }
 }
