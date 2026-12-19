@@ -52,9 +52,10 @@ fn every_room_is_reachable_from_its_stairwell() {
             }
         }
 
-        // Beside the lifts of the Twin Tower there are shafts and closets nobody gets into.
-        let is_shut =
-            |room: &Room| building.spec.kind == Kind::TwinTower && room.kind == RoomKind::Store;
+        // Beside the lifts of the Twin Tower there are shafts and closets nobody gets into, and garages in
+        // the house over the motorway.
+        let shuts = matches!(building.spec.kind, Kind::TwinTower | Kind::Schlangenbader);
+        let is_shut = |room: &Room| shuts && room.kind == RoomKind::Store;
         let rooms = (0..).zip(&building.rooms);
         let missed = rooms.filter(|(i, room)| !reached.contains(i) && !is_shut(room));
         assert_eq!(missed.count(), 0, "{:?}", building.spec);

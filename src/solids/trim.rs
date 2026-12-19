@@ -22,7 +22,7 @@ fn add_ledge(parts: &mut Parts, far: bool, y: [i32; 2], out: i32) {
         min: [x[0], y[0]],
         max: [x[1], y[1]],
     };
-    for piece in ledge.without(&holes(parts, far, x)) {
+    for piece in ledge.without(&holes(parts, far, x, 0)) {
         let [x, y] = [0, 1].map(|axis| [piece.min[axis], piece.max[axis]]);
         let bounds = parts.outside(far, x, y, [0, out]);
         parts.add(Material::Moulding, bounds, 0);

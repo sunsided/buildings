@@ -15,8 +15,9 @@ pub fn build(parts: &mut Parts) {
         }
 
         let own_ground = parts.design.has_own_ground(section);
-        for wall in parts.layout(section, 1).partitions.clone() {
-            for storey in i32::from(own_ground)..parts.design.storeys {
+        let levels = parts.design.first_level();
+        for wall in parts.layouts[0].partitions.clone() {
+            for storey in i32::from(own_ground)..levels {
                 add_partition(parts, &wall, section, storey);
             }
         }
@@ -26,18 +27,29 @@ pub fn build(parts: &mut Parts) {
                 add_partition(parts, &wall, section, 0);
             }
         }
+        for storey in levels..parts.design.storeys {
+            for wall in parts.layout(section, storey).partitions.clone() {
+                add_partition(parts, &wall, section, storey);
+            }
+        }
     }
 }
 
-/// The slab below `storey` (the ceiling of the last one for the top), open at the stairwell and
-/// above what leads in from the street.
+/// The slab below `storey` (the ceiling of the last one for the top), open at the stairwell, above
+/// what leads in from the street and above tunnels. Where the storey steps back, the roof of the one below
+/// is a terrace.
 fn add_slab(parts: &mut Parts, section: i32, storey: i32) {
     let start = parts.section_start(section);
     let floor = parts.floor(storey);
+    let [front, back] = parts.design.insets(storey.min(parts.design.storeys - 1));
     let slab = Rect {
-        min: [start, OUTER],
-        max: [parts.section_start(section + 1), parts.depth() - OUTER],
+        min: [start, front + OUTER],
+        max: [
+            parts.section_start(section + 1),
+            parts.depth() - back - OUTER,
+        ],
     };
+    add_terraces(parts, section, storey);
     let mut holes = Vec::new();
     let goes_up = storey < parts.design.storeys || parts.design.roof == Roof::Dome;
     if goes_up && parts.design.has_stairs() {
@@ -49,6 +61,15 @@ fn add_slab(parts: &mut Parts, section: i32, storey: i32) {
     }
     if storey == 0 {
         holes.extend(parts.ways_in(section));
+    } else {
+        let through = parts.passages.iter().filter(|p| {
+            let x = [start, parts.section_start(section + 1)];
+            p.min.y <= floor - INNER && p.max.y >= floor && p.min.x < x[1] && p.max.x > x[0]
+        });
+        holes.extend(through.map(|p| Rect {
+            min: [p.min.x, p.min.z],
+            max: [p.max.x, p.max.z],
+        }));
     }
 
     // Only its lower side can tell: rooms have floors of their own.
@@ -63,6 +84,27 @@ fn add_slab(parts: &mut Parts, section: i32, storey: i32) {
     }
 }
 
+/// The roof before `storey` where it steps back from the one below, between the outer walls below and
+/// those of the storey.
+fn add_terraces(parts: &mut Parts, section: i32, storey: i32) {
+    let floor = parts.floor(storey);
+    let start = parts.section_start(section);
+    let x = [
+        start.max(OUTER),
+        parts.section_start(section + 1).min(parts.length() - OUTER),
+    ];
+    for far in [false, true] {
+        if !parts.design.has_terrace(storey, far) {
+            continue;
+        }
+
+        let side = usize::from(far);
+        let [below, above] = [storey - 1, storey].map(|s| parts.design.insets(s)[side]);
+        let terrace = parts.outside(far, x, [floor - INNER, floor], [-above, -below - OUTER]);
+        parts.add(Material::Roof, terrace, 0);
+    }
+}
+
 /// One wall of one storey, with its door.
 fn add_partition(parts: &mut Parts, wall: &Partition, section: i32, storey: i32) {
     // The outermost wall of the first section is the gable.
@@ -74,9 +116,9 @@ fn add_partition(parts: &mut Parts, wall: &Partition, section: i32, storey: i32)
     let bottom = if storey == 0 { 0 } else { floor };
     let y = [bottom, floor + parts.design.storey_height - INNER];
     // Into the corner with the next wall, but not into the facade.
-    let end = (wall.span[1] + INNER).min(limit(parts, wall));
+    let end = (wall.span[1] + INNER).min(limit(parts, wall, storey));
     let first = if wall.across {
-        wall.span[0].max(OUTER)
+        wall.span[0].max(parts.design.insets(storey)[0] + OUTER)
     } else {
         wall.span[0]
     };
@@ -106,10 +148,10 @@ fn add_partition(parts: &mut Parts, wall: &Partition, section: i32, storey: i32)
     }
 }
 
-/// How far a wall may reach along its axis.
-fn limit(parts: &Parts, wall: &Partition) -> i32 {
+/// How far a wall of `storey` may reach along its axis.
+fn limit(parts: &Parts, wall: &Partition, storey: i32) -> i32 {
     if wall.across {
-        parts.depth() - OUTER
+        parts.depth() - parts.design.insets(storey)[1] - OUTER
     } else {
         parts.design.section.length()
     }

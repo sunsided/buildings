@@ -20,6 +20,7 @@ mod kyiv;
 mod layouts;
 mod mark_one;
 mod regional;
+mod schlange;
 mod soviet;
 mod tongzilou;
 mod ulaanbaatar;
@@ -92,6 +93,20 @@ pub enum Shape {
     Wave,
 }
 
+/// Storeys with a layout of their own, whose facades may lie further in than those below, so that the
+/// roof before them is a terrace.
+#[derive(Clone, Debug)]
+pub struct Level {
+    /// The lowest storey it applies to. It goes on up to the next level, or to the roof.
+    pub from: i32,
+    /// The layout, with the columns of [`Design::section`] but rows of its own. Its letters are in the legend
+    /// of that one.
+    pub plan: SectionPlan,
+    /// How far its facade on the entrance side lies behind that of [`Design::section`]. That on the far side
+    /// lies as far in as the plan leaves.
+    pub inset: i32,
+}
+
 /// The rules of one building type. Lengths are in units (see [`crate::units`]).
 #[derive(Clone, Debug)]
 #[expect(
@@ -106,6 +121,9 @@ pub struct Design {
     pub ground: Option<SectionPlan>,
     /// It applies to every so many sections.
     pub ground_every: i32,
+    /// Storeys from some height on with layouts of their own, from the lowest one up. Further up, facades
+    /// lie no further out than below. None of them is the ground floor, and there are no galleries.
+    pub levels: Vec<Level>,
     /// Number of storeys.
     pub storeys: i32,
     /// Floor to floor. A multiple of 4, so both flights of a storey have whole steps.
@@ -196,6 +214,7 @@ impl Design {
             Kind::KhuTapThe => hanoi::khu_tap_the(),
             Kind::TwinTower => hong_kong::twin_tower(),
             Kind::MarkOne => mark_one::design(spec.seed),
+            Kind::Schlangenbader => schlange::design(),
         }
     }
 
@@ -205,6 +224,7 @@ impl Design {
             section,
             ground: None,
             ground_every: 1,
+            levels: Vec::new(),
             storeys,
             storey_height: cm(275),
             plinth: cm(88),
@@ -277,9 +297,58 @@ impl Design {
     #[must_use]
     pub fn plan(&self, section: i32, storey: i32) -> &SectionPlan {
         let ground = self.ground.as_ref();
+        let level = self.level(storey).map(|(_, level)| &level.plan);
         ground
             .filter(|_| storey == 0 && self.has_own_ground(section))
+            .or(level)
             .unwrap_or(&self.section)
+    }
+
+    /// The level `storey` belongs to, with its number, if it belongs to one.
+    #[must_use]
+    pub fn level(&self, storey: i32) -> Option<(usize, &Level)> {
+        let below = self.levels.iter().take_while(|level| level.from <= storey);
+
+        below.enumerate().last()
+    }
+
+    /// The lowest storey of the first level; the number of storeys if there are none.
+    #[must_use]
+    pub fn first_level(&self) -> i32 {
+        self.levels.first().map_or(self.storeys, |level| level.from)
+    }
+
+    /// How far the facades of `storey` lie behind those of the ground floor: on the entrance side and on the
+    /// far side.
+    #[must_use]
+    pub fn insets(&self, storey: i32) -> [i32; 2] {
+        self.level(storey).map_or([0; 2], |(_, level)| {
+            let back = self.section.depth() - level.inset - level.plan.depth();
+            [level.inset, back]
+        })
+    }
+
+    /// The storeys in steps whose facades lie equally far in: the lowest storey of each, and how far in they
+    /// lie on both sides. Without levels, there is one.
+    #[must_use]
+    pub fn steps(&self) -> Vec<(i32, [i32; 2])> {
+        let mut steps: Vec<(i32, [i32; 2])> = Vec::new();
+        for storey in 0..self.storeys {
+            let insets = self.insets(storey);
+            if steps.last().is_none_or(|(_, below)| *below != insets) {
+                steps.push((storey, insets));
+            }
+        }
+
+        steps
+    }
+
+    /// Whether `storey` steps back from the one below on the `far` side, so that one walks out on its roof.
+    #[must_use]
+    pub fn has_terrace(&self, storey: i32, far: bool) -> bool {
+        let side = usize::from(far);
+
+        storey > 0 && self.insets(storey)[side] > self.insets(storey - 1)[side]
     }
 
     /// Whether there is a stairwell in every section. A wing may have none where its galleries lead to

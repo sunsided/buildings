@@ -19,7 +19,8 @@ pub fn build(parts: &mut Parts) {
     match parts.design.roof {
         Roof::Eaves => {
             let x = [-4, parts.length() + 4];
-            let z = [-EAVES, parts.depth() + EAVES];
+            let [front, back] = parts.design.insets(parts.design.storeys - 1);
+            let z = [front - EAVES, parts.depth() - back + EAVES];
             parts.add(Material::Roof, IBox::new(x, [top, top + 2], z), 0);
         }
         Roof::Parapet(height) => {
@@ -72,9 +73,10 @@ fn add_cornice(parts: &mut Parts, top: i32) {
 
 /// A roof slab between the outer walls.
 fn add_sunk_roof(parts: &mut Parts, top: i32) {
+    let [front, back] = parts.design.insets(parts.design.storeys - 1);
     let [x, z] = [
         [OUTER, parts.length() - OUTER],
-        [OUTER, parts.depth() - OUTER],
+        [front + OUTER, parts.depth() - back - OUTER],
     ];
     let x = if parts.is_closed() {
         [0, parts.length()]
@@ -84,19 +86,22 @@ fn add_sunk_roof(parts: &mut Parts, top: i32) {
     parts.add(Material::Roof, IBox::new(x, [top, top + 2], z), 0);
 }
 
-/// A band around the building, reaching `out` units out of the facades. A closed one has no ends.
+/// A band around the building, reaching `out` units out of the facades of the last storey. A closed one has
+/// no ends.
 fn add_rim(parts: &mut Parts, material: Material, y: [i32; 2], out: [i32; 2]) {
     let reach = if parts.is_closed() { 0 } else { out[1] };
     let x = [-reach, parts.length() + reach];
+    let last = parts.design.storeys - 1;
     for far in [false, true] {
-        let bounds = parts.outside(far, x, y, out);
+        let bounds = parts.outside_of(last, far, x, y, out);
         parts.add(material, bounds, 0);
     }
     if parts.is_closed() {
         return;
     }
 
-    let z = [-out[0], parts.depth() + out[0]];
+    let [front, back] = parts.design.insets(last);
+    let z = [front - out[0], parts.depth() - back + out[0]];
     let length = parts.length();
     for x in [[-out[1], -out[0]], [length + out[0], length + out[1]]] {
         parts.add(material, IBox::new(x, y, z), 0);

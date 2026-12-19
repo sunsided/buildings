@@ -46,7 +46,7 @@ pub enum OpeningKind {
     StairWindow,
     /// The street door of a section.
     StreetDoor,
-    /// A door to the gallery, of a flat or the stairs.
+    /// A door to the gallery, of a flat or the stairs, or one to a terrace.
     GalleryDoor,
 }
 
@@ -72,7 +72,7 @@ pub struct Opening {
 /// A door inside the building.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Door {
-    /// Indices into [`Building::rooms`] of the rooms it connects; `None` is the gallery.
+    /// Indices into [`Building::rooms`] of the rooms it connects; `None` is the gallery or a terrace.
     pub rooms: [Option<u32>; 2],
     /// The opening in the wall.
     pub bounds: IBox,
@@ -266,7 +266,7 @@ impl Building {
             self.depth()
         };
         let at = if opening.far {
-            size - OUTER
+            size - OUTER + opening.out
         } else {
             OUTER - 1 - opening.out
         };
@@ -380,7 +380,12 @@ impl Parts {
             [0; 2]
         };
         let plans = std::iter::once(&design.section).chain(&design.ground);
-        let layouts = plans.map(|p| Layout::new(p, landing, design.gallery.is_some()));
+        let plans = plans.map(|plan| (plan, 0));
+        let levels = design.levels.iter().map(|level| (&level.plan, level.inset));
+        let layouts = plans.chain(levels).map(|(plan, inset)| {
+            let landing = landing.map(|z| z - inset);
+            Layout::new(plan, landing, design.gallery.is_some()).shifted(inset)
+        });
         let layouts = layouts.collect();
 
         Self {
@@ -432,7 +437,13 @@ impl Parts {
     /// The layout of a storey.
     #[must_use]
     pub fn layout(&self, section: i32, storey: i32) -> &Layout {
-        &self.layouts[usize::from(storey == 0 && self.design.has_own_ground(section))]
+        if storey == 0 && self.design.has_own_ground(section) {
+            return &self.layouts[1];
+        }
+
+        let after = 1 + usize::from(self.design.ground.is_some());
+        let level = self.design.level(storey).map(|(i, _)| after + i);
+        &self.layouts[level.unwrap_or(0)]
     }
 
     /// Whether the ends of the building meet.
@@ -479,6 +490,21 @@ impl Parts {
         };
 
         IBox::new(x, y, z)
+    }
+
+    /// The same before the facade of `storey`, which may lie further in.
+    #[must_use]
+    pub fn outside_of(
+        &self,
+        storey: i32,
+        far: bool,
+        x: [i32; 2],
+        y: [i32; 2],
+        out: [i32; 2],
+    ) -> IBox {
+        let inset = self.design.insets(storey)[usize::from(far)];
+
+        self.outside(far, x, y, out.map(|o| o - inset))
     }
 
     /// The same at the ends of the building, over `z` across it; `far` is the second end.
@@ -588,6 +614,10 @@ impl Parts {
             self.add_undercroft(key, section);
             return;
         }
+        if kind == RoomKind::Tunnel {
+            self.add_tunnel(&volumes, storey);
+            return;
+        }
 
         let flat = self.flat(flat, section, storey);
         let private = matches!(kind, RoomKind::Living | RoomKind::Bedroom);
@@ -612,7 +642,8 @@ impl Parts {
 
     /// The space over the cells drawn as `key` on a storey, between the heights `y`.
     fn volumes(&self, key: char, section: i32, storey: i32, y: [i32; 2]) -> Vec<IBox> {
-        let inside = [OUTER - 1, self.depth() - OUTER + 1];
+        let [front, back] = self.design.insets(storey);
+        let inside = [front + OUTER - 1, self.depth() - back - OUTER + 1];
         let start = self.section_start(section);
         let (_, kind) = self.design.section.room(key);
         let areas = &self.layout(section, storey).areas;
@@ -690,6 +721,32 @@ impl Parts {
             let from = v.min.x + if first { OUTER } else { INNER };
             IBox::new([from, v.max.x], [0, v.max.y], [0, depth])
         }));
+    }
+
+    /// Note the part of a tunnel on `storey` that lies in `volumes`. It reaches down to the street, or to
+    /// that part on the storey below, and stays clear of the walls beside it. On the street, it has a road
+    /// of asphalt.
+    fn add_tunnel(&mut self, volumes: &[IBox], storey: i32) {
+        let bottom = if storey == 0 {
+            0
+        } else {
+            self.floor(storey) - INNER
+        };
+        let depth = self.depth();
+        let tubes = volumes.iter().map(|v| {
+            let front = v.min.z + if v.min.z < OUTER { 1 } else { INNER };
+            let back = v.max.z.min(depth - OUTER);
+            IBox::new([v.min.x, v.max.x], [bottom, v.max.y], [front, back])
+        });
+        let tubes: Vec<IBox> = tubes.collect();
+        if storey == 0 {
+            for tube in &tubes {
+                let road = IBox::new([tube.min.x, tube.max.x], [0, 1], [tube.min.z, tube.max.z]);
+                self.add(Material::Roof, road, 0);
+            }
+        }
+
+        self.passages.extend(tubes);
     }
 
     /// Note the open space drawn as `key` on the ground floor, beside the walls that stand there.

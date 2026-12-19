@@ -58,11 +58,13 @@ pub enum Kind {
     Tongzilou,
     /// Dormitory of a transport fleet in Changsha, its rooms on one side of a corridor.
     ChangshaDormitory,
+    /// The terraced house of West Berlin that a motorway runs through, on Schlangenbader Straße.
+    Schlangenbader,
 }
 
 impl Kind {
     /// Every type, in catalogue order.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Kt,
         Self::Khrushchivka,
         Self::Khrushchyovka,
@@ -75,6 +77,7 @@ impl Kind {
         Self::P2,
         Self::Qp64,
         Self::FrankfurterTor,
+        Self::Schlangenbader,
         Self::Falowiec,
         Self::Series119,
         Self::TuffHouse,
@@ -119,6 +122,7 @@ impl Kind {
             Self::KhuTapThe => "Khu tap the",
             Self::TwinTower => "Twin Tower",
             Self::MarkOne => "Mark I",
+            Self::Schlangenbader => "Schlangenbader",
         }
     }
 
@@ -151,6 +155,7 @@ impl Kind {
             Self::KhuTapThe => "Thanh Cong estate, Hanoi, 1974",
             Self::TwinTower => "Galleries around two courts, Hong Kong, 1970",
             Self::MarkOne => "Resettlement block, Hong Kong, from 1954",
+            Self::Schlangenbader => "Over a motorway, West Berlin, from 1976",
         }
     }
 
@@ -160,6 +165,8 @@ impl Kind {
         match self {
             Self::RingHouse => 26..=26,
             Self::Falowiec => 1..=16,
+            // As long as the whole house.
+            Self::Schlangenbader => 1..=19,
             Self::FrankfurterTor | Self::TwinTower | Self::MarkOne => 1..=1,
             _ => 1..=8,
         }
@@ -172,7 +179,11 @@ impl Kind {
             Self::RingHouse => 26,
             Self::Falowiec => 5,
             Self::FrankfurterTor | Self::TwinTower | Self::MarkOne => 1,
-            Self::Kt | Self::HdbSlab | Self::Tongzilou | Self::ChangshaDormitory => 2,
+            Self::Kt
+            | Self::HdbSlab
+            | Self::Tongzilou
+            | Self::ChangshaDormitory
+            | Self::Schlangenbader => 2,
             Self::Stalinka
             | Self::Kommunalka
             | Self::P44
