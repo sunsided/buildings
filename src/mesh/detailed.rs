@@ -26,6 +26,10 @@ pub(super) const REACH: i32 = 15;
 /// Texels per record. The shader uses the same number.
 pub(super) const RECORD: i32 = 8;
 
+/// The byte of a record, counted from its start, with the number of the box of the room behind it:
+/// the alpha of its last texel. The shader looks there too.
+pub(super) const ROOM_BYTE: usize = RECORD as usize * 4 - 1;
+
 /// The faces to draw, with what they are made of: whole banisters, and outer walls in panels.
 pub(super) fn prepare(
     building: &Building,
@@ -90,7 +94,7 @@ fn put_record(chunk: &mut Chunk, number: u32, finish: &Finish) -> i32 {
     let at = index(number * RECORD) * 4;
     chunk.texels[at..at + 28].copy_from_slice(&record(finish));
     // The number of the box of the room behind it, see `bake::Making::add_room`: none yet.
-    chunk.texels[at + 31] = 0;
+    chunk.texels[at + ROOM_BYTE] = 0;
 
     number
 }

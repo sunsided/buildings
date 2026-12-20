@@ -153,7 +153,7 @@ fn forget_rooms(chunk: &mut Chunk, records: Option<usize>) {
     if let Some(records) = records {
         let texels = index(detailed::RECORD) * 4;
         for record in chunk.texels.chunks_exact_mut(texels).take(records) {
-            record[texels - 1] = 0;
+            record[detailed::ROOM_BYTE] = 0;
         }
         return;
     }
@@ -489,7 +489,7 @@ impl Making {
         };
 
         if self.finishes.is_some() {
-            let at = (self.next * index(detailed::RECORD) + 7) * 4 + 3;
+            let at = self.next * index(detailed::RECORD) * 4 + detailed::ROOM_BYTE;
             self.chunk.texels[at] = u8::try_from(number).unwrap_or_default();
             return;
         }
@@ -860,7 +860,7 @@ mod tests {
 
                 let detailed = Chunk::new(&building, zone, Look::Detailed);
                 let records = detailed.texels.chunks(index(detailed::RECORD) * 4);
-                let numbered = records.filter(|r| r[31] > 0).count();
+                let numbered = records.filter(|r| r[detailed::ROOM_BYTE] > 0).count();
                 assert!(numbered > 0, "{kind:?} {zone:?}");
                 assert!(behind::size(&detailed).is_some(), "{kind:?} {zone:?}");
             }
