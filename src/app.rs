@@ -63,7 +63,8 @@ pub fn start() -> Result<()> {
         canvas_id: Some("game".into()),
         web_css_size: true,
         web_preload: Some(Vec::new()),
-        power_preference: wgpu::PowerPreference::LowPower,
+        // Laptops with two GPUs would otherwise draw the city on the slower one.
+        power_preference: wgpu::PowerPreference::HighPerformance,
         ..AppConfig::default()
     })
 }

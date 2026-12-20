@@ -334,45 +334,46 @@ impl Stage {
         walker: Option<&Walker>,
         eye: Vec3,
     ) -> bool {
-        let has_worked = self.load_zones(gfx, building, walker, eye);
-        if has_worked {
+        let (has_worked, is_close) = self.load_zones(gfx, building, walker, eye);
+        if is_close {
             self.casters += 1;
         }
 
         has_worked
     }
 
-    /// [`Self::load`], without counting what changed.
+    /// [`Self::load`], without counting what changed. Also returns whether what was put up may cast
+    /// shadows of the lanterns: the zones of the home, or houses of the town close by.
     fn load_zones(
         &mut self,
         gfx: &mut Graphics,
         building: &Arc<Building>,
         walker: Option<&Walker>,
         eye: Vec3,
-    ) -> bool {
-        let mut has_worked = false;
+    ) -> (bool, bool) {
+        let (mut has_worked, mut is_close) = (false, false);
         if let Some(town) = &mut self.town {
-            has_worked = crate::app::tour::span("town load", || town.load(gfx, eye));
+            (has_worked, is_close) = crate::app::tour::span("town load", || town.load(gfx, eye));
             let is_near = walker.is_some_and(|w| distance(building, w) < PREPARED);
             if !is_near {
                 self.open.clear();
-                return has_worked;
+                return (has_worked, is_close);
             }
         }
         self.workshop.next_frame();
         loop {
             if let Some(finished) = self.workshop.finished() {
                 crate::app::tour::span("zones put up", || self.put_up(gfx, building, finished));
-                has_worked = true;
+                (has_worked, is_close) = (true, true);
                 continue;
             }
             if !self.workshop.has_room(Grade::Rough) {
-                return has_worked;
+                return (has_worked, is_close);
             }
             let next =
                 crate::app::tour::span("zones next", || self.next_job(gfx, building, walker, eye));
             let Some((spot, grade)) = next else {
-                return has_worked;
+                return (has_worked, is_close);
             };
 
             self.workshop.begin(Job {

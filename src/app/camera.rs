@@ -6,7 +6,6 @@ use game_toolkit::prelude::{
 use glam::{Vec2, Vec3};
 
 use super::options::Options;
-use super::stage::VIEW;
 use super::weather::Conditions;
 use crate::building::Building;
 use crate::units::{IBox, float, metres};
@@ -27,6 +26,9 @@ const FINEST: f32 = 14.0;
 /// The same while circling, as a share of the distance: about what is in view there, so a texel is
 /// about a pixel.
 const FINEST_CIRCLING: f32 = 0.8;
+/// The radius of the largest area with shadows in the city, in metres. Houses further away are deep in
+/// the haze, and the fewer that cast shadows, the fewer are drawn into their maps in each frame.
+const CITY_SHADOWS: f32 = 300.0;
 /// How many times as large as the one before it an area with shadows is at most.
 const COARSER: f32 = 4.0;
 
@@ -186,7 +188,8 @@ impl View {
     }
 
     /// The areas with shadows, the finest first. Those are around what one looks at, and the last one
-    /// holds the whole building wherever one stands, or all one can see if one is `in_city`.
+    /// holds the whole building wherever one stands, or [`CITY_SHADOWS`] around it if one is
+    /// `in_city`.
     ///
     /// On foot they always have the same sizes, indoors as well. So shadows neither change nor crawl
     /// on the way.
@@ -198,7 +201,7 @@ impl View {
             (self.orbit.distance * FINEST_CIRCLING).max(FINEST)
         };
         let largest = if in_city {
-            area(middle, VIEW)
+            area(middle, CITY_SHADOWS)
         } else {
             shadows(self.extent, weather.sun_height())
         };
@@ -509,7 +512,7 @@ mod tests {
 
     #[test]
     fn areas_with_shadows_grow_in_even_steps() {
-        for largest in [5.0, 14.0, 60.0, 150.0, 330.0, VIEW] {
+        for largest in [5.0, 14.0, 60.0, 150.0, CITY_SHADOWS, 330.0, 700.0] {
             let areas = nested(Vec3::X, FINEST, area(Vec3::ZERO, largest));
             assert!(areas.len() <= MAX_DIRECTIONAL_SHADOWS);
             assert!(areas[0].radius <= FINEST.max(largest));

@@ -75,6 +75,9 @@ const RELUCTANCE: f32 = 2.0;
 const SHY: f32 = 45.0;
 /// Threads that make far houses. Browsers have none, there each would make a house in every frame.
 const THREADS: usize = if cfg!(target_arch = "wasm32") { 1 } else { 3 };
+/// Houses up to this far from the eye, in metres, may cast shadows of the lanterns that cast any: those
+/// are among the nearest to the eye, and light up to [`lanterns::RANGE`] around them.
+const CASTING: f32 = 80.0;
 /// Every how many frames what the town draws is logged, when debug logging is on.
 const TALLY: u32 = 120;
 
@@ -382,17 +385,18 @@ impl Town {
     }
 
     /// Put up what is finished and order what is missing, nearest first. Returns whether anything was
-    /// put up.
-    pub fn load(&mut self, gfx: &mut Graphics, eye: Vec3) -> bool {
+    /// put up, and whether that changed a house close enough to `eye` to cast shadows of lanterns.
+    pub fn load(&mut self, gfx: &mut Graphics, eye: Vec3) -> (bool, bool) {
         crate::app::tour::span("town plan", || self.plan(gfx, eye));
         let frustum = Frustum::new(Mat4::from_cols_array_2d(&gfx.camera3d.view_proj()));
         self.loads = self.loads.wrapping_add(1);
         if self.loads.is_multiple_of(FORGETTING) {
             crate::app::tour::span("town forget", || self.forget(gfx, eye));
         }
-        let mut has_worked = false;
+        let (mut has_worked, mut is_close) = (false, false);
         for i in 0..self.far.len() {
             if let Some(made) = self.far[i].finished() {
+                is_close |= self.is_close(eye, made.0.spec);
                 crate::app::tour::span("town put up far", || self.put_up(gfx, made));
                 has_worked = true;
             }
@@ -413,6 +417,7 @@ impl Town {
             if let Some(model) = self.models.get_mut(&spec) {
                 model.copies = Some(pieces);
             }
+            is_close |= self.is_close(eye, spec);
             has_worked = true;
         }
         if !self.near.is_busy() {
@@ -430,7 +435,13 @@ impl Town {
 
         crate::app::tour::span("town light quiet", || self.light_quiet_houses(eye));
 
-        has_worked
+        (has_worked, is_close)
+    }
+
+    /// Whether a house of `spec` stands within [`CASTING`] of `eye`.
+    fn is_close(&self, eye: Vec3, spec: Spec) -> bool {
+        self.houses(eye)
+            .any(|h| h.lot.spec == spec && h.distance < CASTING)
     }
 
     /// Choose the windows of quiet houses whose models came in.
