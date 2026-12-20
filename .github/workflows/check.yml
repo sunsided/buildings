@@ -1,4 +1,5 @@
-# Runs all tests, among them the one that has Chrome compile all shaders.
+# Checks format and lints, natively and for the browser, and runs all tests, among them the one that
+# has Chrome compile all shaders.
 name: Check
 
 on:
@@ -20,7 +21,13 @@ jobs:
           persist-credentials: false
       - name: Install Rust
         run: |
-          rustup toolchain install stable --profile minimal
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown
           rustup default stable
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Lint for the browser
+        run: cargo clippy --locked --target wasm32-unknown-unknown --all-targets -- -D warnings
       - name: Test
         run: cargo test --locked -- --include-ignored
