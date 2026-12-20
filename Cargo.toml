@@ -12,7 +12,6 @@ description = "Seeded generator for walkable socialist-era housing in pixel-art 
 [dependencies]
 glam = "0.34"
 log = "0.4"
-# From git until the next release.
 game-toolkit = { version = "0.19.1", default-features = false, features = ["ui"] }
 
 # On the web the toolkit logs to the browser console itself.
