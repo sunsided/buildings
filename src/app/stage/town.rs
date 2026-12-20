@@ -21,11 +21,11 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use game_toolkit::prelude::{
-    Camera, Graphics, MaterialId, MeshId, MeshInstance, Painter, TextureId,
+    Camera, Graphics, MaterialId, MeshId, MeshInstance, MeshVertex, Painter, TextureId,
 };
 use glam::{BVec3, Mat4, Vec2, Vec3};
 
-use super::fittings::{self, Fitting, Made};
+use super::fittings::{self, Made};
 use super::hidden::{self, Bounds, Outline};
 use super::materials::Parts;
 use super::plates::{self, Plate};
@@ -136,9 +136,26 @@ struct Model {
     copies: Option<Vec<Pieces>>,
 }
 
-/// What comes from the threads for the far houses: the house, its boxes, its lamps and signs, and
-/// the windows that can be lit alone, which take too long to find out between two frames.
-type MadeFar = (Arc<Building>, Vec<Chunk>, Vec<Fitting>, Vec<LoneWindow>);
+/// What comes from the threads for the far houses, worked out there as it takes too long between two
+/// frames: all that [`Model`] needs, ready for the GPU.
+struct MadeFar {
+    /// The house as a shell.
+    building: Arc<Building>,
+    /// Its boxes, one for each block.
+    chunks: Vec<Chunk>,
+    /// Its lamps and signs outside, ready for the GPU.
+    fittings: Option<fittings::Prepared>,
+    /// The windows that can be lit alone, see [`lamps::lone_windows`].
+    lone: Vec<LoneWindow>,
+    /// See [`Model::outlines`].
+    outlines: Vec<Outline>,
+    /// The corners and triangles of its land.
+    land: (Vec<MeshVertex>, Vec<u32>),
+    /// Those of its aerials.
+    aerials: (Vec<MeshVertex>, Vec<u32>),
+    /// See [`Model::plates`].
+    plates: Vec<Plate>,
+}
 /// What comes from the thread for the near ones: the copies of each block and the parts that are
 /// new.
 type MadeNear = (Spec, Vec<Vec<Copy>>, Vec<(u32, Chunk)>);
@@ -422,7 +439,7 @@ impl Town {
         let (mut has_worked, mut is_close) = (false, false);
         for i in 0..self.far.len() {
             if let Some(made) = self.far[i].finished() {
-                is_close |= self.is_close(eye, made.0.spec);
+                is_close |= self.is_close(eye, made.building.spec);
                 crate::app::tour::span("town put up far", || self.put_up(gfx, made));
                 has_worked = true;
             }
@@ -664,19 +681,29 @@ impl Town {
     }
 
     /// Put up a new model as a box.
-    fn put_up(&mut self, gfx: &mut Graphics, (building, chunks, outside, lone): MadeFar) {
+    fn put_up(&mut self, gfx: &mut Graphics, made: MadeFar) {
+        let MadeFar {
+            building,
+            chunks,
+            fittings,
+            lone,
+            outlines,
+            land,
+            aerials,
+            plates,
+            ..
+        } = made;
         for chunk in &chunks {
             self.count(chunk);
         }
-        let outlines = Outline::of(&building);
         let model = Model {
             far: chunks.iter().map(|chunk| upload(gfx, chunk)).collect(),
             bounds: hidden::around_all(&outlines),
             outlines,
-            land: (ground::lot(gfx, &building), site(&building)),
-            aerials: aerials::mesh(gfx, &building),
-            plates: plates::of(&building),
-            fittings: fittings::upload(gfx, &outside),
+            land: (gfx.create_mesh(&land.0, &land.1), site(&building)),
+            aerials: aerials::upload(gfx, &aerials),
+            plates,
+            fittings: fittings.map(|f| fittings::upload_prepared(gfx, f)),
             lone,
             copies: None,
             building,
@@ -1483,10 +1510,18 @@ fn far_house(spec: Spec) -> MadeFar {
     let building = Building::shell(spec);
     let chunks = building.blocks().map(|(_, block)| far::chunk(block));
     let chunks = chunks.collect();
-    let fittings = fittings::outside(&building);
-    let lone = lamps::lone_windows(&building);
+    let outside = fittings::outside(&building);
 
-    (Arc::new(building), chunks, fittings, lone)
+    MadeFar {
+        fittings: fittings::prepare(&outside),
+        lone: lamps::lone_windows(&building),
+        outlines: Outline::of(&building),
+        land: ground::lot(&building),
+        aerials: aerials::shape(&building),
+        plates: plates::of(&building),
+        chunks,
+        building: Arc::new(building),
+    }
 }
 
 /// Send a part to the GPU.
@@ -1656,7 +1691,12 @@ mod tests {
     fn a_shell_looks_like_its_house_from_afar() {
         for kind in Kind::ALL {
             let spec = Spec::usual(kind, 17);
-            let (shell, chunks, outside, lone) = far_house(spec);
+            let MadeFar {
+                building: shell,
+                chunks,
+                lone,
+                ..
+            } = far_house(spec);
             let full = Building::generate(spec);
             if !full.design.is_on_pillars() {
                 assert!(shell.solids.len() < full.solids.len(), "{kind:?}");
@@ -1679,7 +1719,7 @@ mod tests {
             assert_eq!(lone, lamps::lone_windows(&full), "{kind:?}");
             assert_eq!(
                 format!("{:?}", fittings::outside(&full)),
-                format!("{outside:?}"),
+                format!("{:?}", fittings::outside(&shell)),
                 "{kind:?}"
             );
         }
