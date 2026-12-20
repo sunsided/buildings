@@ -587,6 +587,7 @@ impl Stage {
             let aerial = (self.aerials.1, pixel);
             let drawn_with = (aerial, self.fittings.material());
             town.draw(painter, view, toward, (self.handed, adapted), drawn_with);
+            town.tally(view, toward, self.handed);
             let horizon = horizon.min(VIEW);
             town.draw_land(painter, view, (materials.ground, horizon), adapted);
         }
