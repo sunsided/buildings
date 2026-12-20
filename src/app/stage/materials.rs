@@ -62,6 +62,12 @@ const PART_BLIND: &str = concat!(
     include_str!("../blind.wgsl")
 );
 
+/// Parts that houses in front hide: they only cast shadows.
+const PART_UNSEEN: &str = concat!(
+    include_str!("../shadow.wgsl"),
+    include_str!("../unseen.wgsl")
+);
+
 /// Houses far away.
 pub(super) const FAR: &str = concat!(
     include_str!("../lamps.wgsl"),
@@ -242,6 +248,8 @@ pub(super) struct Parts {
     pub open: MaterialId,
     /// Only casts the shadows of windows.
     pub blind: MaterialId,
+    /// Only casts the shadows of solid surfaces, for parts that houses in front hide.
+    pub unseen: MaterialId,
 }
 
 impl Parts {
@@ -257,6 +265,7 @@ impl Parts {
             solid: gfx.create_material(&solid),
             open: gfx.create_material(&open),
             blind: gfx.create_material(&still("part blind", PART_BLIND)),
+            unseen: gfx.create_material(&still("part unseen", PART_UNSEEN)),
         }
     }
 }
@@ -314,6 +323,7 @@ mod tests {
             ("aerial", AERIAL),
             ("plate", PLATE),
             ("part blind", PART_BLIND),
+            ("part unseen", PART_UNSEEN),
             ("dust", DUST),
             ("insects", INSECTS),
             ("halo", HALO),
