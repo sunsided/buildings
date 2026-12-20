@@ -210,18 +210,19 @@ impl Game for App {
         self.read_keys(ctx);
         self.view.update(ctx, &self.building, dt);
         self.move_home(&mut ctx.gfx);
+        // Here and not in `render`: the frame takes the camera before that runs.
+        let aside = self.hidden_share(&ctx.gfx);
+        self.view.aim(&mut ctx.gfx.camera3d, aside);
         let eye = Vec3::from(ctx.gfx.camera3d.eye);
         let walker = self.view.walker();
         self.has_loaded = self.stage.load(&mut ctx.gfx, &self.building, walker, eye);
         self.stage.adapt(&self.building, self.view.walker(), dt);
         self.stage.stir(&self.building, self.view.walker(), eye);
         self.fit_canvas(&mut ctx.gfx);
+        self.nudge(&mut ctx.gfx);
     }
 
     fn render(&mut self, ctx: &mut Context, frame: &mut Frame) {
-        let aside = self.hidden_share(&ctx.gfx);
-        self.view.aim(&mut ctx.gfx.camera3d, aside);
-        self.nudge(&mut ctx.gfx);
         let weather = self.options.weather.at(self.options.time);
         let toward = weather.toward(self.options.sun);
         let block = self.canvas.map_or(1, Canvas::block);
@@ -347,10 +348,6 @@ impl App {
             self.building = Arc::new(building);
             self.view.shift(-moved, &self.building);
             self.steady.shift(-moved);
-            // Until the next picture aims it, the city is loaded around where the camera is.
-            let camera = &mut gfx.camera3d;
-            camera.eye = (Vec3::from(camera.eye) - moved).to_array();
-            camera.target = (Vec3::from(camera.target) - moved).to_array();
         }
     }
 
