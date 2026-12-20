@@ -16,6 +16,7 @@ mod panel;
 mod stage;
 mod steady;
 mod theme;
+mod tour;
 mod weather;
 mod worker;
 mod workshop;
@@ -27,6 +28,7 @@ use pace::Pace;
 use panel::Panel;
 use stage::Stage;
 use steady::Steady;
+use tour::Tour;
 use weather::Conditions;
 
 /// What the window is called.
@@ -51,6 +53,8 @@ const MANY_PIXELS: u32 = 4_200_000;
 /// If no window or GPU is available.
 pub fn start() -> Result<()> {
     run::<App>(AppConfig {
+        // A tour measures how long frames take, not how often the screen shows them.
+        vsync: Options::from_start().tour.is_none(),
         title: TITLE.into(),
         width: 1280,
         height: 800,
@@ -163,6 +167,8 @@ struct App {
     has_loaded: bool,
     /// What the canvas was last set up for.
     canvas: Option<Canvas>,
+    /// The flight through the city, if one was asked for.
+    tour: Option<Tour>,
 }
 
 impl Game for App {
@@ -189,6 +195,7 @@ impl Game for App {
             pace: Pace::default(),
             has_loaded: false,
             canvas: None,
+            tour: options.tour.map(|length| Tour::new(&mut ctx.gfx, length)),
             options,
             building,
         };
@@ -202,32 +209,59 @@ impl Game for App {
     }
 
     fn update(&mut self, ctx: &mut Context, dt: f32) {
+        if let Some(tour) = &mut self.tour {
+            tour.begin();
+        }
+        tour::span("update", || self.update_timed(ctx, dt));
+    }
+
+    fn render(&mut self, ctx: &mut Context, frame: &mut Frame) {
+        tour::span("render", || self.render_timed(ctx, frame));
+        if let Some(tour) = &mut self.tour {
+            tour.end();
+        }
+    }
+}
+
+impl App {
+    /// See [`Game::update`].
+    fn update_timed(&mut self, ctx: &mut Context, dt: f32) {
         // `dt` is the time the last frame took.
-        if !self.has_loaded {
+        // A tour compares builds, so it keeps to the best quality the picture allows.
+        if !self.has_loaded && self.tour.is_none() {
             self.watch_speed(dt, ctx.gfx.window_size());
         }
 
         self.read_keys(ctx);
         self.view.update(ctx, &self.building, dt);
-        self.move_home(&mut ctx.gfx);
+        if let Some(tour) = &mut self.tour {
+            match tour.step(&mut ctx.gfx, dt, self.has_loaded) {
+                Some(by) => self.view.fly(by),
+                None => ctx.quit(),
+            }
+        }
+        tour::span("move home", || self.move_home(&mut ctx.gfx));
         // Here and not in `render`: the frame takes the camera before that runs.
         let aside = self.hidden_share(&ctx.gfx);
         self.view.aim(&mut ctx.gfx.camera3d, aside);
         let eye = Vec3::from(ctx.gfx.camera3d.eye);
         let walker = self.view.walker();
-        self.has_loaded = self.stage.load(&mut ctx.gfx, &self.building, walker, eye);
+        self.has_loaded = tour::span("load", || {
+            self.stage.load(&mut ctx.gfx, &self.building, walker, eye)
+        });
         self.stage.adapt(&self.building, self.view.walker(), dt);
         self.stage.stir(&self.building, self.view.walker(), eye);
         self.fit_canvas(&mut ctx.gfx);
         self.nudge(&mut ctx.gfx);
     }
 
-    fn render(&mut self, ctx: &mut Context, frame: &mut Frame) {
+    /// See [`Game::render`].
+    fn render_timed(&mut self, ctx: &mut Context, frame: &mut Frame) {
         let weather = self.options.weather.at(self.options.time);
         let toward = weather.toward(self.options.sun);
         let block = self.canvas.map_or(1, Canvas::block);
         let eye = ctx.gfx.camera3d.eye.into();
-        self.light_up(&mut ctx.gfx, &weather, eye);
+        tour::span("light up", || self.light_up(&mut ctx.gfx, &weather, eye));
         if let Some(dither) = ctx.gfx.post_effect_mut::<ShaderEffect>(self.dither) {
             dither.set_params(&weather.dither(block));
         }
@@ -238,11 +272,14 @@ impl Game for App {
         painter.clear(weather.haze());
         let pixel = self.canvas.map_or(0.0, |canvas| canvas.pixel(camera.fov_y));
         let view = (block, pixel);
-        self.stage
-            .draw(&mut painter, &camera, weather.horizon(), toward, view);
+        tour::span("draw", || {
+            self.stage
+                .draw(&mut painter, &camera, weather.horizon(), toward, view);
+        });
         let is_steady = self.canvas.is_some_and(Canvas::is_steady);
         if is_steady || sight.is_some() {
-            drop(painter);
+            // The scene is drawn when its painter goes.
+            tour::span("flush scene", || drop(painter));
             let scene = ctx.gfx.scene_bind_group_layout().clone();
             frame.custom(&mut ctx.gfx, |pass| {
                 if let Some(sight) = sight {
@@ -255,7 +292,7 @@ impl Game for App {
             painter = frame.painter(&mut ctx.gfx);
         }
         self.stage.draw_specks(&mut painter, eye, block);
-        drop(painter);
+        tour::span("flush scene", || drop(painter));
 
         let before = self.options;
         let lift = self.view.lift_storey(&self.building);
@@ -267,9 +304,7 @@ impl Game for App {
         );
         self.apply(before, ctx);
     }
-}
 
-impl App {
     /// Keyboard shortcuts.
     fn read_keys(&mut self, ctx: &mut Context) {
         let before = self.options;

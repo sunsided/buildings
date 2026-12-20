@@ -172,6 +172,11 @@ impl View {
         }
     }
 
+    /// Fly the circling camera by `by`, as a tour does.
+    pub fn fly(&mut self, by: Vec3) {
+        self.orbit.centre += by;
+    }
+
     /// Everything, the viewer included, has moved by `by`, and `building` is at the origin now.
     pub fn shift(&mut self, by: Vec3, building: &Building) {
         self.walker.feet += by;

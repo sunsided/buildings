@@ -384,16 +384,16 @@ impl Town {
     /// Put up what is finished and order what is missing, nearest first. Returns whether anything was
     /// put up.
     pub fn load(&mut self, gfx: &mut Graphics, eye: Vec3) -> bool {
-        self.plan(gfx, eye);
+        crate::app::tour::span("town plan", || self.plan(gfx, eye));
         let frustum = Frustum::new(Mat4::from_cols_array_2d(&gfx.camera3d.view_proj()));
         self.loads = self.loads.wrapping_add(1);
         if self.loads.is_multiple_of(FORGETTING) {
-            self.forget(gfx, eye);
+            crate::app::tour::span("town forget", || self.forget(gfx, eye));
         }
         let mut has_worked = false;
         for i in 0..self.far.len() {
             if let Some(made) = self.far[i].finished() {
-                self.put_up(gfx, made);
+                crate::app::tour::span("town put up far", || self.put_up(gfx, made));
                 has_worked = true;
             }
             if !self.far[i].is_busy() {
@@ -406,7 +406,7 @@ impl Town {
         }
 
         if let Some((spec, copies, parts)) = self.near.finished() {
-            self.add_parts(gfx, &parts);
+            crate::app::tour::span("town add parts", || self.add_parts(gfx, &parts));
             let bounds = |number| self.parts.get(number as usize)?.as_ref().map(|p| p.bounds);
             let pieces = copies.into_iter().map(|copies| Pieces::new(copies, bounds));
             let pieces = pieces.collect();
@@ -428,7 +428,7 @@ impl Town {
             }
         }
 
-        self.light_quiet_houses(eye);
+        crate::app::tour::span("town light quiet", || self.light_quiet_houses(eye));
 
         has_worked
     }

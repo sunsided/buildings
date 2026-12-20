@@ -36,6 +36,8 @@ pub(super) struct Options {
     pub at: Option<[f32; 3]>,
     /// Corners and the foot of walls get less light from all around.
     pub occlusion: bool,
+    /// Fly through the city for so many seconds, report how fast frames were and quit.
+    pub tour: Option<f32>,
 }
 
 impl Default for Options {
@@ -53,6 +55,7 @@ impl Default for Options {
             city: 0,
             at: None,
             occlusion: true,
+            tour: None,
         }
     }
 }
@@ -130,6 +133,7 @@ impl Options {
             "view" => self.view = Some(triple(value)?),
             "at" => self.at = Some(triple(value)?),
             "ao" => self.occlusion = switch(value)?,
+            "tour" => self.tour = Some(number(value).filter(|s| *s > 0.0)?),
             _ => return None,
         }
 

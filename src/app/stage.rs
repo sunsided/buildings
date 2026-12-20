@@ -352,7 +352,7 @@ impl Stage {
     ) -> bool {
         let mut has_worked = false;
         if let Some(town) = &mut self.town {
-            has_worked = town.load(gfx, eye);
+            has_worked = crate::app::tour::span("town load", || town.load(gfx, eye));
             let is_near = walker.is_some_and(|w| distance(building, w) < PREPARED);
             if !is_near {
                 self.open.clear();
@@ -362,14 +362,16 @@ impl Stage {
         self.workshop.next_frame();
         loop {
             if let Some(finished) = self.workshop.finished() {
-                self.put_up(gfx, building, finished);
+                crate::app::tour::span("zones put up", || self.put_up(gfx, building, finished));
                 has_worked = true;
                 continue;
             }
             if !self.workshop.has_room(Grade::Rough) {
                 return has_worked;
             }
-            let Some((spot, grade)) = self.next_job(gfx, building, walker, eye) else {
+            let next =
+                crate::app::tour::span("zones next", || self.next_job(gfx, building, walker, eye));
+            let Some((spot, grade)) = next else {
                 return has_worked;
             };
 
@@ -643,7 +645,9 @@ impl Stage {
             let view = (eye.into(), &frustum);
             let aerial = (self.aerials.1, pixel);
             let drawn_with = (aerial, self.fittings.material());
-            town.draw(painter, view, toward, (self.handed, adapted), drawn_with);
+            crate::app::tour::span("town draw", || {
+                town.draw(painter, view, toward, (self.handed, adapted), drawn_with);
+            });
             town.tally(view, toward, self.handed);
             let horizon = horizon.min(VIEW);
             town.draw_land(painter, view, (materials.ground, horizon), adapted);
