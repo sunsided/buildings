@@ -86,6 +86,7 @@ cargo run --release -- type=wbs70 seed=114 time=night look=detailed
 | `panel` | `0` to start without the panel |
 | `view` | yaw and pitch in degrees, then the distance in metres, e.g. `35,12,85` |
 | `ao` | `0` to leave corners as light as open walls (no ambient occlusion) |
+| `tour` | fly through the city for so many seconds, log how long frames took and quit (best with `RUST_LOG=warn`) |
 
 ## Known flaws
 
