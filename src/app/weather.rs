@@ -213,6 +213,10 @@ impl Conditions {
             }),
             points: points.collect(),
             sky: None,
+            // Corners are darkened by a pass of our own, see `occlusion`.
+            environment: None,
+            probes: None,
+            occlusion: None,
         }
     }
 }
