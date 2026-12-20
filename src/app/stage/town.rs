@@ -17,12 +17,13 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
 
 use game_toolkit::prelude::{
     Camera, Graphics, MaterialId, MeshId, MeshInstance, Painter, TextureId,
 };
-use glam::{Mat4, Vec2, Vec3};
+use glam::{BVec3, Mat4, Vec2, Vec3};
 
 use super::fittings::{self, Fitting, Made};
 use super::hidden::{self, Bounds, Outline};
@@ -60,6 +61,10 @@ const AHEAD: f32 = 110.0;
 const KEPT: f32 = NEAR + 2.0 * AHEAD;
 /// Every how many loads what is out of reach is forgotten.
 const FORGETTING: u32 = 60;
+/// The size of the cells, in metres, by which the copies of a block are asked whether houses in front
+/// hide them: about a section long and four storeys high, and thin enough across a house that its
+/// facades are not in one.
+const CELL: Vec3 = Vec3::new(12.0, 12.0, 4.0);
 /// Up to this distance lanterns are drawn, and over how many metres before they appear pixel by pixel.
 const LANTERNS: [f32; 2] = [320.0, 80.0];
 /// The same for house numbers, which are hardly a pixel there.
@@ -89,6 +94,25 @@ struct Loaded {
     triangles: usize,
     /// Its bytes on the GPU: texture and meshes.
     bytes: [usize; 2],
+    /// The box around all its meshes.
+    bounds: Bounds,
+}
+
+/// The copies of parts that a block is made of nearby, in cells.
+struct Pieces {
+    /// The copies, those of each cell together.
+    copies: Vec<Copy>,
+    /// The cells.
+    cells: Vec<Cluster>,
+}
+
+/// Copies of parts near each other.
+#[derive(Clone, Debug, PartialEq)]
+struct Cluster {
+    /// The box around them, in the house, not turned.
+    bounds: Bounds,
+    /// Where they are among [`Pieces::copies`].
+    copies: Range<usize>,
 }
 
 /// What all houses generated from the same spec share.
@@ -110,7 +134,7 @@ struct Model {
     /// Its lamps and signs outside, not turned; `None` if it has none.
     fittings: Option<Made>,
     /// What each of its blocks is made of nearby, once that has been made.
-    copies: Option<Vec<Vec<Copy>>>,
+    copies: Option<Vec<Pieces>>,
 }
 
 /// What comes from the threads for the far houses: the house, its boxes, and its lamps and signs,
@@ -119,6 +143,17 @@ type MadeFar = (Arc<Building>, Vec<Chunk>, Vec<Fitting>);
 /// What comes from the thread for the near ones: the copies of each block and the parts that are
 /// new.
 type MadeNear = (Spec, Vec<Vec<Copy>>, Vec<(u32, Chunk)>);
+
+impl Tally {
+    /// Note `copies` that were not drawn, as they are out of view or hidden.
+    fn skip(&mut self, copies: usize, is_out_of_view: bool) {
+        if is_out_of_view {
+            self.out_of_view += copies;
+        } else {
+            self.hidden += copies;
+        }
+    }
+}
 
 /// A lot, with what would take too long to find out in every frame.
 struct Site {
@@ -369,8 +404,11 @@ impl Town {
 
         if let Some((spec, copies, parts)) = self.near.finished() {
             self.add_parts(gfx, &parts);
+            let bounds = |number| self.parts.get(number as usize)?.as_ref().map(|p| p.bounds);
+            let pieces = copies.into_iter().map(|copies| Pieces::new(copies, bounds));
+            let pieces = pieces.collect();
             if let Some(model) = self.models.get_mut(&spec) {
-                model.copies = Some(copies);
+                model.copies = Some(pieces);
             }
             has_worked = true;
         }
@@ -508,7 +546,8 @@ impl Town {
         }
 
         let copies = self.models.values().filter_map(|m| m.copies.as_ref());
-        let unused = unused(&self.parts, copies.flatten().flatten());
+        let copies = copies.flatten().flat_map(|pieces| &pieces.copies);
+        let unused = unused(&self.parts, copies);
         for number in &unused {
             if let Some(part) = self.parts[*number as usize].take() {
                 self.uncount(&part);
@@ -749,11 +788,17 @@ impl Town {
                     let share = share(distance, is_seen);
                     let drawn = share.min(kept);
                     if drawn > 0.0 {
-                        copies += parts[i].len();
+                        let pieces = &parts[i];
+                        copies += pieces.copies.len();
                         let tint = [adapted, drawn, number];
                         // Their glass would keep the sun out of the rooms that come in.
                         let has_glass = !is_home || handed <= 0.0;
-                        self.draw_parts(painter, &parts[i], house.place, tint, has_glass);
+                        for cell in &pieces.cells {
+                            let is_unseen = is_unseen(cell, &house.place, is_seen, (&bodies, eye));
+                            let copies = &pieces.copies[cell.copies.clone()];
+                            let how = (has_glass, is_unseen);
+                            self.draw_parts(painter, copies, house.place, tint, how);
+                        }
                     }
 
                     share
@@ -824,26 +869,29 @@ impl Town {
         for (i, (outline, distance)) in house.blocks(eye).enumerate() {
             let is_seen = is_house_seen && (!is_mixed || is_seen(outline.bounds));
             let is_drawn = is_house_shading && is_shading(outline.bounds);
-            let copies = house.model.copies.as_ref().map(|parts| &parts[i]);
-            let share = copies
+            let pieces = house.model.copies.as_ref().map(|parts| &parts[i]);
+            let share = pieces
                 .filter(|_| is_drawn)
                 .map_or(0.0, |_| share(distance, is_seen));
             let drawn = share.min(kept);
-            if let Some(copies) = copies {
+            let is_in_view = frustum.sees(outline.bounds);
+            if let Some(pieces) = pieces {
                 if drawn > 0.0 {
                     tally.from_parts += 1;
-                    tally.copies += copies.len();
-                    for copy in copies {
-                        tally.parts.insert(copy.part);
-                        tally.triangles += self.part(copy).map_or(0, |part| part.triangles);
+                    for cell in &pieces.cells {
+                        let copies = &pieces.copies[cell.copies.clone()];
+                        if is_unseen(cell, &house.place, is_seen, (bodies, eye)) {
+                            tally.skip(copies.len(), !is_seen && !is_in_view);
+                            continue;
+                        }
+                        tally.copies += copies.len();
+                        for copy in copies {
+                            tally.parts.insert(copy.part);
+                            tally.triangles += self.part(copy).map_or(0, |part| part.triangles);
+                        }
                     }
                 } else if self::share(distance, true) > 0.0 {
-                    let skipped = if frustum.sees(outline.bounds) {
-                        &mut tally.hidden
-                    } else {
-                        &mut tally.out_of_view
-                    };
-                    *skipped += copies.len();
+                    tally.skip(pieces.copies.len(), !is_in_view);
                 }
             }
             let far = &house.model.far[i];
@@ -876,14 +924,14 @@ impl Town {
 
     /// Draw a block of a house at `place` from its parts. With them go how used to the light indoors the
     /// eye is, the share of pixels to draw, and the number of the house. Their glass keeps the sun out
-    /// if it `has_glass`.
+    /// if it `has_glass`. If they are `unseen`, they only cast shadows.
     fn draw_parts(
         &self,
         painter: &mut Painter<'_>,
         copies: &[Copy],
         place: Mat4,
         [adapted, share, number]: [f32; 3],
-        has_glass: bool,
+        (has_glass, is_unseen): (bool, bool),
     ) {
         for copy in copies {
             let Some(part) = self.part(copy) else {
@@ -892,11 +940,18 @@ impl Town {
             let model = (place * copy.place).to_cols_array_2d();
             let copy = MeshInstance::new(model, [adapted, share, number, f32::from(copy.lamp)])
                 .with_params(copy.colours.map(f32::from));
-            if let Some(mesh) = part.solid {
-                painter.mesh_textured(mesh, copy, self.materials.solid, part.texture);
-            }
-            if let Some(mesh) = part.open {
-                painter.mesh_textured(mesh, copy, self.materials.open, part.texture);
+            if is_unseen {
+                // Open surfaces cast no shadows.
+                if let Some(mesh) = part.solid {
+                    painter.mesh_ex(mesh, copy, self.materials.unseen);
+                }
+            } else {
+                if let Some(mesh) = part.solid {
+                    painter.mesh_textured(mesh, copy, self.materials.solid, part.texture);
+                }
+                if let Some(mesh) = part.open {
+                    painter.mesh_textured(mesh, copy, self.materials.open, part.texture);
+                }
             }
             if let Some(mesh) = part.glazing.filter(|_| has_glass) {
                 painter.mesh_ex(mesh, copy, self.materials.blind);
@@ -1086,6 +1141,64 @@ fn nearest_bodies(blocks: impl Iterator<Item = (Outline, f32)>) -> Vec<Bounds> {
         .collect()
 }
 
+/// Whether the copies in `cell` of a block of a house at `place` only cast shadows: the block is not
+/// seen, or one of `bodies` hides the cell from `eye`.
+fn is_unseen(
+    cell: &Cluster,
+    place: &Mat4,
+    is_seen: bool,
+    (bodies, eye): (&[Bounds], Vec3),
+) -> bool {
+    !is_seen || is_hidden(hidden::placed(cell.bounds, place), bodies, eye)
+}
+
+impl Pieces {
+    /// `copies` in cells of [`CELL`]. `bounds` gives the box around a part by its number, if it is
+    /// there.
+    fn new(copies: Vec<Copy>, bounds: impl Fn(u32) -> Option<Bounds>) -> Self {
+        let mut keyed: Vec<_> = copies
+            .into_iter()
+            .map(|copy| {
+                let place = copy.place.w_axis.truncate();
+                let around = bounds(copy.part).map_or([place; 2], |b| turned(b, &copy.place));
+                let middle = (around[0] + around[1]) * 0.5;
+                ((middle / CELL).floor().as_ivec3().to_array(), around, copy)
+            })
+            .collect();
+        keyed.sort_by_key(|(cell, ..)| *cell);
+
+        let mut cells: Vec<Cluster> = Vec::new();
+        for (i, (cell, around, _)) in keyed.iter().enumerate() {
+            let is_same = i > 0 && keyed[i - 1].0 == *cell;
+            match cells.last_mut() {
+                Some(last) if is_same => {
+                    last.copies.end = i + 1;
+                    last.bounds = [last.bounds[0].min(around[0]), last.bounds[1].max(around[1])];
+                }
+                _ => cells.push(Cluster {
+                    bounds: *around,
+                    copies: i..i + 1,
+                }),
+            }
+        }
+
+        Self {
+            copies: keyed.into_iter().map(|(_, _, copy)| copy).collect(),
+            cells,
+        }
+    }
+}
+
+/// The box around `bounds` where `place` takes it, which may turn it any way.
+fn turned([low, high]: Bounds, place: &Mat4) -> Bounds {
+    let corner = |i: u8| Vec3::select(BVec3::new(i & 1 > 0, i & 2 > 0, i & 4 > 0), high, low);
+    let corners = (0..8).map(|i| place.transform_point3(corner(i)));
+
+    corners.fold([Vec3::MAX, Vec3::MIN], |[low, high], p| {
+        [low.min(p), high.max(p)]
+    })
+}
+
 /// Whether one of `bodies` hides all within `bounds` from `eye`.
 fn is_hidden(bounds: Bounds, bodies: &[Bounds], eye: Vec3) -> bool {
     bodies.iter().any(|b| hidden::is_behind(bounds, *b, eye))
@@ -1177,6 +1290,19 @@ fn drives(site: &Site) -> [Vec2; 2] {
         .map(|x| lot.middle + city::turned(Vec2::new(x, off), lot.turn))
 }
 
+/// The box around the meshes of `chunk`.
+fn bounds_of(chunk: &Chunk) -> Bounds {
+    let meshes = [&chunk.solid, &chunk.open, &chunk.glazing];
+    let corners = meshes
+        .into_iter()
+        .flat_map(|m| &m.vertices)
+        .map(|v| v.position);
+
+    corners.fold([Vec3::MAX, Vec3::MIN], |[low, high], p| {
+        [low.min(p), high.max(p)]
+    })
+}
+
 /// The numbers of the `parts` on the GPU that none of `copies` is of.
 fn unused<'a>(parts: &[Option<Loaded>], copies: impl Iterator<Item = &'a Copy>) -> Vec<u32> {
     let mut used = vec![false; parts.len()];
@@ -1212,6 +1338,7 @@ fn upload(gfx: &mut Graphics, chunk: &Chunk) -> Loaded {
     let meshes = [&chunk.solid, &chunk.open, &chunk.glazing];
 
     Loaded {
+        bounds: bounds_of(chunk),
         bytes: kit::size(chunk),
         solid,
         open,
@@ -1385,6 +1512,7 @@ mod tests {
                 texture: TextureId(number),
                 triangles: 2,
                 bytes: [4, 4],
+                bounds: [Vec3::ZERO; 2],
             })
         };
         let parts = [part(0), part(1), None, part(3), part(4)];
@@ -1400,6 +1528,64 @@ mod tests {
         assert_eq!(unused(&parts, copies.iter()), [1, 4]);
         assert_eq!(unused(&parts, [].iter()), [0, 1, 3, 4]);
         assert_eq!(unused(&[], copies.iter()), [0_u32; 0]);
+    }
+
+    /// The first block of a house of `kind` in cells, with the box around each of its parts.
+    fn pieces(kind: Kind) -> (Building, Pieces, HashMap<u32, Bounds>) {
+        let building = Building::generate(Spec::usual(kind, 17));
+        let (mut copies, parts) = Kit::new(Look::Painted).assemble_blocks(&building);
+        let bounds: HashMap<u32, Bounds> = parts.iter().map(|(n, c)| (*n, bounds_of(c))).collect();
+        let pieces = Pieces::new(copies.swap_remove(0), |n| bounds.get(&n).copied());
+
+        (building, pieces, bounds)
+    }
+
+    /// Cells take every copy of a block once, and each lies within the box of its cell.
+    #[test]
+    fn cells_hold_every_copy_of_a_block() {
+        let (building, pieces, bounds) = pieces(Kind::Khrushchyovka);
+        let (copies, _) = Kit::new(Look::Painted).assemble(&building);
+        assert!(pieces.cells.len() > 4, "{}", pieces.cells.len());
+
+        let mut end = 0;
+        for cell in &pieces.cells {
+            assert_eq!(cell.copies.start, end);
+            end = cell.copies.end;
+            let [low, high] = cell.bounds;
+            for copy in &pieces.copies[cell.copies.clone()] {
+                let [l, h] = turned(bounds[&copy.part], &copy.place);
+                assert!(
+                    low.cmple(l).all() && h.cmple(high).all(),
+                    "{copy:?} out of {cell:?}"
+                );
+            }
+        }
+        assert_eq!(end, pieces.copies.len());
+        assert_eq!(end, copies.len());
+        assert!(copies.iter().all(|copy| pieces.copies.contains(copy)));
+    }
+
+    /// A house seen whole hides some of its own cells behind it, those on its far side.
+    #[test]
+    fn a_house_hides_its_far_side_cell_by_cell() {
+        let (building, pieces, _) = pieces(Kind::Khrushchyovka);
+        let outlines = Outline::of(&building);
+        let bounds = hidden::around_all(&outlines);
+        let place = Mat4::from_translation(Vec3::Z * (YARD + 20.0 - bounds[0].z));
+        let house = (place, hidden::placed(bounds, &place), 20.0);
+        let blocks: Vec<_> = blocks(&outlines, house, EYE).collect();
+        let bodies = nearest_bodies(blocks.iter().copied());
+        assert!(!is_hidden(blocks[0].0.bounds, &bodies, EYE));
+
+        let is_hidden = |cell: &&Cluster| is_unseen(cell, &place, true, (&bodies, EYE));
+        let unseen = pieces.cells.iter().filter(is_hidden).count();
+        assert!((1..pieces.cells.len()).contains(&unseen), "{unseen}");
+        assert!(
+            pieces
+                .cells
+                .iter()
+                .all(|cell| is_unseen(cell, &place, false, (&[], EYE)))
+        );
     }
 
     /// Houses whose parts are made keep them a good way further on.
