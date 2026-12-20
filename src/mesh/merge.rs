@@ -2,24 +2,31 @@
 //! instead of a few for every copy. Where the copies go, their colours and their lamps go into the
 //! corners, and the textures of their parts into one.
 
+use std::sync::Arc;
+
 use glam::Vec3;
 
-use super::bake::{Atlas, Chunk, Geometry, MAX_WIDTH, ROOM_CODE, Vertex};
-use super::behind::{self, Behind};
+use super::bake::{Atlas as Texture, Chunk, Geometry, MAX_WIDTH, ROOM_CODE, Vertex};
+use super::behind::{self, Atlas, Behind};
 use super::detailed::{RECORD, ROOM_BYTE, rows};
 use crate::kit::Copy;
 use crate::units::{cell, float, index};
 
-/// The copies as few chunks as their textures allow, each with the box around it. `part` gives
-/// the part of a number; copies of parts it does not know are left out.
+/// The copies as few chunks as their textures allow. `part` gives the part of a number; copies of
+/// parts it does not know are left out. The rooms behind their windows are those of `rooms`, the
+/// atlas of the building they are of: parts may have been made for another one.
 #[must_use]
-pub fn merge<'a>(copies: &[Copy], part: &impl Fn(u32) -> Option<&'a Chunk>) -> Vec<Chunk> {
-    if let Some(chunk) = merged(copies, part, true) {
+pub fn merge<'a>(
+    copies: &[Copy],
+    part: &impl Fn(u32) -> Option<&'a Chunk>,
+    rooms: &Arc<Atlas>,
+) -> Vec<Chunk> {
+    if let Some(chunk) = merged(copies, part, Some(rooms)) {
         return vec![chunk];
     }
     if copies.len() < 2 {
         // Its part alone fitted, but perhaps only without the rooms behind its windows.
-        return merged(copies, part, false).into_iter().collect();
+        return merged(copies, part, None).into_iter().collect();
     }
 
     let mut copies = copies.to_vec();
@@ -33,8 +40,8 @@ pub fn merge<'a>(copies: &[Copy], part: &impl Fn(u32) -> Option<&'a Chunk>) -> V
     copies.sort_by(|a, b| at(a)[axis].total_cmp(&at(b)[axis]));
     let (first, second) = copies.split_at(copies.len() / 2);
 
-    let mut chunks = merge(first, part);
-    chunks.extend(merge(second, part));
+    let mut chunks = merge(first, part, rooms);
+    chunks.extend(merge(second, part, rooms));
     chunks
 }
 
@@ -53,12 +60,12 @@ struct Placed<'a> {
     rooms: Vec<u32>,
 }
 
-/// The copies as one chunk, with the rooms behind their windows if `has_rooms`; `None` if its texture
-/// would be too large.
+/// The copies as one chunk, with the rooms behind their windows from `rooms` if there are any; `None`
+/// if its texture would be too large.
 fn merged<'a>(
     copies: &[Copy],
     part: &impl Fn(u32) -> Option<&'a Chunk>,
-    has_rooms: bool,
+    rooms: Option<&Arc<Atlas>>,
 ) -> Option<Chunk> {
     let mut numbers: Vec<u32> = copies.iter().map(|copy| copy.part).collect();
     numbers.sort_unstable();
@@ -68,7 +75,7 @@ fn merged<'a>(
         .filter_map(|&n| Some((n, part(n)?)))
         .collect();
     let is_detailed = chunks.iter().any(|(_, chunk)| chunk.records > 0);
-    let (placed, rooms, [width, height], first) = place(&chunks, has_rooms)?;
+    let (placed, rooms, [width, height], first) = place(&chunks, rooms)?;
     let records = if is_detailed {
         rows(index(first), width)
     } else {
@@ -108,22 +115,22 @@ fn merged<'a>(
 type Layout<'a> = (Vec<Placed<'a>>, Option<Behind>, [i32; 2], i32);
 
 /// Where the texels of `chunks` go in a merged texture, and the boxes of the rooms behind their
-/// windows if `has_rooms`. With them come the size of what they take up below the records, and how
+/// windows if there are `rooms`. With them come the size of what they take up below the records, and how
 /// many records there are. `None` if the rooms do not fit.
-fn place<'a>(chunks: &[(u32, &'a Chunk)], has_rooms: bool) -> Option<Layout<'a>> {
+fn place<'a>(chunks: &[(u32, &'a Chunk)], rooms: Option<&Arc<Atlas>>) -> Option<Layout<'a>> {
     let size = |chunk: &Chunk| chunk.size.map(u32::cast_signed);
     let below = |chunk: &Chunk| {
         let [width, height] = size(chunk);
         [width, height - chunk.records]
     };
     let sizes: Vec<[i32; 2]> = chunks.iter().map(|(_, chunk)| below(chunk)).collect();
-    let atlas = Atlas::pack(&sizes);
+    let atlas = Texture::pack(&sizes);
 
     // Records of the detailed look fill whole rows of a part, as its width is a multiple of theirs.
     let capacity = |chunk: &Chunk| chunk.records * size(chunk)[0] / RECORD;
     let mut first = 0;
     let behind = chunks.iter().find_map(|(_, chunk)| chunk.behind.as_ref());
-    let mut rooms = behind.filter(|_| has_rooms).map(Behind::like);
+    let mut rooms = rooms.and_then(|atlas| Some(Behind::like(behind?, atlas)));
     let mut placed = Vec::with_capacity(chunks.len());
     for ((number, chunk), corner) in chunks.iter().zip(atlas.corners) {
         let numbers = match (&mut rooms, &chunk.behind) {
@@ -250,7 +257,7 @@ mod tests {
             let parts: std::collections::HashMap<u32, Chunk> = parts.into_iter().collect();
             let part = |number| parts.get(&number);
             let copies = &copies[0];
-            let merged = merge(copies, &part);
+            let merged = merge(copies, &part, &behind::Atlas::shared(&building));
             assert!(copies.len() > 50, "{look:?}: {}", copies.len());
             assert_eq!(merged.len(), 1, "{look:?}");
             let merged = &merged[0];

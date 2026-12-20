@@ -36,6 +36,7 @@ use crate::city::{self, Address, BLOCK, City, Lot, Plot, Road};
 use crate::kit::{self, Kit};
 use crate::lamps::{self, LoneWindow};
 use crate::mesh::bake::Chunk;
+use crate::mesh::behind::Atlas;
 use crate::mesh::{far, merge};
 use crate::spec::{Kind, Look, Spec};
 use crate::units::{float, metres};
@@ -1406,7 +1407,9 @@ fn near_worker(look: Look) -> Worker<Spec, MadeNear> {
         parts.extend(baked);
 
         let part = |number| parts.get(&number);
-        let blocks = copies.iter().map(|copies| merge::merge(copies, &part));
+        let blocks = building.blocks().zip(&copies);
+        let blocks =
+            blocks.map(|((_, block), copies)| merge::merge(copies, &part, &Atlas::shared(block)));
         let numbered = blocks
             .enumerate()
             .flat_map(|(n, pieces)| pieces.into_iter().map(move |p| (n, p)));
