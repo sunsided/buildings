@@ -9,19 +9,23 @@ fn is_open(place: vec3<f32>, open: vec4<f32>) -> bool {
 
 // What the fragments of a building with meshes of its own need to know: whether they face a room,
 // whether the rooms are on display, what the lamp does, and the last number of the corner as it is.
-// Corners give the first and the number of the lamp in one: the latter counts twice.
+// Corners give the first and the number of the lamp in one: the latter counts twice. The second also
+// has the share of pixels that the building fills while it takes the place of shared parts, the
+// instance's second: 4 more if the rooms are on display.
 fn carried(in: MeshVertexIn) -> vec4<f32> {
     let lamp = floor(in.color.x * 0.5);
-    let shown = select(0.0, 1.0, is_open(in.color.xyz, in.params));
-    return vec4<f32>(in.color.x - 2.0 * lamp, shown, lamp_state(i32(lamp), in.inst_color.z), in.color.w);
+    let shown = select(0.0, 4.0, is_open(in.color.xyz, in.params));
+    return vec4<f32>(in.color.x - 2.0 * lamp, shown + in.inst_color.y, lamp_state(i32(lamp), in.inst_color.z), in.color.w);
 }
 
 // Whether the rooms behind a fragment are on display.
 fn is_shown(in: VsOut) -> bool {
-    return in.color.y > 0.5;
+    return in.color.y > 2.0;
 }
 
-// It is always there as a whole.
+// Whether the pixel with that `threshold` is one of its share. The parts take the others, see
+// `closed.wgsl`.
 fn is_there(in: VsOut, threshold: f32) -> bool {
-    return true;
+    let share = in.color.y - select(0.0, 4.0, is_shown(in));
+    return threshold >= 1.0 - share;
 }

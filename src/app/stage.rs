@@ -52,6 +52,14 @@ const PREPARED: f32 = 800.0;
 /// Buildings with more outside zones than this take long enough to watch them grow.
 const MANY_ZONES: usize = 20;
 
+/// In the city, how long the home takes to change from shared parts to its own zones, pixel by pixel,
+/// in seconds.
+const HANDING: f32 = 0.5;
+
+/// Closer than this to the facades of the home, in units, its own zones take over before they are
+/// fine: one could walk in otherwise.
+const CLOSE: f32 = 32.0;
+
 /// A zone on the GPU.
 struct Loaded {
     /// The solid surfaces.
@@ -152,6 +160,9 @@ pub(super) struct Stage {
     specks: Specks,
     /// A cube to draw the sky on.
     sky: MeshId,
+    /// The share of the pixels of the home drawn from its own zones rather than from the city's shared
+    /// parts, 0 to 1. Always 1 outside a city.
+    handed: f32,
     /// Counts up whenever something was put up or torn down, which may cast other shadows: the street
     /// lanterns keep their shadows while it stays the same.
     casters: u64,
@@ -186,6 +197,7 @@ impl Stage {
             fittings: Fittings::new(gfx, building),
             specks: Specks::new(gfx),
             sky: sky_mesh(gfx),
+            handed: 1.0,
             casters: 0,
         };
         stage.replace(building, look);
@@ -213,6 +225,7 @@ impl Stage {
         let paint = self.paint(gfx);
         let (town, lot) = Town::around(gfx, seed, kind, paint)?;
         self.town = Some(town);
+        self.handed = 0.0;
 
         Some(lot)
     }
@@ -254,6 +267,7 @@ impl Stage {
         if let Some(town) = self.town.take() {
             town.clear(gfx);
         }
+        self.handed = 1.0;
     }
 
     /// In the city, go on with the building nearest to `place` if that is another one. Returns it and
@@ -263,6 +277,7 @@ impl Stage {
         for old in std::mem::take(&mut self.shown).into_values() {
             free(gfx, &old);
         }
+        self.handed = 0.0;
         self.replace(&building, self.look);
 
         Some((building, moved))
@@ -491,13 +506,52 @@ impl Stage {
         }
     }
 
-    /// Let the eye get used to the light where it is, over `dt` seconds.
+    /// Let the eye get used to the light where it is, and in the city the home change between shared
+    /// parts and its own zones, over `dt` seconds.
     pub fn adapt(&mut self, building: &Building, walker: Option<&Walker>, dt: f32) {
         /// How long most of that takes, in seconds.
         const DELAY: f32 = 0.35;
         let inside = walker.is_some_and(|w| building.is_indoors(building.bend.to_local(w.feet)));
         let goal = if inside { 1.0 } else { 0.0 };
         self.adapted += (goal - self.adapted) * (1.0 - (-dt / DELAY).exp());
+        self.hand_over(building, walker, dt);
+    }
+
+    /// Move the home `dt` seconds further from shared parts to its own zones, or back. Its own take
+    /// over once the rooms around `walker` are there and all is fine, so nothing changes but the parts
+    /// and the zones themselves.
+    fn hand_over(&mut self, building: &Building, walker: Option<&Walker>, dt: f32) {
+        if self.town.is_none() {
+            self.handed = 1.0;
+            return;
+        }
+
+        let before = self.handed;
+        let is_close = walker.is_some_and(|w| distance(building, w) < CLOSE);
+        let is_ready = is_close || self.is_complete(walker);
+        let goal = is_handed(!self.open.is_empty(), is_ready, self.handed);
+        // Without zones of its own there is nothing to fade to.
+        self.handed = if self.shown.is_empty() {
+            0.0
+        } else {
+            fade(self.handed, goal, dt)
+        };
+        // The glass of the parts stops keeping the sun out, and then the parts stop casting shadows.
+        if (before > 0.0) != (self.handed > 0.0) || (before < 1.0) != (self.handed < 1.0) {
+            self.casters += 1;
+        }
+    }
+
+    /// Whether all outside zones are there and fine, as are those of the rooms around `walker`. Those
+    /// beyond [`FAR`] stay rough.
+    fn is_complete(&self, walker: Option<&Walker>) -> bool {
+        let Some(walker) = walker else {
+            return false;
+        };
+        let is_done =
+            |zone: &Loaded| zone.grade == Grade::Fine || zone.distance(walker.feet) >= FAR;
+
+        self.awaited == 0 && self.shown.values().all(is_done)
     }
 
     /// Draw everything in view. The land fades completely within `horizon` metres. The sun or
@@ -514,8 +568,8 @@ impl Stage {
         let eye = camera.eye;
         let frustum = Frustum::new(Mat4::from_cols_array_2d(&camera.view_proj()));
         let growing = self.coming.iter().filter(|_| self.rising);
-        // Whoever is close to the rooms gets to see them.
-        let has_rooms = self.town.is_none() || !self.open.is_empty();
+        // Whoever is close to the rooms gets to see them, once they are complete.
+        let has_rooms = self.handed > 0.0;
         // A city changes its look at once, and its home may have no meshes of its own.
         let look = if has_rooms {
             self.shown_look
@@ -527,12 +581,12 @@ impl Stage {
         let adapted = detailed.map_or(1.0, |_| self.adapted);
         let house = self.town.as_ref().map_or(1, Town::home_number);
         let house = number_for_lamps(house);
-        let place = MeshInstance::new(transform::identity(), [adapted, 1.0, house, 1.0]);
+        let place = MeshInstance::new(transform::identity(), [adapted, self.handed, house, 1.0]);
         if let Some(town) = &self.town {
             let view = (eye.into(), &frustum);
             let aerial = (self.aerials.1, pixel);
             let drawn_with = (aerial, self.fittings.material());
-            town.draw(painter, view, toward, (has_rooms, adapted), drawn_with);
+            town.draw(painter, view, toward, (self.handed, adapted), drawn_with);
             let horizon = horizon.min(VIEW);
             town.draw_land(painter, view, (materials.ground, horizon), adapted);
         }
@@ -554,10 +608,11 @@ impl Stage {
             }
         }
 
-        if let Some(mesh) = self.aerials.0.filter(|_| has_rooms) {
+        // The same as those of the city's home, which are drawn until it has been handed over.
+        if let Some(mesh) = self.aerials.0.filter(|_| self.handed >= 1.0) {
             aerials::draw(painter, (mesh, self.aerials.1), Mat4::IDENTITY, pixel);
         }
-        self.draw_lamps(painter, house, has_rooms);
+        self.draw_lamps(painter, house);
 
         if self.town.is_none() {
             // A touch below the floors at street level, which would flicker with it otherwise.
@@ -576,14 +631,12 @@ impl Stage {
         painter.mesh_ex(self.sky, sky, materials.sky);
     }
 
-    /// Draw the street lanterns, the house numbers and, if `has_rooms`, the fittings of the house with that
-    /// number for lamps.
-    fn draw_lamps(&self, painter: &mut Painter<'_>, house: f32, has_rooms: bool) {
+    /// Draw the street lanterns, the house numbers and the fittings of the house with that number for
+    /// lamps, as far as it has been handed over.
+    fn draw_lamps(&self, painter: &mut Painter<'_>, house: f32) {
         self.lanterns.draw(painter);
         self.plates.draw(painter);
-        if has_rooms {
-            self.fittings.draw(painter, house);
-        }
+        self.fittings.draw(painter, house, self.handed);
         self.specks.draw_halos(painter, self.lanterns.all_lamps());
     }
 
@@ -594,6 +647,22 @@ impl Stage {
         self.specks.draw_dust(painter, block);
         self.specks.draw_insects(painter, &lamps, block);
     }
+}
+
+/// Whether the home should be drawn from its own zones: if it `has_rooms` on display and they
+/// `is_ready`, or if that has begun with `handed`. Rooms that come in later as one walks on are rough
+/// for a moment, as everywhere outside the city, rather than parts again.
+fn is_handed(has_rooms: bool, is_ready: bool, handed: f32) -> bool {
+    has_rooms && (is_ready || handed > 0.0)
+}
+
+/// How much of the home is drawn from its own zones `dt` seconds after `handed`, going toward all of it
+/// if it `is_handed`, and toward none otherwise, over [`HANDING`].
+fn fade(handed: f32, is_handed: bool, dt: f32) -> f32 {
+    let step = dt / HANDING;
+    let goal = if is_handed { 1.0 } else { 0.0 };
+
+    handed + (goal - handed).clamp(-step, step)
 }
 
 /// The number of a house as `lamps.wgsl` wants it: negative if nothing should flicker.
@@ -800,6 +869,26 @@ impl Frustum {
 mod tests {
     use super::*;
     use crate::spec::Spec;
+
+    /// The parts stay until the zones are complete, then give way over [`HANDING`] and do not come back
+    /// while rooms are on display.
+    #[test]
+    fn the_home_fades_to_its_own_zones_once_they_are_complete() {
+        let frame = HANDING / 4.0;
+        let mut handed = 0.0;
+        let mut step = |has_rooms, is_ready| {
+            handed = fade(handed, is_handed(has_rooms, is_ready, handed), frame);
+            handed
+        };
+
+        assert_eq!(step(true, false), 0.0, "rough rooms");
+        assert_eq!(step(false, true), 0.0, "no rooms");
+        let fading = [true; 4].map(|_| step(true, true));
+        assert_eq!(fading, [0.25, 0.5, 0.75, 1.0]);
+        assert_eq!(step(true, false), 1.0, "rough rooms further on");
+        assert_eq!(step(false, true), 0.75, "walking off");
+        assert_eq!(step(true, false), 1.0, "back before it is gone");
+    }
 
     /// The shader lays a path in front of each door it knows.
     #[test]

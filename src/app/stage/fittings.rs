@@ -192,10 +192,14 @@ impl Fittings {
         self.material
     }
 
-    /// Draw them for the house with that number for lamps.
-    pub fn draw(&self, painter: &mut Painter<'_>, house: f32) {
-        for made in self.made.into_iter().flatten() {
-            made.draw(painter, self.material, Mat4::IDENTITY, [1.0, house]);
+    /// Draw them for the house with that number for lamps, the share `handed` of it drawn from its own
+    /// zones. Those outside are the same as the city draws for its home: they take over at once.
+    pub fn draw(&self, painter: &mut Painter<'_>, house: f32, handed: f32) {
+        let [outside, inside] = self.made;
+        let outside = outside.filter(|_| handed >= 1.0).map(|made| (made, 1.0));
+        let inside = inside.filter(|_| handed > 0.0).map(|made| (made, handed));
+        for (made, share) in [outside, inside].into_iter().flatten() {
+            made.draw(painter, self.material, Mat4::IDENTITY, [share, house]);
         }
     }
 }
