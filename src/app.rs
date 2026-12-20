@@ -9,6 +9,7 @@ use crate::building::Building;
 use crate::spec::Look;
 
 mod camera;
+mod occlusion;
 mod options;
 mod pace;
 mod panel;
@@ -20,11 +21,13 @@ mod worker;
 mod workshop;
 
 use camera::View;
+use occlusion::{Occlusion, Sight};
 use options::Options;
 use pace::Pace;
 use panel::Panel;
 use stage::Stage;
 use steady::Steady;
+use weather::Conditions;
 
 /// What the window is called.
 const TITLE: &str = "Microdistrict";
@@ -150,6 +153,8 @@ struct App {
     panel: Panel,
     /// Evens out edges and whatever is thinner than a pixel.
     steady: Steady,
+    /// Darkens corners.
+    occlusion: Occlusion,
     /// Makes the large pixels of the coarse picture, with few colours.
     dither: PostEffectId,
     /// Which of the [`choices`] this computer can keep up with.
@@ -179,6 +184,7 @@ impl Game for App {
             view: View::new(&options, &building),
             panel: Panel::new(&ctx.gfx)?,
             steady: Steady::new(),
+            occlusion: Occlusion::new(),
             dither: ctx.gfx.add_post_effect(PostStage::Canvas, effect),
             pace: Pace::default(),
             has_loaded: false,
@@ -218,34 +224,33 @@ impl Game for App {
         self.nudge(&mut ctx.gfx);
         let weather = self.options.weather.at(self.options.time);
         let toward = weather.toward(self.options.sun);
-        let in_city = self.options.city > 0;
-        let mut shadows = self.view.shadow_areas(&weather, in_city).into_iter();
-        let mut lights = weather.lights(self.options.sun, shadows.next(), self.view.lamp());
-        ctx.gfx.outer_shadows = shadows.collect();
         let block = self.canvas.map_or(1, Canvas::block);
         let eye = ctx.gfx.camera3d.eye.into();
-        self.stage.put_up_lanterns(eye);
-        if weather.has_lanterns() {
-            // Browsers with WebGL2 only are often on computers that could not keep up.
-            let all = ctx.gfx.backend() != wgpu::Backend::Gl;
-            lights.points.extend(self.stage.lantern_light(eye, all));
-            self.stage.put_out_windows(&ctx.gfx.camera3d);
-        }
-        ctx.gfx.lights = lights;
+        self.light_up(&mut ctx.gfx, &weather, eye);
         if let Some(dither) = ctx.gfx.post_effect_mut::<ShaderEffect>(self.dither) {
             dither.set_params(&weather.dither(block));
         }
 
         let camera = ctx.gfx.camera3d;
+        let sight = self.sight(&ctx.gfx);
         let mut painter = frame.painter(&mut ctx.gfx);
         painter.clear(weather.haze());
         let pixel = self.canvas.map_or(0.0, |canvas| canvas.pixel(camera.fov_y));
         let view = (block, pixel);
         self.stage
             .draw(&mut painter, &camera, weather.horizon(), toward, view);
-        if self.canvas.is_some_and(Canvas::is_steady) {
+        let is_steady = self.canvas.is_some_and(Canvas::is_steady);
+        if is_steady || sight.is_some() {
             drop(painter);
-            frame.custom(&mut ctx.gfx, |pass| self.steady.draw(pass));
+            let scene = ctx.gfx.scene_bind_group_layout().clone();
+            frame.custom(&mut ctx.gfx, |pass| {
+                if let Some(sight) = sight {
+                    self.occlusion.draw(pass, &scene, sight);
+                }
+                if is_steady {
+                    self.steady.draw(pass);
+                }
+            });
             painter = frame.painter(&mut ctx.gfx);
         }
         self.stage.draw_specks(&mut painter, eye, block);
@@ -354,6 +359,43 @@ impl App {
             }
             _ => self.steady.forget(),
         }
+    }
+
+    /// Put up the lights of `weather`, and the lanterns near `eye`.
+    fn light_up(&mut self, gfx: &mut Graphics, weather: &Conditions, eye: Vec3) {
+        let in_city = self.options.city > 0;
+        let mut shadows = self.view.shadow_areas(weather, in_city).into_iter();
+        let mut lights = weather.lights(self.options.sun, shadows.next(), self.view.lamp());
+        gfx.outer_shadows = shadows.collect();
+        self.stage.put_up_lanterns(eye);
+        if weather.has_lanterns() {
+            // Browsers with WebGL2 only are often on computers that could not keep up.
+            let all = gfx.backend() != wgpu::Backend::Gl;
+            lights.points.extend(self.stage.lantern_light(eye, all));
+            self.stage.put_out_windows(&gfx.camera3d);
+        }
+        gfx.lights = lights;
+    }
+
+    /// How the picture is seen, if corners are to be darkened. Not with WebGL2: computers that have
+    /// only that could seldom keep up.
+    fn sight(&self, gfx: &Graphics) -> Option<Sight> {
+        let canvas = self.canvas?;
+        if !self.options.occlusion || gfx.backend() == wgpu::Backend::Gl {
+            return None;
+        }
+
+        let view_proj = gfx
+            .camera3d
+            .view_proj_reversed_z()
+            .map(|c| c.map(f64::from));
+        let (width, height) = picture(canvas.width, canvas.height, canvas.coarse);
+        Some(Sight {
+            view_proj: glam::DMat4::from_cols_array_2d(&view_proj),
+            fov_y: gfx.camera3d.fov_y,
+            picture: [width, height],
+            painted: self.options.look != Look::Detailed,
+        })
     }
 
     /// How far to the right the building has to move to stay clear of the panel, as a share of

@@ -302,7 +302,7 @@ mod tests {
 
     use game_toolkit::prelude::wgpu::naga::front::wgsl;
     use game_toolkit::prelude::wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
-    use game_toolkit::prelude::{MATERIAL_TEXTURE_WGSL, MATERIAL_WGSL};
+    use game_toolkit::prelude::{MATERIAL_TEXTURE_WGSL, MATERIAL_WGSL, SCENE_WGSL};
 
     use super::*;
 
@@ -340,12 +340,15 @@ mod tests {
             (name, source)
         });
 
-        // It comes with its own pipelines, so without the toolkit's part.
+        // These come with their own pipelines, so without the toolkit's part.
         let steady = (
             "steady".to_owned(),
             include_str!("../steady.wgsl").to_owned(),
         );
-        plain.into_iter().chain(textured).chain([steady]).collect()
+        let occlusion = format!("{SCENE_WGSL}{}", include_str!("../occlusion.wgsl"));
+        let occlusion = ("occlusion".to_owned(), occlusion);
+        let own = [steady, occlusion];
+        plain.into_iter().chain(textured).chain(own).collect()
     }
 
     /// Those of the detailed look are only compiled once someone asks for it, so a mistake in them

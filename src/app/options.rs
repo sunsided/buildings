@@ -5,6 +5,10 @@ use super::weather::{Time, Weather};
 use crate::spec::{Kind, Look, Spec, Wear};
 
 /// The state of all controls.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a switch of its own, in the panel or at the start"
+)]
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub(super) struct Options {
     /// The building.
@@ -30,6 +34,8 @@ pub(super) struct Options {
     pub city: u32,
     /// Where one starts walking: `x`, `y` and `z` in building units.
     pub at: Option<[f32; 3]>,
+    /// Corners and the foot of walls get less light from all around.
+    pub occlusion: bool,
 }
 
 impl Default for Options {
@@ -46,6 +52,7 @@ impl Default for Options {
             view: None,
             city: 0,
             at: None,
+            occlusion: true,
         }
     }
 }
@@ -121,6 +128,7 @@ impl Options {
             "city" => self.city = value.parse().ok()?,
             "view" => self.view = Some(triple(value)?),
             "at" => self.at = Some(triple(value)?),
+            "ao" => self.occlusion = switch(value)?,
             _ => return None,
         }
 
