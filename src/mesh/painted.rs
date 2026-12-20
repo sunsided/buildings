@@ -28,14 +28,15 @@ pub(super) fn faces(building: &Building, zone: Zone) -> Vec<Face> {
     faces
 }
 
-/// Rooms whose volumes may touch the region: those of the zone, or for the outside all that have
-/// to be left out.
+/// Rooms whose volumes may touch the region: those of the zone, none if it has none, or for the
+/// outside all that have to be left out.
 fn rooms_around(building: &Building, zone: Zone, region: &IBox) -> Vec<(u32, IBox)> {
     let own = zone.rooms(building);
+    let outside = matches!(zone, Zone::Outside { .. });
     let reach = region.grown(1);
     let mut rooms = Vec::new();
     for (i, room) in (0..).zip(&building.rooms) {
-        if !own.is_empty() && !own.contains(&i) {
+        if !outside && !own.contains(&i) {
             continue;
         }
 
