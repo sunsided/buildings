@@ -1699,6 +1699,7 @@ mod tests {
                 building: shell,
                 chunks,
                 lone,
+                fittings,
                 ..
             } = far_house(spec);
             let full = Building::generate(spec);
@@ -1721,9 +1722,8 @@ mod tests {
             same(|b| format!("{:?}", plates::of(b)));
             same(|b| format!("{:?}", lamps::lone_window(b, 5)));
             assert_eq!(lone, lamps::lone_windows(&full), "{kind:?}");
-            assert_eq!(
-                format!("{:?}", fittings::outside(&full)),
-                format!("{:?}", fittings::outside(&shell)),
+            assert!(
+                fittings == fittings::prepare(&fittings::outside(&full)),
                 "{kind:?}"
             );
         }

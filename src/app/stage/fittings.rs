@@ -150,6 +150,7 @@ pub(super) fn own_lamp(building: &Building, kind: u32, index: usize) -> u32 {
 }
 
 /// Fittings ready for the GPU.
+#[derive(Debug, PartialEq)]
 pub(super) struct Prepared {
     /// The corners of all of them.
     vertices: Vec<MeshVertex>,
