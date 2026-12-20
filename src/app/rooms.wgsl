@@ -23,6 +23,18 @@ fn is_shown(in: VsOut) -> bool {
     return in.color.y > 2.0;
 }
 
+// From the eye, in metres: within the first, one sees into the rooms on display through all of their
+// glass, beyond the second through none of it, and the boxes painted behind the glass show instead.
+const SEEN_INTO: vec2<f32> = vec2<f32>(8.0, 18.0);
+
+// Whether this pixel shows the room on display behind it rather than the box painted behind the glass.
+// In between the two distances of `SEEN_INTO`, `pattern.wgsl` thins out the first, so walking up the
+// rooms take over gradually.
+fn is_seen_into(in: VsOut) -> bool {
+    let near = 1.0 - smoothstep(SEEN_INTO.x, SEEN_INTO.y, distance(in.world, scene.eye_time.xyz));
+    return is_shown(in) && pattern(in.clip.xy) < near;
+}
+
 // Whether the pixel with that `threshold` is one of its share. The parts take the others, see
 // `closed.wgsl`.
 fn is_there(in: VsOut, threshold: f32) -> bool {

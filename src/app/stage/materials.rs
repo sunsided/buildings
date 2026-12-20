@@ -52,6 +52,7 @@ macro_rules! detail_own {
 pub(super) const BLIND: &str = concat!(
     include_str!("../rooms.wgsl"),
     include_str!("../lamps.wgsl"),
+    include_str!("../pattern.wgsl"),
     include_str!("../blind.wgsl")
 );
 
