@@ -86,7 +86,7 @@ struct Loaded {
 
 /// What all houses generated from the same spec share.
 struct Model {
-    /// The house, not turned.
+    /// The house as a shell, not turned: see [`Building::shell`].
     building: Arc<Building>,
     /// All of it as boxes, one for each block.
     far: Vec<Loaded>,
@@ -209,9 +209,9 @@ pub(super) struct Town {
     bytes: [usize; 2],
     /// Make boxes.
     far: Vec<Worker<Spec, MadeFar>>,
-    /// Makes parts. One thread numbers them, as each part is made only once; it bakes new ones on
-    /// several.
-    near: Worker<Arc<Building>, MadeNear>,
+    /// Makes parts of the house of a spec, generated in full. One thread numbers them, as each part is
+    /// made only once; it bakes new ones on several.
+    near: Worker<Spec, MadeNear>,
     /// The ground of a block, with its roads.
     streets: MeshId,
     /// A piece of service road, a metre long.
@@ -274,19 +274,13 @@ impl Town {
         (look, materials, plain): (Look, Parts, MaterialId),
     ) -> Self {
         let mut kit = Kit::new(look);
-        let near = Worker::new("near houses", move |building: Arc<Building>| {
+        let near = Worker::new("near houses", move |spec| {
+            // The shell would do without what one sees through doors and stair windows.
+            let building = Building::generate(spec);
             let (copies, parts) = kit.assemble_blocks(&building);
             (building.spec, copies, parts)
         });
-        let far = |number| {
-            Worker::new(&format!("far houses {number}"), |spec| {
-                let building = Building::generate(spec);
-                let chunks = building.blocks().map(|(_, block)| far::chunk(block));
-                let chunks = chunks.collect();
-                let fittings = fittings::outside(&building);
-                (Arc::new(building), chunks, fittings)
-            })
-        };
+        let far = |number| Worker::new(&format!("far houses {number}"), far_house);
 
         Self {
             city,
@@ -369,8 +363,8 @@ impl Town {
                 bounds.is_some_and(|bounds| frustum.sees(bounds))
             };
             let next = self.nearest(eye, NEAR + AHEAD, is_missing, is_seen);
-            if let Some(model) = next.and_then(|spec| self.models.get(&spec)) {
-                self.near.begin(model.building.clone());
+            if let Some(spec) = next {
+                self.near.begin(spec);
             }
         }
 
@@ -548,8 +542,11 @@ impl Town {
         }
 
         // Until it has been made, the old one will do.
-        let model = self.models.get(&nearest.lot.spec)?;
-        let mut building = Building::clone(&model.building);
+        if !self.models.contains_key(&nearest.lot.spec) {
+            return None;
+        }
+        // In full, as one walks through it.
+        let mut building = Building::generate(nearest.lot.spec);
         building.turn(nearest.lot.turn);
         let (middle, home) = (nearest.lot.middle, nearest.address());
         let moved = self.corner(home.block) + middle;
@@ -1081,6 +1078,16 @@ fn drives(site: &Site) -> [Vec2; 2] {
         .map(|x| lot.middle + city::turned(Vec2::new(x, off), lot.turn))
 }
 
+/// What the threads for far houses make of `spec`.
+fn far_house(spec: Spec) -> MadeFar {
+    let building = Building::shell(spec);
+    let chunks = building.blocks().map(|(_, block)| far::chunk(block));
+    let chunks = chunks.collect();
+    let fittings = fittings::outside(&building);
+
+    (Arc::new(building), chunks, fittings)
+}
+
 /// Send a part to the GPU.
 fn upload(gfx: &mut Graphics, chunk: &Chunk) -> Loaded {
     let mut mesh = |geometry: &Geometry| upload_mesh(gfx, geometry);
@@ -1188,6 +1195,66 @@ mod tests {
                 let is_own = threshold >= 1.0 - handed;
                 assert!(is_part != is_own, "{handed} at {threshold}");
             }
+        }
+    }
+
+    /// Far houses are made from shells, which must look the same from afar as the houses in full.
+    #[test]
+    fn a_shell_looks_like_its_house_from_afar() {
+        for kind in Kind::ALL {
+            let spec = Spec::usual(kind, 17);
+            let (shell, chunks, outside) = far_house(spec);
+            let full = Building::generate(spec);
+            if !full.design.is_on_pillars() {
+                assert!(shell.solids.len() < full.solids.len(), "{kind:?}");
+            }
+
+            let pairs: Vec<_> = full.blocks().zip(shell.blocks()).collect();
+            assert_eq!(pairs.len(), chunks.len(), "{kind:?}");
+            for (((_, full), (_, shell)), chunk) in pairs.into_iter().zip(&chunks) {
+                assert_eq!(full.rooms, shell.rooms, "{kind:?}");
+                assert_eq!(full.openings, shell.openings, "{kind:?}");
+                assert_eq!(full.passages, shell.passages, "{kind:?}");
+                assert_eq!(full.aerials, shell.aerials, "{kind:?}");
+                assert_same_far(&far::chunk(full), chunk, kind);
+            }
+            let same = |of: fn(&Building) -> String| assert_eq!(of(&full), of(&shell), "{kind:?}");
+            // Stairs into the cellar reach below the ground, where nobody sees them.
+            same(outlines_above_ground);
+            same(|b| format!("{:?}", plates::of(b)));
+            same(|b| format!("{:?}", lamps::lone_window(b, 5)));
+            assert_eq!(
+                format!("{:?}", fittings::outside(&full)),
+                format!("{outside:?}"),
+                "{kind:?}"
+            );
+        }
+    }
+
+    /// The outlines of the blocks of `building` without what is below the ground, written out.
+    fn outlines_above_ground(building: &Building) -> String {
+        let above = Outline::of(building).into_iter().map(|outline| {
+            let [mut low, high] = outline.bounds;
+            low.y = low.y.max(0.0);
+            Outline {
+                bounds: [low, high],
+                ..outline
+            }
+        });
+
+        format!("{:?}", above.collect::<Vec<_>>())
+    }
+
+    /// Check that two far boxes are equal to the bit.
+    fn assert_same_far(one: &Chunk, other: &Chunk, kind: Kind) {
+        assert!(one.texels == other.texels, "{kind:?}: painted differently");
+        for (one, other) in [
+            (&one.solid, &other.solid),
+            (&one.open, &other.open),
+            (&one.glazing, &other.glazing),
+        ] {
+            assert_eq!(one.indices, other.indices, "{kind:?}");
+            assert!(one.vertices == other.vertices, "{kind:?}");
         }
     }
 

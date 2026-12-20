@@ -121,11 +121,28 @@ impl Building {
         Self::with_design(spec, Design::of(spec))
     }
 
+    /// The outside of the building of `spec` and its rooms, without what is in them: inner walls,
+    /// stairs and furniture. Its far boxes are those of [`Self::generate`], so where it stands on
+    /// pillars, and one sees in under it, it is generated in full.
+    #[must_use]
+    pub fn shell(spec: Spec) -> Self {
+        let spec = spec.valid();
+        let design = Design::of(spec);
+        let inside = design.is_on_pillars();
+
+        Self::made(spec, design, inside)
+    }
+
     /// The building of a valid `spec` by the rules of `design` instead of those of its type.
     #[must_use]
     pub fn with_design(spec: Spec, design: Design) -> Self {
+        Self::made(spec, design, true)
+    }
+
+    /// The same as [`Self::with_design`], with what is `inside` the rooms or without it.
+    fn made(spec: Spec, design: Design, inside: bool) -> Self {
         let bend = design.bend(spec.sections);
-        let mut blocks = wing::build(spec, design);
+        let mut blocks = wing::build(spec, design, inside);
         let wings = blocks.split_off(1);
         let (_, first) = blocks.remove(0);
         let stairwells = |parts: &Parts| i32::from(parts.design.has_stairs()) * parts.spec.sections;
@@ -407,14 +424,16 @@ impl Parts {
         }
     }
 
-    /// Make everything.
-    pub(crate) fn build(&mut self) {
+    /// Make everything, with what is `inside` the rooms or without it.
+    pub(crate) fn build(&mut self, inside: bool) {
         self.add_rooms();
         facade::build(self);
         pillars::build(self);
-        inside::build(self);
-        stairs::build(self);
-        furniture::build(self);
+        if inside {
+            inside::build(self);
+            stairs::build(self);
+            furniture::build(self);
+        }
         roof::build(self);
         playground::build(self);
     }
