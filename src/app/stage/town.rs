@@ -134,6 +134,8 @@ struct Model {
     lone: Vec<LoneWindow>,
     /// What each of its blocks is made of nearby, once that has been made.
     copies: Option<Vec<Pieces>>,
+    /// The house in full that those were made of, ready to become the home. Kept as long as they are.
+    full: Option<Arc<Building>>,
 }
 
 /// What comes from the threads for the far houses, worked out there as it takes too long between two
@@ -156,9 +158,9 @@ struct MadeFar {
     /// See [`Model::plates`].
     plates: Vec<Plate>,
 }
-/// What comes from the thread for the near ones: the copies of each block and the parts that are
-/// new.
-type MadeNear = (Spec, Vec<Vec<Copy>>, Vec<(u32, Chunk)>);
+/// What comes from the thread for the near ones: the house in full, the copies of each block and the
+/// parts that are new.
+type MadeNear = (Arc<Building>, Vec<Vec<Copy>>, Vec<(u32, Chunk)>);
 
 impl Tally {
     /// Note `copies` that were not drawn, as they are out of view or hidden.
@@ -361,6 +363,7 @@ impl Town {
         self.forgotten.clear();
         for model in self.models.values_mut() {
             model.copies = None;
+            model.full = None;
         }
         for part in std::mem::take(&mut self.parts).into_iter().flatten() {
             self.uncount(&part);
@@ -594,6 +597,7 @@ impl Town {
         }
         for (spec, model) in &mut self.models {
             if !near.contains(spec) && model.copies.take().is_some() {
+                model.full = None;
                 self.dropped = true;
             }
         }
@@ -706,6 +710,7 @@ impl Town {
             fittings: fittings.map(|f| fittings::upload_prepared(gfx, f)),
             lone,
             copies: None,
+            full: None,
             building,
         };
         self.models.insert(model.building.spec, model);
@@ -732,12 +737,14 @@ impl Town {
             return None;
         }
 
-        let (spec, copies, _) = self.arriving.take()?;
+        let (full, copies, _) = self.arriving.take()?;
+        let spec = full.spec;
         let bounds = |number| self.parts.get(number as usize)?.as_ref().map(|p| p.bounds);
         let pieces = copies.into_iter().map(|copies| Pieces::new(copies, bounds));
         let pieces = pieces.collect();
         if let Some(model) = self.models.get_mut(&spec) {
             model.copies = Some(pieces);
+            model.full = Some(full);
         }
 
         let [texture, mesh] = self.bytes.map(|b| b / 1000);
@@ -765,12 +772,9 @@ impl Town {
     /// where its middle was in the world, which is now the origin.
     pub fn move_home(&mut self, place: Vec3) -> Option<(Building, Vec3)> {
         let nearest = nearer_home(self.houses(place).collect(), self.home)?;
-        // Until it has been made, the old one will do.
-        if !self.models.contains_key(&nearest.lot.spec) {
-            return None;
-        }
-        // In full, as one walks through it.
-        let mut building = Building::generate(nearest.lot.spec);
+        // In full, as one walks through it. Until the near thread has made that, the old one will do.
+        let model = self.models.get(&nearest.lot.spec)?;
+        let mut building = Building::clone(model.full.as_ref()?);
         building.turn(nearest.lot.turn);
         let (middle, home) = (nearest.lot.middle, nearest.address());
         let moved = self.corner(home.block) + middle;
@@ -1501,7 +1505,7 @@ fn near_worker(look: Look) -> Worker<(Spec, Vec<u32>), MadeNear> {
         // The shell would do without what one sees through doors and stair windows.
         let building = Building::generate(spec);
         let (copies, parts) = kit.assemble_blocks(&building);
-        (building.spec, copies, parts)
+        (Arc::new(building), copies, parts)
     })
 }
 
