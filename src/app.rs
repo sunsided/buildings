@@ -347,6 +347,10 @@ impl App {
             self.building = Arc::new(building);
             self.view.shift(-moved, &self.building);
             self.steady.shift(-moved);
+            // Until the next picture aims it, the city is loaded around where the camera is.
+            let camera = &mut gfx.camera3d;
+            camera.eye = (Vec3::from(camera.eye) - moved).to_array();
+            camera.target = (Vec3::from(camera.target) - moved).to_array();
         }
     }
 
