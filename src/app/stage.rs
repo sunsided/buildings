@@ -40,8 +40,9 @@ use specks::Specks;
 use town::Town;
 pub(super) use town::VIEW;
 
-/// Distance from the facade, in units, at which the rooms behind it get loaded.
-const NEARBY: f32 = 170.0;
+/// Distance from the facade, in units, at which the rooms behind it get loaded: 20 m, a little beyond
+/// where they begin to show through the glass, see `SEEN_INTO` in `behind.wgsl`.
+const NEARBY: f32 = 320.0;
 
 /// Beyond this distance from the camera, in metres, rough meshes are good enough.
 const FAR: f32 = 320.0;

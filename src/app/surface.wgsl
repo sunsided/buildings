@@ -99,7 +99,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // Glass in front of a room that is not on display shows the room as it would be, unless one looks
     // up at it so steeply that the glass as it is painted, lit or not, would do.
     let shown = room_shown_at(normalize(in.normal), in.world);
-    let number = select(0, code / ROOM_CODE, in.color.x < 0.5 && pane > 0 && shown > 0.0 && !is_shown(in));
+    let number = select(0, code / ROOM_CODE, in.color.x < 0.5 && pane > 0 && shown > 0.0 && !is_seen_into(in));
     var room = vec3<f32>(0.0);
     if number > 0 {
         room = room_behind(number, in.uv, area.xy, axes, in);

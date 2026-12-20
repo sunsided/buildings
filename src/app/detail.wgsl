@@ -188,7 +188,7 @@ fn draw(in: VsOut) -> vec4<f32> {
     s.inside = in.color.x > 0.75;
     let adapted = 2.0 * (in.color.x - select(0.0, 1.0, s.inside));
     let bright = daylight(adapted);
-    s.open = is_shown(in);
+    s.open = is_seen_into(in);
     s.lamp = lamp_light(in.color.z);
     s = tinted(s, number, in.params);
     let look = surface(s, kind, flat_normal.y);

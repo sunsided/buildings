@@ -14,6 +14,11 @@ fn is_shown(in: VsOut) -> bool {
     return false;
 }
 
+// Nor does one see into any.
+fn is_seen_into(in: VsOut) -> bool {
+    return false;
+}
+
 // Whether the pixel with that `threshold` is one of them.
 fn is_there(in: VsOut, threshold: f32) -> bool {
     return threshold < in.color.y;
