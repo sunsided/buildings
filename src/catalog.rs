@@ -351,6 +351,13 @@ impl Design {
         storey > 0 && self.insets(storey)[side] > self.insets(storey - 1)[side]
     }
 
+    /// Where the outer walls start, which is where panels meet: on the ground floor slab, below its
+    /// floor level.
+    #[must_use]
+    pub const fn wall_base(&self) -> i32 {
+        self.plinth - plan::INNER
+    }
+
     /// Whether there is a stairwell in every section. A wing may have none where its galleries lead to
     /// those of another block.
     #[must_use]

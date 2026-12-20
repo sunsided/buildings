@@ -244,7 +244,7 @@ fn wall(t: &Texel) -> Finish {
         Cladding::Stucco => {
             let limit = cladding::rusticated_up_to(t);
             let low = t.cell.y < limit;
-            let base = t.building.design.plinth - 2;
+            let base = t.building.design.wall_base();
             let finish = coat(Pattern::Stucco).details([u8::from(low), 0]);
             let mut finish = Finish { seed, ..finish }.above(if low { base } else { limit });
             if low {

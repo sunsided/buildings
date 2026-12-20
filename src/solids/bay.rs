@@ -35,7 +35,7 @@ pub(super) fn build(parts: &mut Parts, section: i32) {
     let out = parts.design.stair_bay;
     let [from, to] = clear(parts, section);
     let windows: Vec<Rect> = facade::holes(parts, false, [from, to], 0);
-    let base = parts.design.plinth - 2;
+    let base = parts.design.wall_base();
     let top = parts.floor(parts.design.storeys);
     for (material, y) in [
         (Material::Plinth, [0, base]),

@@ -84,7 +84,7 @@ pub(super) fn panel_frame(t: &Texel) -> Rect {
     }
 
     // The last panel reaches up to the roof.
-    let base = design.plinth - 2;
+    let base = design.wall_base();
     let storey = (up - base).div_euclid(design.storey_height);
     let last = storey >= design.storeys - 1;
     let storey = storey.min(design.storeys - 1);
@@ -135,7 +135,7 @@ impl Panel {
             bay += i32::from(line > 0 && within >= line);
         }
 
-        let level = up - (design.plinth - 2);
+        let level = up - design.wall_base();
         // As in `panel_frame`, the last panel reaches up to the roof. Under eaves there is a joint
         // all the same: the Khrushchyovka has to stay as it is.
         let last = if design.roof.wall() > 0 {

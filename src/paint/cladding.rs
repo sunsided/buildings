@@ -45,7 +45,7 @@ pub(super) fn rusticated_up_to(t: &Texel) -> i32 {
 pub(super) fn stucco(t: &Texel) -> Rgb {
     let ramp = wall_paint(t);
     let [along, up] = t.at();
-    let foot = t.building.design.plinth - 2;
+    let foot = t.building.design.wall_base();
     if up < rusticated_up_to(t) {
         let up = up - foot;
         let course = up.div_euclid(RUSTICATION);
