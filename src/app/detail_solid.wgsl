@@ -5,6 +5,7 @@ fn vs_main(in: MeshVertexIn) -> VsOut {
     var out = mesh_vertex(in);
     // Not a colour: keep it from being converted.
     out.color = carried(in);
+    out.params = colours(in);
     out.color.x += 0.5 * in.inst_color.x;
     out.clip = placed(out.world, out.normal);
     // Boxes hide their own far sides, so skip those; but they do cast shadows.

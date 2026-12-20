@@ -18,7 +18,7 @@ use crate::spec::Look;
 use crate::units::{Rect, cell, float, id, index};
 
 /// Width limit of a chunk's texture. Every WebGL2 device supports it.
-const MAX_WIDTH: i32 = 2048;
+pub(super) const MAX_WIDTH: i32 = 2048;
 
 /// A corner of a face, in the world.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -72,6 +72,8 @@ pub struct Chunk {
     pub texels: Vec<u8>,
     /// The rooms behind its windows, which go into the texture as well, see [`behind::texture`].
     pub behind: Option<Behind>,
+    /// The rows at the start of the texture that hold records, in the detailed look: 0 in the others.
+    pub records: i32,
 }
 
 /// By how much the faces of shared parts are larger on each side than what they show, in metres: a
@@ -114,6 +116,7 @@ impl Chunk {
             size: size.map(i32::cast_unsigned),
             texels: vec![fill; index(size[0] * size[1]) * 4],
             behind: None,
+            records: 0,
         }
     }
 }
@@ -144,7 +147,7 @@ pub(crate) fn part(
 
 /// What the number of the box of a room adds to [`Vertex::record`] per step: all [`Pane`]s are below
 /// it. `surface.wgsl` has the same number.
-const ROOM_CODE: i32 = 8;
+pub(super) const ROOM_CODE: i32 = 8;
 
 /// Take the boxes of rooms from `chunk` again, as its texture would be too large with them: out of
 /// its first `records` records if it has any, as in the detailed look, else out of its vertices.
@@ -322,6 +325,7 @@ impl Making {
 
         let mut chunk = Chunk::empty([width, records + height], 255);
         chunk.behind = Some(Behind::new(1));
+        chunk.records = records;
 
         Self {
             chunk,

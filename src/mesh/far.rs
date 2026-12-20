@@ -182,6 +182,7 @@ pub fn chunk(building: &Building) -> Chunk {
         size: [atlas.width, atlas.height()].map(i32::cast_unsigned),
         texels: atlas.texels,
         behind: Some(Behind::far(rooms, atlas.beside)),
+        records: 0,
     };
     if behind::size(&chunk).is_none() {
         chunk.behind = None;

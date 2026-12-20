@@ -3,11 +3,20 @@ fn is_open(place: vec3<f32>, open: vec4<f32>) -> bool {
     return false;
 }
 
-// As in `rooms.wgsl`, but instead of the second comes the share of pixels that the copy fills while it
-// takes the place of a box from afar, see `far.wgsl`. The number of the lamp comes with the copy.
+// As in `rooms.wgsl`, but instead of the second comes the share of pixels that the copies fill while
+// they take the place of a box from afar, see `far.wgsl`.
 fn carried(in: MeshVertexIn) -> vec4<f32> {
-    let room = in.color.x - 2.0 * floor(in.color.x * 0.5);
-    return vec4<f32>(room, in.inst_color.y, lamp_state(i32(in.inst_color.w + 0.5), in.inst_color.z), in.color.w);
+    let lamp = floor(in.color.x * 0.5);
+    return vec4<f32>(in.color.x - 2.0 * lamp, in.inst_color.y, lamp_state(i32(lamp), in.inst_color.z), in.color.w);
+}
+
+// The numbers of the colour ramps of the copy a corner belongs to, see `paint::part::Slot`: two in
+// each of the places where buildings of their own have their section and storey.
+fn colours(in: MeshVertexIn) -> vec4<f32> {
+    let pairs = in.color.yz;
+    let high = floor(pairs / 256.0);
+    let low = pairs - 256.0 * high;
+    return vec4<f32>(low.x, high.x, low.y, high.y);
 }
 
 fn is_shown(in: VsOut) -> bool {
