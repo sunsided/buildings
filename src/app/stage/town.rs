@@ -130,13 +130,15 @@ struct Model {
     plates: Vec<Plate>,
     /// Its lamps and signs outside, not turned; `None` if it has none.
     fittings: Option<Made>,
+    /// The windows that can be lit alone if it is quiet, see [`lamps::lone_windows`].
+    lone: Vec<LoneWindow>,
     /// What each of its blocks is made of nearby, once that has been made.
     copies: Option<Vec<Pieces>>,
 }
 
-/// What comes from the threads for the far houses: the house, its boxes, and its lamps and signs,
-/// which take too long to find out between two frames.
-type MadeFar = (Arc<Building>, Vec<Chunk>, Vec<Fitting>);
+/// What comes from the threads for the far houses: the house, its boxes, its lamps and signs, and
+/// the windows that can be lit alone, which take too long to find out between two frames.
+type MadeFar = (Arc<Building>, Vec<Chunk>, Vec<Fitting>, Vec<LoneWindow>);
 /// What comes from the thread for the near ones: the copies of each block and the parts that are
 /// new.
 type MadeNear = (Spec, Vec<Vec<Copy>>, Vec<(u32, Chunk)>);
@@ -269,6 +271,8 @@ pub(super) struct Town {
     plain: MaterialId,
     /// Frames drawn, for [`Self::tally`].
     frames: Cell<u32>,
+    /// Copies were dropped since parts were last forgotten, so some may be out of use.
+    dropped: bool,
     /// What came from [`Self::near`] and is going to the GPU, a few parts per frame. The copies of
     /// its house are drawn once all of them are there.
     arriving: Option<MadeNear>,
@@ -370,6 +374,7 @@ impl Town {
             bytes: [0; 2],
             far: (0..THREADS).map(far).collect(),
             near: near_worker(look),
+            dropped: false,
             arriving: None,
             planner: planner(city),
             look,
@@ -471,7 +476,7 @@ impl Town {
             let (model, address) = (self.models.get(&house.lot.spec)?, house.address());
             let seed = self.city.number(address).cast_unsigned();
 
-            Some((address, lamps::lone_window(&model.building, seed)))
+            Some((address, lamps::pick(&model.lone, seed)))
         });
         let found: Vec<_> = found.collect();
         self.lone.extend(found);
@@ -562,6 +567,7 @@ impl Town {
         let gone: Vec<Spec> = gone.filter(|spec| !in_reach.contains(spec)).collect();
         for spec in &gone {
             if let Some(model) = self.models.remove(spec) {
+                self.dropped |= model.copies.is_some();
                 self.ordered.remove(spec);
                 for part in &model.far {
                     self.uncount(part);
@@ -570,13 +576,15 @@ impl Town {
             }
         }
         for (spec, model) in &mut self.models {
-            if !near.contains(spec) {
-                model.copies = None;
+            if !near.contains(spec) && model.copies.take().is_some() {
+                self.dropped = true;
             }
         }
-        if self.near.is_busy() || self.arriving.is_some() {
+        // Parts can only have fallen out of use if copies went.
+        if !self.dropped || self.near.is_busy() || self.arriving.is_some() {
             return;
         }
+        self.dropped = false;
 
         let copies = self.models.values().filter_map(|m| m.copies.as_ref());
         let copies = copies.flatten().flat_map(|pieces| &pieces.copies);
@@ -656,7 +664,7 @@ impl Town {
     }
 
     /// Put up a new model as a box.
-    fn put_up(&mut self, gfx: &mut Graphics, (building, chunks, outside): MadeFar) {
+    fn put_up(&mut self, gfx: &mut Graphics, (building, chunks, outside, lone): MadeFar) {
         for chunk in &chunks {
             self.count(chunk);
         }
@@ -669,6 +677,7 @@ impl Town {
             aerials: aerials::mesh(gfx, &building),
             plates: plates::of(&building),
             fittings: fittings::upload(gfx, &outside),
+            lone,
             copies: None,
             building,
         };
@@ -1475,8 +1484,9 @@ fn far_house(spec: Spec) -> MadeFar {
     let chunks = building.blocks().map(|(_, block)| far::chunk(block));
     let chunks = chunks.collect();
     let fittings = fittings::outside(&building);
+    let lone = lamps::lone_windows(&building);
 
-    (Arc::new(building), chunks, fittings)
+    (Arc::new(building), chunks, fittings, lone)
 }
 
 /// Send a part to the GPU.
@@ -1646,7 +1656,7 @@ mod tests {
     fn a_shell_looks_like_its_house_from_afar() {
         for kind in Kind::ALL {
             let spec = Spec::usual(kind, 17);
-            let (shell, chunks, outside) = far_house(spec);
+            let (shell, chunks, outside, lone) = far_house(spec);
             let full = Building::generate(spec);
             if !full.design.is_on_pillars() {
                 assert!(shell.solids.len() < full.solids.len(), "{kind:?}");
@@ -1666,6 +1676,7 @@ mod tests {
             same(outlines_above_ground);
             same(|b| format!("{:?}", plates::of(b)));
             same(|b| format!("{:?}", lamps::lone_window(b, 5)));
+            assert_eq!(lone, lamps::lone_windows(&full), "{kind:?}");
             assert_eq!(
                 format!("{:?}", fittings::outside(&full)),
                 format!("{outside:?}"),
