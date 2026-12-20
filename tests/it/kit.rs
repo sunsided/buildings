@@ -182,3 +182,31 @@ fn buildings_of_a_type_share_parts() {
         );
     }
 }
+
+/// A forgotten part is baked again when it is needed, the same as before and under its old number,
+/// while those of others stay as they are.
+#[test]
+fn forgotten_parts_come_back_the_same() {
+    let kind = Kind::Khrushchyovka;
+    let [one, other] = [1, 2].map(|seed| Building::generate(Spec::usual(kind, seed)));
+    let mut kit = Kit::new(Look::Painted);
+    let (first, baked) = kit.assemble(&one);
+    let (second, _) = kit.assemble(&other);
+    let shared: BTreeSet<u32> = second.iter().map(|copy| copy.part).collect();
+    let own = first.iter().map(|copy| copy.part);
+    let own: BTreeSet<u32> = own.filter(|part| !shared.contains(part)).collect();
+    let own: Vec<u32> = own.into_iter().collect();
+    assert!(!own.is_empty() && own.len() < baked.len());
+    let known = kit.len();
+
+    kit.forget(&own);
+    assert_eq!(kit.len(), known - own.len());
+    let (again, rebaked) = kit.assemble(&one);
+    assert_eq!(again, first);
+    assert_eq!(rebaked.len(), own.len());
+    for (number, chunk) in own.iter().zip(&rebaked) {
+        assert_same(&baked[*number as usize], chunk, kind);
+    }
+    assert_eq!(kit.assemble(&other).0, second);
+    assert_eq!(kit.len(), known);
+}

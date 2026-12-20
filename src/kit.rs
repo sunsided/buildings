@@ -14,7 +14,7 @@
 //! key holds everything the painter looks at; what it would take from the seed of the building is
 //! either cut down to a few variants or left to the copy, see [`crate::paint::part`].
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::num::NonZero;
 use std::sync::Mutex;
 
@@ -64,6 +64,10 @@ pub struct Kit {
     look: Look,
     /// The number of each part.
     numbers: HashMap<Key, u32>,
+    /// Numbers of forgotten parts, which new ones get first.
+    free: BTreeSet<u32>,
+    /// How many numbers there have been.
+    count: u32,
 }
 
 /// Faces that go into one part together.
@@ -108,6 +112,8 @@ enum Side {
 
 /// A part that is still to be baked.
 struct Missing<'a> {
+    /// Its number.
+    number: u32,
     /// The block it is in.
     building: &'a Building,
     /// What it is made of.
@@ -134,6 +140,8 @@ impl Kit {
         Self {
             look,
             numbers: HashMap::new(),
+            free: BTreeSet::new(),
+            count: 0,
         }
     }
 
@@ -149,24 +157,40 @@ impl Kit {
         self.numbers.is_empty()
     }
 
-    /// Put the outside of `building` together. Returns its copies, and the parts that were missing,
-    /// which get the next numbers.
+    /// Put the outside of `building` together. Returns its copies, and the parts that were missing in
+    /// the order of their numbers: the next ones, unless parts were forgotten.
     pub fn assemble(&mut self, building: &Building) -> (Vec<Copy>, Vec<Chunk>) {
         let (copies, baked) = self.assemble_blocks(building);
 
-        (copies.concat(), baked)
+        (
+            copies.concat(),
+            baked.into_iter().map(|(_, chunk)| chunk).collect(),
+        )
     }
 
-    /// The same with the copies of each block on their own, in the order of [`Building::blocks`].
-    /// The missing parts are baked on several threads where there are any; they come in the order of
-    /// their numbers all the same.
-    pub fn assemble_blocks(&mut self, building: &Building) -> (Vec<Vec<Copy>>, Vec<Chunk>) {
+    /// Forget the parts of `numbers`. They are baked again when they are needed, and new parts get
+    /// their numbers first.
+    pub fn forget(&mut self, numbers: &[u32]) {
+        if numbers.is_empty() {
+            return;
+        }
+        let gone: HashSet<u32> = numbers.iter().copied().collect();
+        self.numbers.retain(|_, number| !gone.contains(number));
+        self.free.extend(gone);
+    }
+
+    /// The same with the copies of each block on their own, in the order of [`Building::blocks`], and
+    /// each missing part with its number. The missing parts are baked on several threads where there
+    /// are any; they come in the order they were numbered in all the same.
+    pub fn assemble_blocks(&mut self, building: &Building) -> (Vec<Vec<Copy>>, Vec<(u32, Chunk)>) {
         let mut missing = Vec::new();
         let blocks = building.blocks();
         let copies = blocks.map(|(_, block)| self.assemble_block(block, &mut missing));
         let copies = copies.collect();
+        let numbers: Vec<u32> = missing.iter().map(|m| m.number).collect();
+        let baked = bake_all(missing, self.look, bakers());
 
-        (copies, bake_all(missing, self.look, bakers()))
+        (copies, numbers.into_iter().zip(baked).collect())
     }
 
     /// The copies of the first block of `building` alone. Parts that were missing go to `missing`,
@@ -181,17 +205,21 @@ impl Kit {
             let (anchor, part) = painting(building, group);
             let key = key((building, self.look), group, &content, (anchor, part));
             let frame = building.bend.frame(anchor.as_vec3());
-            let next = id(self.numbers.len());
             let colours = colours(building, &content, self.look);
             let lamp = lamp(building, &content);
             let number = *self.numbers.entry(key).or_insert_with(|| {
+                let number = self.free.pop_first().unwrap_or_else(|| {
+                    self.count += 1;
+                    self.count - 1
+                });
                 missing.push(Missing {
+                    number,
                     building,
                     content,
                     frame,
                     part,
                 });
-                next
+                number
             });
 
             copies.push(Copy {
