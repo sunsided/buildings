@@ -56,9 +56,7 @@ pub(super) fn has_cages(parts: &Parts, front: &Front, (section, storey): (i32, i
 
 /// Whether `flat` has what is told apart by `key`, as `share` of all flats do.
 pub(super) fn has(parts: &Parts, flat: u32, key: u32, share: f32) -> bool {
-    let household = noise::mix(noise::mix(parts.spec.seed, 90), flat);
-
-    noise::chance(noise::mix(household, key), share)
+    noise::chance(noise::mix(parts.household(flat), key), share)
 }
 
 /// Add what the tenants of a flat have at the window `x` of the room at `front`.

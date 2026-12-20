@@ -25,7 +25,8 @@ pub struct Room {
     pub kind: RoomKind,
     /// The flat it belongs to, unique in the building; `None` for a stairwell.
     pub flat: Option<u32>,
-    /// Who furnished it, for choices of taste: the flat, or in a shared one the household.
+    /// Who furnished it, for choices of taste: that of the flat, see [`Parts::household`], or in a
+    /// shared one that of the room.
     pub household: u32,
     /// The section, counted along the building.
     pub section: i32,
@@ -599,6 +600,13 @@ impl Parts {
         (flat > 0).then(|| before + u32::from(flat))
     }
 
+    /// Who lives in the building-wide flat `flat`: different in every house, as flat numbers repeat
+    /// from one house to the next and from one wing to the next.
+    #[must_use]
+    pub fn household(&self, flat: u32) -> u32 {
+        noise::mix(noise::mix(self.spec.seed, 90), flat)
+    }
+
     /// Create every room with its volumes, and the passages.
     fn add_rooms(&mut self) {
         for section in 0..self.spec.sections {
@@ -643,9 +651,11 @@ impl Parts {
 
         let flat = self.flat(flat, section, storey);
         let private = matches!(kind, RoomKind::Living | RoomKind::Bedroom);
-        let household = match flat {
-            Some(flat) if private && self.design.shared_flats => noise::mix(flat, u32::from(key)),
-            Some(flat) => flat,
+        let household = match flat.map(|flat| self.household(flat)) {
+            Some(household) if private && self.design.shared_flats => {
+                noise::mix(household, u32::from(key))
+            }
+            Some(household) => household,
             // Nobody's taste, but not the same in every house.
             None if kind.is_lit() => self.spec.seed,
             None => 0,
