@@ -6,7 +6,10 @@ use buildings::building::{OpeningKind, Room};
 use buildings::plan::RoomKind;
 use buildings::spec::Kind;
 
-use crate::blocks;
+use buildings::lamps;
+use buildings::solids::Material;
+
+use crate::{blocks, blocks_of, largest};
 
 #[test]
 fn the_same_seed_gives_the_same_building() {
@@ -18,7 +21,7 @@ fn the_same_seed_gives_the_same_building() {
 
 #[test]
 fn rooms_do_not_overlap() {
-    for building in blocks() {
+    for building in blocks().chain(largest().flat_map(|house| blocks_of(&house))) {
         let volumes: Vec<_> = building.rooms.iter().flat_map(|r| &r.volumes).collect();
         for (i, a) in volumes.iter().enumerate() {
             for b in &volumes[i + 1..] {
@@ -142,5 +145,25 @@ fn balconies_stand_above_each_other() {
 
         let places: BTreeSet<_> = storeys.into_values().collect();
         assert!(places.len() <= 1, "{:?}: {places:?}", building.spec);
+    }
+}
+
+/// Windows of rooms that belong to a flat get curtains: they are not taken for those of nobody.
+#[test]
+fn windows_of_flats_are_not_shared() {
+    for building in blocks().chain(largest().flat_map(|house| blocks_of(&house))) {
+        let windows = building
+            .solids
+            .iter()
+            .filter(|s| s.material == Material::Window);
+        for window in windows.filter(|w| !building.in_stairwell(&w.bounds)) {
+            let room = lamps::room_behind(&building, window).map(|r| &building.rooms[r as usize]);
+            let has_flat = room.is_some_and(|room| room.flat.is_some());
+            assert!(
+                !(has_flat && building.is_shared(window)),
+                "{:?}: {window:?}",
+                building.spec
+            );
+        }
     }
 }

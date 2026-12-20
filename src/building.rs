@@ -267,10 +267,15 @@ impl Building {
     #[must_use]
     pub fn is_shared(&self, solid: &Solid) -> bool {
         let IBox { min, max } = solid.bounds;
-        let section = &self.design.section;
-        let middle = [i32::midpoint(min.x, max.x), i32::midpoint(min.z, max.z)];
-        let place = [middle[0].rem_euclid(section.length()), middle[1]];
-        let of_nobody = || section.flat_at(place) == Some(0);
+        let design = &self.design;
+        let length = design.section.length();
+        let [x, z] = [i32::midpoint(min.x, max.x), i32::midpoint(min.z, max.z)];
+        let storey = (min.y - design.plinth).div_euclid(design.storey_height);
+        let storey = storey.clamp(0, design.storeys - 1);
+        // Plans of levels start where their facade lies in.
+        let place = [x.rem_euclid(length), z - design.insets(storey)[0]];
+        let plan = design.plan(x.div_euclid(length), storey);
+        let of_nobody = || plan.flat_at(place) == Some(0);
 
         self.in_stairwell(&solid.bounds) || solid.material == Material::Window && of_nobody()
     }
