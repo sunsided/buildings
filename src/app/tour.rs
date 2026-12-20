@@ -50,6 +50,8 @@ pub(super) struct Tour {
     work: Vec<f32>,
     /// When the work on this frame began.
     begun: Option<Instant>,
+    /// Whether [`Self::step`] was called before, so the last frame was one of the tour.
+    started: bool,
     /// Of the frames that loaded something.
     loading: Vec<f32>,
     /// Milliseconds spent in each pass, summed over the sampled frames, and their number.
@@ -69,6 +71,7 @@ impl Tour {
             frames: Vec::new(),
             work: Vec::new(),
             begun: None,
+            started: false,
             loading: Vec::new(),
             passes: (BTreeMap::new(), 0),
         }
@@ -90,13 +93,17 @@ impl Tour {
     }
 
     /// The last frame took `dt` seconds and `has_loaded` or not. Returns how far to fly, or `None`
-    /// once the tour is over, after the report.
+    /// once the tour is over, after the report. Both describe the frame before this one, so the first
+    /// call, which describes the one before the tour, is not counted.
     pub fn step(&mut self, gfx: &mut Graphics, dt: f32, has_loaded: bool) -> Option<Vec3> {
-        self.since += dt;
-        self.frames.push(dt);
-        if has_loaded {
-            self.loading.push(dt);
+        if self.started {
+            self.since += dt;
+            self.frames.push(dt);
+            if has_loaded {
+                self.loading.push(dt);
+            }
         }
+        self.started = true;
         if let Some(passes) = gfx.take_pass_timings() {
             for pass in passes {
                 *self.passes.0.entry(pass.label).or_default() += pass.duration_ms;
