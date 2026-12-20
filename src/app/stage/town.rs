@@ -78,6 +78,8 @@ const THREADS: usize = if cfg!(target_arch = "wasm32") { 1 } else { 3 };
 /// Houses up to this far from the eye, in metres, may cast shadows of the lanterns that cast any: those
 /// are among the nearest to the eye, and light up to [`lanterns::RANGE`] around them.
 const CASTING: f32 = 80.0;
+/// Bytes of new parts sent to the GPU per frame at most. One part always may be.
+const UPLOADS: usize = 1 << 20;
 /// Every how many frames what the town draws is logged, when debug logging is on.
 const TALLY: u32 = 120;
 
@@ -151,6 +153,7 @@ impl Tally {
 }
 
 /// A lot, with what would take too long to find out in every frame.
+#[derive(Clone)]
 struct Site {
     /// The lot.
     lot: Lot,
@@ -266,6 +269,21 @@ pub(super) struct Town {
     plain: MaterialId,
     /// Frames drawn, for [`Self::tally`].
     frames: Cell<u32>,
+    /// What came from [`Self::near`] and is going to the GPU, a few parts per frame. The copies of
+    /// its house are drawn once all of them are there.
+    arriving: Option<MadeNear>,
+    /// Plans blocks: too slow for a frame, as each needs its neighbours' lanterns for its glow.
+    planner: Worker<[i32; 2], ([i32; 2], Planned)>,
+}
+
+/// A block as [`Town::planner`] makes it, ready for the GPU.
+struct Planned {
+    /// What stands on it.
+    sites: Vec<Site>,
+    /// The lanterns on it, from the mesh of one to the block.
+    lanterns: Vec<Mat4>,
+    /// The texels of its [`Block::glow`].
+    glow: Vec<u8>,
 }
 
 /// What [`Town::draw`] draws in a frame, counted for debugging.
@@ -317,6 +335,7 @@ impl Town {
 
         // What the old thread is still making is dropped with it.
         self.near = near_worker(look);
+        self.arriving = None;
         self.look = look;
         self.forgotten.clear();
         for model in self.models.values_mut() {
@@ -351,6 +370,8 @@ impl Town {
             bytes: [0; 2],
             far: (0..THREADS).map(far).collect(),
             near: near_worker(look),
+            arriving: None,
+            planner: planner(city),
             look,
             streets: ground::block(gfx),
             lane: ground::lane(gfx),
@@ -409,18 +430,16 @@ impl Town {
             }
         }
 
-        if let Some((spec, copies, parts)) = self.near.finished() {
-            crate::app::tour::span("town add parts", || self.add_parts(gfx, &parts));
-            let bounds = |number| self.parts.get(number as usize)?.as_ref().map(|p| p.bounds);
-            let pieces = copies.into_iter().map(|copies| Pieces::new(copies, bounds));
-            let pieces = pieces.collect();
-            if let Some(model) = self.models.get_mut(&spec) {
-                model.copies = Some(pieces);
+        if self.arriving.is_none() {
+            self.arriving = self.near.finished();
+        }
+        if self.arriving.is_some() {
+            if let Some(spec) = crate::app::tour::span("town add parts", || self.add_parts(gfx)) {
+                is_close |= self.is_close(eye, spec);
             }
-            is_close |= self.is_close(eye, spec);
             has_worked = true;
         }
-        if !self.near.is_busy() {
+        if !self.near.is_busy() && self.arriving.is_none() {
             let model = |h: &House<'_>| self.models.get(&h.lot.spec);
             let is_missing = |h: &House<'_>| model(h).is_some_and(|m| m.copies.is_none());
             let is_seen = |h: &House<'_>| {
@@ -555,7 +574,7 @@ impl Town {
                 model.copies = None;
             }
         }
-        if self.near.is_busy() {
+        if self.near.is_busy() || self.arriving.is_some() {
             return;
         }
 
@@ -598,13 +617,41 @@ impl Town {
             is_near
         });
 
-        for dz in -reach..=reach {
-            for dx in -reach..=reach {
-                let block = [self.home.block[0] + x + dx, self.home.block[1] + z + dz];
-                self.blocks
-                    .entry(block)
-                    .or_insert_with(|| Block::new(gfx, self.city, block));
-            }
+        if let Some((block, planned)) = self.planner.finished()
+            && near(&block, reach + 1)
+            && !self.blocks.contains_key(&block)
+        {
+            let glow = glow::upload(gfx, &planned.glow);
+            let Planned {
+                sites, lanterns, ..
+            } = planned;
+            self.blocks.insert(
+                block,
+                Block {
+                    sites,
+                    lanterns,
+                    glow,
+                },
+            );
+        }
+        if self.planner.is_busy() {
+            return;
+        }
+
+        // The nearest missing one, ring by ring.
+        let square = (-reach..=reach).flat_map(|dz| (-reach..=reach).map(move |dx| [dx, dz]));
+        let missing = square
+            .map(|[dx, dz]| [self.home.block[0] + x + dx, self.home.block[1] + z + dz])
+            .filter(|block| !self.blocks.contains_key(block));
+        let ring = |b: &[i32; 2]| {
+            let away = [b[0] - self.home.block[0] - x, b[1] - self.home.block[1] - z];
+            (
+                away[0].abs().max(away[1].abs()),
+                away[0].abs() + away[1].abs(),
+            )
+        };
+        if let Some(block) = missing.min_by_key(ring) {
+            self.planner.begin(block);
         }
     }
 
@@ -628,16 +675,33 @@ impl Town {
         self.models.insert(model.building.spec, model);
     }
 
-    /// Send new parts, with their numbers, to the GPU.
-    fn add_parts(&mut self, gfx: &mut Graphics, parts: &[(u32, Chunk)]) {
-        for (number, chunk) in parts {
-            self.count(chunk);
-            let number = *number as usize;
+    /// Send what fits into this frame of the parts that are [arriving](Self::arriving) to the GPU.
+    /// Returns the house whose copies could be put up as the last of their parts arrived, if they were.
+    fn add_parts(&mut self, gfx: &mut Graphics) -> Option<Spec> {
+        let mut budget = UPLOADS;
+        while budget > 0 {
+            let Some((number, chunk)) = self.arriving.as_mut()?.2.pop() else {
+                break;
+            };
+            self.count(&chunk);
+            budget = budget.saturating_sub(kit::size(&chunk).iter().sum());
+            let number = number as usize;
             if self.parts.len() <= number {
                 self.parts.resize_with(number + 1, || None);
             }
             debug_assert!(self.parts[number].is_none(), "part {number} is there");
-            self.parts[number] = Some(upload(gfx, chunk));
+            self.parts[number] = Some(upload(gfx, &chunk));
+        }
+        if !self.arriving.as_ref()?.2.is_empty() {
+            return None;
+        }
+
+        let (spec, copies, _) = self.arriving.take()?;
+        let bounds = |number| self.parts.get(number as usize)?.as_ref().map(|p| p.bounds);
+        let pieces = copies.into_iter().map(|copies| Pieces::new(copies, bounds));
+        let pieces = pieces.collect();
+        if let Some(model) = self.models.get_mut(&spec) {
+            model.copies = Some(pieces);
         }
 
         let [texture, mesh] = self.bytes.map(|b| b / 1000);
@@ -646,6 +710,8 @@ impl Town {
             self.models.len(),
             self.parts.iter().flatten().count()
         );
+
+        Some(spec)
     }
 
     /// Note the size of a chunk.
@@ -1033,25 +1099,39 @@ impl Model {
     }
 }
 
-impl Block {
-    /// What the plan of `city` has there.
-    fn new(gfx: &mut Graphics, city: City, block: [i32; 2]) -> Self {
-        let sites: Vec<_> = city.block(block).into_iter().map(Site::new).collect();
+/// A worker that plans the blocks of `city`. It keeps what it found out about the blocks around the
+/// last ones, as each block needs those of its eight neighbours.
+fn planner(city: City) -> Worker<[i32; 2], ([i32; 2], Planned)> {
+    /// Blocks it keeps at most before it forgets those far from the one asked for.
+    const KEPT: usize = 400;
+    let mut known: HashMap<[i32; 2], (Vec<Site>, Vec<Mat4>)> = HashMap::new();
+
+    Worker::new("blocks", move |block: [i32; 2]| {
+        if known.len() > KEPT {
+            known.retain(|b, _| (b[0] - block[0]).abs().max((b[1] - block[1]).abs()) <= 2);
+        }
         let mut lamps = Vec::new();
         for [x, z] in (-1..=1).flat_map(|z| [-1, 0, 1].map(|x| [x, z])) {
             let next = [block[0] + x, block[1] + z];
-            let sites: Vec<_> = city.block(next).into_iter().map(Site::new).collect();
+            let (_, places) = known.entry(next).or_insert_with(|| {
+                let sites: Vec<_> = city.block(next).into_iter().map(Site::new).collect();
+                let places = block_lanterns(next, &sites);
+                (sites, places)
+            });
             let off = Vec3::new(float(x), 0.0, float(z)) * BLOCK;
-            let places = block_lanterns(next, &sites);
             lamps.extend(places.iter().map(|place| lanterns::lamp(place) + off));
         }
+        let (sites, lanterns) = &known[&block];
 
-        Self {
-            lanterns: block_lanterns(block, &sites),
-            glow: glow::picture(gfx, &lamps),
-            sites,
-        }
-    }
+        (
+            block,
+            Planned {
+                sites: sites.clone(),
+                lanterns: lanterns.clone(),
+                glow: glow::picture(&lamps),
+            },
+        )
+    })
 }
 
 impl<'a> Standing<'a> {

@@ -14,8 +14,9 @@ const SIDE: u32 = 252;
 /// The light that the brightest texel stands for. `glow.wgsl` has the same number.
 const BRIGHTEST: f32 = 2.0;
 
-/// The picture of a block that `lamps` shine on, given in metres from its lowest corner.
-pub(super) fn picture(gfx: &mut Graphics, lamps: &[Vec3]) -> TextureId {
+/// The texels of the picture of a block that `lamps` shine on, given in metres from its lowest corner.
+/// Takes too long for a frame: see [`upload`].
+pub(super) fn picture(lamps: &[Vec3]) -> Vec<u8> {
     let light = light(lamps);
     // Roots, so that there are enough steps where it is dark.
     let texels = light.iter().flat_map(|light| {
@@ -23,7 +24,12 @@ pub(super) fn picture(gfx: &mut Graphics, lamps: &[Vec3]) -> TextureId {
         [255, 255, 255, byte(root)]
     });
 
-    gfx.create_texture_rgba(SIDE, SIDE, &texels.collect::<Vec<_>>(), Some("glow"))
+    texels.collect()
+}
+
+/// Send the texels of a [`picture`] to the GPU.
+pub(super) fn upload(gfx: &mut Graphics, texels: &[u8]) -> TextureId {
+    gfx.create_texture_rgba(SIDE, SIDE, texels, Some("glow"))
 }
 
 /// A share, 0 to 1, as a byte.
