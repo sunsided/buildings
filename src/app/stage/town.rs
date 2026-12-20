@@ -15,6 +15,7 @@
 //! The house one is at, the home, stands at the origin, so numbers stay small and exact however far
 //! one walks. Another one becomes the home when it is nearer; everything moves over then.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -64,6 +65,8 @@ const RELUCTANCE: f32 = 2.0;
 const SHY: f32 = 45.0;
 /// Threads that make far houses. Browsers have none, there each would make a house in every frame.
 const THREADS: usize = if cfg!(target_arch = "wasm32") { 1 } else { 3 };
+/// Every how many frames what the town draws is logged, when debug logging is on.
+const TALLY: u32 = 120;
 
 /// A part on the GPU.
 struct Loaded {
@@ -75,6 +78,8 @@ struct Loaded {
     glazing: Option<MeshId>,
     /// What they are painted with.
     texture: TextureId,
+    /// Triangles in all its meshes.
+    triangles: usize,
 }
 
 /// What all houses generated from the same spec share.
@@ -212,6 +217,27 @@ pub(super) struct Town {
     materials: Parts,
     /// What boxes are drawn with.
     plain: MaterialId,
+    /// Frames drawn, for [`Self::tally`].
+    frames: Cell<u32>,
+}
+
+/// What [`Town::draw`] draws in a frame, counted for debugging.
+#[derive(Debug, Default)]
+struct Tally {
+    /// Blocks drawn as boxes, wholly or in part.
+    boxes: usize,
+    /// Blocks drawn from parts, wholly or in part.
+    from_parts: usize,
+    /// Copies of parts drawn.
+    copies: usize,
+    /// The parts those are copies of.
+    parts: HashSet<u32>,
+    /// Triangles of the boxes and copies drawn.
+    triangles: usize,
+    /// Copies that would be drawn if their block were in view.
+    out_of_view: usize,
+    /// Copies that would be drawn if no house in front hid their block.
+    hidden: usize,
 }
 
 impl Town {
@@ -275,6 +301,7 @@ impl Town {
             lane: ground::lane(gfx),
             materials,
             plain,
+            frames: Cell::new(0),
         }
     }
 
@@ -649,6 +676,90 @@ impl Town {
         log::trace!("{drawn} blocks drawn; {copies} copies of parts");
     }
 
+    /// Every [`TALLY`]th frame, log what [`Self::draw`] draws with the same arguments, if debug
+    /// logging is on. Otherwise it costs nothing.
+    pub fn tally(&self, (eye, frustum): (Vec3, &Frustum), toward: Vec3, handed: f32) {
+        let frame = self.frames.get();
+        self.frames.set(frame.wrapping_add(1));
+        if !frame.is_multiple_of(TALLY) || !log::log_enabled!(log::Level::Debug) {
+            return;
+        }
+
+        let houses: Vec<_> = self.standing(eye, handed >= 1.0).collect();
+        let bodies = bodies(&houses, eye);
+        let mut tally = Tally::default();
+        for house in houses.iter().filter(|h| !h.is_open) {
+            let kept = if house.address == self.home {
+                kept(handed)
+            } else {
+                1.0
+            };
+            self.tally_house(&mut tally, (house, kept), (eye, frustum, toward), &bodies);
+        }
+
+        let Tally {
+            boxes,
+            from_parts,
+            copies,
+            parts,
+            triangles,
+            out_of_view,
+            hidden,
+        } = tally;
+        log::debug!(
+            "{boxes} blocks as boxes, {from_parts} from parts: {copies} copies of {} parts, \
+             {triangles} triangles; {out_of_view} copies out of view and {hidden} hidden skipped",
+            parts.len()
+        );
+    }
+
+    /// Count the blocks of `house` the way [`Self::draw`] draws them, seen from `eye` with the sun or
+    /// moon `toward` there and `bodies` in front. Its parts take at most the share `kept` of its pixels.
+    fn tally_house(
+        &self,
+        tally: &mut Tally,
+        (house, kept): (&Standing<'_>, f32),
+        (eye, frustum, toward): (Vec3, &Frustum, Vec3),
+        bodies: &[Bounds],
+    ) {
+        let is_seen = |bounds| frustum.sees(bounds) && !is_hidden(bounds, bodies, eye);
+        let is_shading = |bounds| frustum.sees(with_shadow(bounds, toward));
+        let is_house_seen = is_seen(house.bounds);
+        let is_house_shading = is_shading(house.bounds);
+        let is_mixed = house.model.outlines.len() > 1 && house.distance < NEAR;
+        for (i, (outline, distance)) in house.blocks(eye).enumerate() {
+            let is_seen = is_house_seen && (!is_mixed || is_seen(outline.bounds));
+            let is_drawn = is_house_shading && is_shading(outline.bounds);
+            let copies = house.model.copies.as_ref().map(|parts| &parts[i]);
+            let share = copies
+                .filter(|_| is_drawn)
+                .map_or(0.0, |_| share(distance, is_seen));
+            let drawn = share.min(kept);
+            if let Some(copies) = copies {
+                if drawn > 0.0 {
+                    tally.from_parts += 1;
+                    tally.copies += copies.len();
+                    for copy in copies {
+                        tally.parts.insert(copy.part);
+                        tally.triangles += self.parts[copy.part as usize].triangles;
+                    }
+                } else if self::share(distance, true) > 0.0 {
+                    let skipped = if frustum.sees(outline.bounds) {
+                        &mut tally.hidden
+                    } else {
+                        &mut tally.out_of_view
+                    };
+                    *skipped += copies.len();
+                }
+            }
+            let far = &house.model.far[i];
+            if is_drawn && share < 1.0 && far.solid.is_some() {
+                tally.boxes += 1;
+                tally.triangles += far.triangles;
+            }
+        }
+    }
+
     /// All houses in reach of `eye` that are loaded. The home is open if it `has_rooms`.
     fn standing(&self, eye: Vec3, has_rooms: bool) -> impl Iterator<Item = Standing<'_>> {
         let houses = self.houses(eye).filter(|h| h.distance < VIEW);
@@ -957,11 +1068,13 @@ fn upload(gfx: &mut Graphics, chunk: &Chunk) -> Loaded {
     let [solid, open, glazing] = [&chunk.solid, &chunk.open, &chunk.glazing].map(&mut mesh);
     // With the rooms behind its windows.
     let ([width, height], texels) = behind::texture(chunk);
+    let meshes = [&chunk.solid, &chunk.open, &chunk.glazing];
 
     Loaded {
         solid,
         open,
         glazing,
+        triangles: meshes.iter().map(|m| m.indices.len() / 3).sum(),
         texture: gfx.create_texture_rgba(width, height, &texels, Some("part")),
     }
 }
