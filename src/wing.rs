@@ -126,14 +126,14 @@ impl Neighbour {
     }
 }
 
-/// All blocks of the house of `spec`, the first of them in the place it has by default. They are built
-/// and joined.
+/// All blocks of the house of `spec`, the first of them in the place it has by default. They are built,
+/// with what is `inside` their rooms or without it, and joined.
 ///
 /// # Panics
 ///
 /// If wings are asked for where they cannot be, which is a mistake in the catalogue.
 #[must_use]
-pub fn build(spec: Spec, design: Design) -> Vec<(Place, Parts)> {
+pub fn build(spec: Spec, design: Design, inside: bool) -> Vec<(Place, Parts)> {
     let wings = design.wings.clone();
     let paint = std::slice::from_ref(design.wall_paint(spec.seed));
     let mut blocks = vec![(Place::default(), Parts::new(spec, design))];
@@ -150,7 +150,7 @@ pub fn build(spec: Spec, design: Design) -> Vec<(Place, Parts)> {
         blocks.push((wing.place, Parts::new(spec, design)));
     }
     if blocks.len() == 1 {
-        blocks[0].1.build();
+        blocks[0].1.build(inside);
         return blocks;
     }
 
@@ -170,7 +170,7 @@ pub fn build(spec: Spec, design: Design) -> Vec<(Place, Parts)> {
             .into_iter()
             .map(|body| Neighbour { body })
             .collect();
-        blocks[i].1.build();
+        blocks[i].1.build(inside);
     }
     join(&mut blocks);
 
