@@ -339,11 +339,11 @@ impl Behind {
     /// Add `room`, returning the number its faces go with: one more than its entry, as 0 stands for
     /// none. `None` if there is no room for more.
     pub fn add(&mut self, room: RoomBox) -> Option<u32> {
-        if self.rooms.len() >= MAX_ROOMS {
-            return None;
-        }
         if let Some(i) = self.rooms.iter().position(|r| *r == room) {
             return u32::try_from(i + 1).ok();
+        }
+        if self.rooms.len() >= MAX_ROOMS {
+            return None;
         }
         self.rooms.push(room);
 
@@ -598,6 +598,24 @@ mod tests {
         assert_eq!(wide.low, [-128, 2]);
         assert_eq!(wide.size, [168, 125]);
         assert_eq!(RoomBox::from_bytes(wide.bytes()), wide);
+    }
+
+    /// A full table still finds what is in it, and takes nothing new.
+    #[test]
+    fn a_full_table_finds_its_boxes() {
+        let room = |depth| RoomBox {
+            low: [0; 2],
+            size: [8; 2],
+            depth,
+            variant: 0,
+        };
+        let mut behind = Behind::new(1);
+        for depth in (0..).take(MAX_ROOMS) {
+            behind.add(room(depth));
+        }
+
+        assert_eq!(behind.add(room(7)), Some(8));
+        assert_eq!(behind.add(room(-1)), None);
     }
 
     #[test]
