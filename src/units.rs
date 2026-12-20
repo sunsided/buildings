@@ -277,6 +277,24 @@ impl Dir {
         matches!(self, Self::XPos | Self::Up | Self::ZPos)
     }
 
+    /// The direction along `axis`, 0 to 2, to higher coordinates if `positive`.
+    ///
+    /// # Panics
+    ///
+    /// If `axis` is no axis.
+    #[must_use]
+    pub const fn along(axis: usize, positive: bool) -> Self {
+        match (axis, positive) {
+            (0, false) => Self::XNeg,
+            (0, true) => Self::XPos,
+            (1, false) => Self::Down,
+            (1, true) => Self::Up,
+            (2, false) => Self::ZNeg,
+            (2, true) => Self::ZPos,
+            _ => panic!("there are three axes"),
+        }
+    }
+
     /// The two axes spanning its faces, horizontal first, so walls have `[along, up]`.
     #[must_use]
     pub const fn tangents(self) -> [usize; 2] {

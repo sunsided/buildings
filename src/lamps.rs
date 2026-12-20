@@ -87,11 +87,8 @@ pub fn behind(building: &Building, solid: &Solid) -> u8 {
     }
 
     let bounds = solid.bounds;
-    let middle = (bounds.min + bounds.max) / 2;
-    let section = middle.x.div_euclid(building.design.section.length());
-    let section = section.clamp(0, building.spec.sections - 1);
     if building.in_stairwell(&bounds) {
-        return in_stairwell(building.stairwells_before + section);
+        return in_stairwell(building.stairwells_before + building.section_at(&bounds));
     }
 
     room_behind(building, solid).map_or(NONE, |number| in_room(building, number))
@@ -103,8 +100,7 @@ pub fn behind(building: &Building, solid: &Solid) -> u8 {
 pub fn room_behind(building: &Building, solid: &Solid) -> Option<u32> {
     let bounds = solid.bounds;
     let middle = (bounds.min + bounds.max) / 2;
-    let section = middle.x.div_euclid(building.design.section.length());
-    let section = section.clamp(0, building.spec.sections - 1);
+    let section = building.section_at(&bounds);
     let rooms = (0..).zip(&building.rooms);
     let near = rooms
         .filter(|(_, room)| room.section == section)

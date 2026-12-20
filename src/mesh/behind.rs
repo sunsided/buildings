@@ -151,6 +151,14 @@ impl Atlas {
         Self { texels, variants }
     }
 
+    /// That of `building`, painted only the first time any chunk of it asks.
+    #[must_use]
+    pub fn shared(building: &Building) -> Arc<Self> {
+        let atlas = building.atlas.get_or_init(|| Arc::new(Self::of(building)));
+
+        Arc::clone(atlas)
+    }
+
     /// The variant that looks like room `room`, if one sees it through a window.
     #[must_use]
     pub fn variant(&self, room: u32) -> Option<u8> {
@@ -166,10 +174,7 @@ impl Atlas {
 fn seen_rooms(building: &Building) -> Vec<Seen> {
     let mut seen: Vec<Seen> = Vec::new();
     for solid in &building.solids {
-        let Some(dir) = facing(building, solid) else {
-            continue;
-        };
-        let Some((room, volume)) = behind(building, solid) else {
+        let Some((room, volume, dir)) = seen_through(building, solid) else {
             continue;
         };
         if seen.iter().all(|(other, ..)| *other != room) {
@@ -180,32 +185,25 @@ fn seen_rooms(building: &Building) -> Vec<Seen> {
     seen
 }
 
-/// Where the glass of `solid` looks, if it is a window or balcony door: out of its thinner side,
-/// towards the outside of the building.
-fn facing(building: &Building, solid: &Solid) -> Option<Dir> {
+/// The room one sees through `solid` if it is a window or balcony door, as [`behind`] has it, and
+/// where the glass looks: out of its thinner side, towards the outside of the building.
+fn seen_through(building: &Building, solid: &Solid) -> Option<Seen> {
     if !matches!(solid.material, Material::Window | Material::BalconyDoor) {
         return None;
     }
+    let (room, volume) = behind(building, solid)?;
     let size = solid.bounds.size();
     let axis = if size.x < size.z { 0 } else { 2 };
     let middle = (solid.bounds.min + solid.bounds.max) / 2;
-    let (_, volume) = behind(building, solid)?;
-    let room = (volume.min + volume.max) / 2;
+    let inside = (volume.min + volume.max) / 2;
 
-    Some(along(axis, middle[axis] > room[axis]))
-}
-
-/// The direction along `axis`, to higher coordinates if `positive`.
-fn along(axis: usize, positive: bool) -> Dir {
-    let dirs = Dir::ALL.into_iter();
-    let mut found = dirs.filter(|d| d.axis() == axis && d.positive() == positive);
-
-    found.next().unwrap_or(Dir::ZNeg)
+    Some((room, volume, Dir::along(axis, middle[axis] > inside[axis])))
 }
 
 /// The room behind the glass of `solid`, and the volume of it next to the glass, cut to one storey:
 /// a stairwell spans them all. `None` where there is no room to see, as in passages.
-fn behind(building: &Building, solid: &Solid) -> Option<(u32, IBox)> {
+#[must_use]
+pub fn behind(building: &Building, solid: &Solid) -> Option<(u32, IBox)> {
     let number = lamps::room_behind(building, solid)?;
     let room = &building.rooms[index(number.cast_signed())];
     let open = matches!(
@@ -236,7 +234,16 @@ pub fn room_box(
     (solid, dir, plane): (&Solid, Dir, i32),
     origin: [i32; 2],
 ) -> Option<RoomBox> {
-    let (room, volume) = behind(building, solid)?;
+    boxed(atlas, behind(building, solid)?, (dir, plane), origin)
+}
+
+/// The same for the room `room` whose `volume` is behind the glass, as [`behind`] found them.
+fn boxed(
+    atlas: &Atlas,
+    (room, volume): (u32, IBox),
+    (dir, plane): (Dir, i32),
+    origin: [i32; 2],
+) -> Option<RoomBox> {
     let variant = atlas.variant(room)?;
     let [u, v] = dir.tangents();
     let axis = dir.axis();
@@ -255,21 +262,21 @@ pub fn room_box(
     (depth > 0).then(|| found.fitted())
 }
 
-/// What the two copies beside the far picture say in alpha about the room behind the glass of
-/// `solid` on its side `dir`, at `along` units along the side, in the middle of a texel of `texel`
+/// What the two copies beside the far picture say in alpha about the room `found` behind glass on
+/// its side `dir`, as [`behind`] has it, at `along` units along the side, in the middle of a texel of `texel`
 /// units. The first: the variant in the lowest three bits, and in the rest how deep the room is, in
 /// steps of four units from `plane`. The second: in its high four bits how many texels the room
 /// reaches from that middle towards lower coordinates along the side, in the low four bits towards
 /// higher ones. Zeros if one sees no room.
 #[must_use]
 pub fn far_texel(
-    building: &Building,
     atlas: &Atlas,
-    (solid, dir, plane): (&Solid, Dir, i32),
+    found: (u32, IBox),
+    (dir, plane): (Dir, i32),
     (along, texel): (i32, i32),
 ) -> [u8; 2] {
     // Measured from `along`, so the box stays near 0 where it is fitted into bytes.
-    let found = room_box(building, atlas, (solid, dir, plane), [along, 0]);
+    let found = boxed(atlas, found, (dir, plane), [along, 0]);
     let bytes = found.map(|room| {
         let depth = (room.depth / FAR_DEPTH).clamp(1, 31);
         let reach = |units: i32| u8::try_from(((units + texel / 2) / texel).clamp(0, 15));
@@ -329,9 +336,7 @@ impl Behind {
         (solid, dir, plane): (&Solid, Dir, i32),
         origin: [i32; 2],
     ) -> Option<RoomBox> {
-        let atlas = self
-            .atlas
-            .get_or_insert_with(|| Arc::new(Atlas::of(building)));
+        let atlas = self.atlas.get_or_insert_with(|| Atlas::shared(building));
 
         room_box(building, atlas, (solid, dir, plane), origin)
     }
@@ -530,7 +535,7 @@ fn paint_at(
             };
             cell.y = at(1, b);
             cell[axis] = deep(a);
-            along(u, !high)
+            Dir::along(u, !high)
         }
         _ => {
             let up = face == 3;
@@ -658,7 +663,7 @@ mod tests {
         let windows = windows.filter(|s| s.material == Material::Window && !building.is_shared(s));
         let mut checked = 0;
         for window in windows {
-            let Some(dir) = facing(&building, window) else {
+            let Some((.., dir)) = seen_through(&building, window) else {
                 continue;
             };
             let Some(number) = lamps::room_behind(&building, window) else {
@@ -697,7 +702,8 @@ mod tests {
 
             // From afar the same room, in texels from the middle of the window.
             let middle = i32::midpoint(window.bounds.min[u], window.bounds.max[u]);
-            let [kind, reach] = far_texel(&building, &atlas, (window, dir, plane), (middle, 8));
+            let room = behind(&building, window).expect("a room");
+            let [kind, reach] = far_texel(&atlas, room, (dir, plane), (middle, 8));
             assert_eq!(kind & 7, found.variant);
             assert_eq!(i32::from(kind >> 3), (found.depth / FAR_DEPTH).clamp(1, 31));
             let steps = |units: i32| ((units + 4) / 8).clamp(0, 15);

@@ -1,13 +1,14 @@
 //! A generated building: rooms, boxes and openings, with the spatial index over the boxes.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use glam::{IVec3, Vec3};
 
 use crate::bend::Bend;
 use crate::catalog::{Design, Roof, Shape};
 use crate::index::Index;
+use crate::mesh::behind::Atlas;
 use crate::noise;
 use crate::plan::{INNER, Layout, OUTER, RoomKind};
 use crate::solids::sheet::Sheet;
@@ -111,6 +112,9 @@ pub struct Building {
     /// How many stairwells the blocks before this one have together. It tells apart their lamps. Lifts in a
     /// block without stairs go with the stairwell of the next one.
     pub stairwells_before: i32,
+    /// The rooms one sees through its windows, painted once the first chunk needs them: see
+    /// [`crate::mesh::behind::Atlas::shared`].
+    pub atlas: OnceLock<Arc<Atlas>>,
 }
 
 impl Building {
@@ -180,6 +184,7 @@ impl Building {
             bend,
             wings,
             stairwells_before: 0,
+            atlas: OnceLock::new(),
         }
     }
 
@@ -240,6 +245,15 @@ impl Building {
         let crowns = self.blocks().map(|(_, block)| block.crown());
 
         crowns.max().unwrap_or(0)
+    }
+
+    /// The section that the middle of `bounds` lies in; the first or last one beyond the ends.
+    #[must_use]
+    pub fn section_at(&self, bounds: &IBox) -> i32 {
+        let middle = i32::midpoint(bounds.min.x, bounds.max.x);
+        let section = middle.div_euclid(self.design.section.length());
+
+        section.clamp(0, self.spec.sections - 1)
     }
 
     /// Whether `bounds` lies in a stairwell, as its windows and the street door do.
