@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use glam::{IVec3, Vec3};
+use glam::Vec3;
 
 use crate::building::Building;
 use crate::mesh::Face;
@@ -46,15 +46,7 @@ pub(super) fn is_banister(building: &Building, face: &Face) -> bool {
 /// The whole long side of the piece `face` belongs to.
 fn long_side(building: &Building, face: &Face) -> Face {
     let bounds = building.solids[face.solid as usize].bounds;
-    let wanted = if bounds.size().x == 1 {
-        IVec3::X
-    } else {
-        IVec3::Z
-    };
-    let dir = Dir::ALL
-        .into_iter()
-        .find(|d| d.step() == wanted)
-        .expect("there is a direction along each axis");
+    let dir = Dir::along(if bounds.size().x == 1 { 0 } else { 2 }, true);
     let [u, v] = dir.tangents();
 
     Face {

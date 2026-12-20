@@ -29,9 +29,7 @@ use super::fittings::{self, Fitting, Made};
 use super::hidden::{self, Bounds, Outline};
 use super::materials::Parts;
 use super::plates::{self, Plate};
-use super::{
-    Frustum, Geometry, aerials, glow, ground, lanterns, number_for_lamps, site, upload_mesh,
-};
+use super::{Frustum, Meshes, aerials, glow, ground, lanterns, number_for_lamps, site};
 use crate::app::worker::Worker;
 use crate::building::Building;
 use crate::catalog::Design;
@@ -39,7 +37,7 @@ use crate::city::{self, Address, BLOCK, City, Lot, Plot, Road};
 use crate::kit::{self, Copy, Kit};
 use crate::lamps::{self, LoneWindow};
 use crate::mesh::bake::Chunk;
-use crate::mesh::{behind, far};
+use crate::mesh::far;
 use crate::spec::{Kind, Look, Spec};
 use crate::units::{float, metres};
 
@@ -82,14 +80,8 @@ const TALLY: u32 = 120;
 
 /// A part on the GPU.
 struct Loaded {
-    /// The solid surfaces.
-    solid: Option<MeshId>,
-    /// The surfaces with glass or holes.
-    open: Option<MeshId>,
-    /// What keeps the sun out of windows.
-    glazing: Option<MeshId>,
-    /// What they are painted with.
-    texture: TextureId,
+    /// What it is drawn with.
+    meshes: Meshes,
     /// Triangles in all its meshes.
     triangles: usize,
     /// Its bytes on the GPU: texture and meshes.
@@ -259,6 +251,8 @@ pub(super) struct Town {
     /// Makes parts of the house of a spec, generated in full. One thread numbers them, as each part is
     /// made only once; it bakes new ones on several.
     near: Worker<(Spec, Vec<u32>), MadeNear>,
+    /// The look of the parts [`Self::near`] makes.
+    look: Look,
     /// The ground of a block, with its roads.
     streets: MeshId,
     /// A piece of service road, a metre long.
@@ -305,11 +299,29 @@ impl Town {
         Some((Self::new(gfx, (city, home, lot.middle), paint), lot))
     }
 
-    /// The same place, drawn in another look.
-    pub fn repainted(&self, gfx: &mut Graphics, paint: (Look, Parts, MaterialId)) -> Self {
-        Self {
-            lone: self.lone.clone(),
-            ..Self::new(gfx, (self.city, self.home, self.middle), paint)
+    /// Draw the same place in another look. Only the parts of near houses depend on it: they are
+    /// forgotten and made again, while boxes, land and fittings stay.
+    pub fn repaint(
+        &mut self,
+        gfx: &mut Graphics,
+        (look, materials, plain): (Look, Parts, MaterialId),
+    ) {
+        self.materials = materials;
+        self.plain = plain;
+        if look == self.look {
+            return;
+        }
+
+        // What the old thread is still making is dropped with it.
+        self.near = near_worker(look);
+        self.look = look;
+        self.forgotten.clear();
+        for model in self.models.values_mut() {
+            model.copies = None;
+        }
+        for part in std::mem::take(&mut self.parts).into_iter().flatten() {
+            self.uncount(&part);
+            part.free(gfx);
         }
     }
 
@@ -320,14 +332,6 @@ impl Town {
         (city, home, middle): (City, Address, Vec2),
         (look, materials, plain): (Look, Parts, MaterialId),
     ) -> Self {
-        let mut kit = Kit::new(look);
-        let near = Worker::new("near houses", move |(spec, forgotten): (Spec, Vec<u32>)| {
-            kit.forget(&forgotten);
-            // The shell would do without what one sees through doors and stair windows.
-            let building = Building::generate(spec);
-            let (copies, parts) = kit.assemble_blocks(&building);
-            (building.spec, copies, parts)
-        });
         let far = |number| Worker::new(&format!("far houses {number}"), far_house);
 
         Self {
@@ -343,7 +347,8 @@ impl Town {
             loads: 0,
             bytes: [0; 2],
             far: (0..THREADS).map(far).collect(),
-            near,
+            near: near_worker(look),
+            look,
             streets: ground::block(gfx),
             lane: ground::lane(gfx),
             materials,
@@ -354,9 +359,7 @@ impl Town {
 
     /// The lowest corner of a block, in the world.
     fn corner(&self, block: [i32; 2]) -> Vec2 {
-        let away = [0, 1].map(|i| float(block[i] - self.home.block[i]));
-
-        Vec2::from(away) * BLOCK - self.middle
+        corner((self.home, self.middle), block)
     }
 
     /// All houses in reach, seen from `eye`.
@@ -648,16 +651,7 @@ impl Town {
     /// If another house is nearer to `place` than the home, make it the home. Returns that house and
     /// where its middle was in the world, which is now the origin.
     pub fn move_home(&mut self, place: Vec3) -> Option<(Building, Vec3)> {
-        let is_home = |h: &House<'_>| h.address() == self.home;
-        let now = self.houses(place).find(is_home);
-        let now = now.map_or(f32::MAX, |h| h.distance);
-        let nearest = self
-            .houses(place)
-            .min_by(|a, b| a.distance.total_cmp(&b.distance))?;
-        if is_home(&nearest) || nearest.distance + RELUCTANCE > now {
-            return None;
-        }
-
+        let nearest = nearer_home(self.houses(place).collect(), self.home)?;
         // Until it has been made, the old one will do.
         if !self.models.contains_key(&nearest.lot.spec) {
             return None;
@@ -754,14 +748,9 @@ impl Town {
         let houses: Vec<_> = self.standing(eye, handed >= 1.0).collect();
         let bodies = bodies(&houses, eye);
         let is_seen = |bounds| frustum.sees(bounds) && !is_hidden(bounds, &bodies, eye);
-        // Also true for all in view.
-        let is_shading = |bounds| frustum.sees(with_shadow(bounds, toward));
         let (mut drawn, mut copies) = (0, 0);
         for house in houses.iter().filter(|h| !h.is_open) {
             let is_house_seen = is_seen(house.bounds);
-            if !is_shading(house.bounds) {
-                continue;
-            }
 
             if let Some(mesh) = house.model.aerials.filter(|_| is_house_seen) {
                 aerials::draw(painter, (mesh, aerial), house.place, pixel);
@@ -774,40 +763,32 @@ impl Town {
             if let Some(made) = house.model.fittings.filter(|_| is_house_seen && near > 0.0) {
                 made.draw(painter, fitting, house.place, [near, number]);
             }
-            // shortcut: draws hidden blocks of houses further away, as boxes; ask for each of them once
-            // boxes cost more than the 35 µs per frame that this takes between Twin Towers.
-            let is_mixed = house.model.outlines.len() > 1 && house.distance < NEAR;
-            for (i, (outline, distance)) in house.blocks(eye).enumerate() {
-                let is_seen = is_house_seen && (!is_mixed || is_seen(outline.bounds));
-                if !is_shading(outline.bounds) {
+            for block in house.drawn((eye, frustum, toward), &bodies) {
+                if !block.is_drawn {
                     continue;
                 }
 
                 drawn += 1;
-                let share = house.model.copies.as_ref().map_or(0.0, |parts| {
-                    let share = share(distance, is_seen);
-                    let drawn = share.min(kept);
-                    if drawn > 0.0 {
-                        let pieces = &parts[i];
-                        copies += pieces.copies.len();
-                        let tint = [adapted, drawn, number];
-                        // Their glass would keep the sun out of the rooms that come in.
-                        let has_glass = !is_home || handed <= 0.0;
-                        for cell in &pieces.cells {
-                            let is_unseen = is_unseen(cell, &house.place, is_seen, (&bodies, eye));
-                            let copies = &pieces.copies[cell.copies.clone()];
-                            let how = (has_glass, is_unseen);
-                            self.draw_parts(painter, copies, house.place, tint, how);
-                        }
+                let parts = house.model.copies.as_ref();
+                let shown = block.share.min(kept);
+                if let Some(pieces) = parts.map(|p| &p[block.number]).filter(|_| shown > 0.0) {
+                    copies += pieces.copies.len();
+                    let tint = [adapted, shown, number];
+                    // Their glass would keep the sun out of the rooms that come in.
+                    let has_glass = !is_home || handed <= 0.0;
+                    for cell in &pieces.cells {
+                        let is_unseen =
+                            is_unseen(cell, &house.place, block.is_seen, (&bodies, eye));
+                        let copies = &pieces.copies[cell.copies.clone()];
+                        let how = (has_glass, is_unseen);
+                        self.draw_parts(painter, copies, house.place, tint, how);
                     }
-
-                    share
-                });
-                let far = &house.model.far[i];
-                if let Some(mesh) = far.solid.filter(|_| share < 1.0) {
-                    let tint = [adapted, share, number, VIEW];
+                }
+                let far = &house.model.far[block.number];
+                if let Some(mesh) = far.meshes.solid.filter(|_| block.share < 1.0) {
+                    let tint = [adapted, block.share, number, VIEW];
                     let box_ = MeshInstance::new(house.place.to_cols_array_2d(), tint);
-                    painter.mesh_textured(mesh, box_, self.plain, far.texture);
+                    painter.mesh_textured(mesh, box_, self.plain, far.meshes.texture);
                 }
             }
         }
@@ -861,27 +842,21 @@ impl Town {
         (eye, frustum, toward): (Vec3, &Frustum, Vec3),
         bodies: &[Bounds],
     ) {
-        let is_seen = |bounds| frustum.sees(bounds) && !is_hidden(bounds, bodies, eye);
-        let is_shading = |bounds| frustum.sees(with_shadow(bounds, toward));
-        let is_house_seen = is_seen(house.bounds);
-        let is_house_shading = is_shading(house.bounds);
-        let is_mixed = house.model.outlines.len() > 1 && house.distance < NEAR;
-        for (i, (outline, distance)) in house.blocks(eye).enumerate() {
-            let is_seen = is_house_seen && (!is_mixed || is_seen(outline.bounds));
-            let is_drawn = is_house_shading && is_shading(outline.bounds);
-            let pieces = house.model.copies.as_ref().map(|parts| &parts[i]);
-            let share = pieces
-                .filter(|_| is_drawn)
-                .map_or(0.0, |_| share(distance, is_seen));
-            let drawn = share.min(kept);
-            let is_in_view = frustum.sees(outline.bounds);
-            if let Some(pieces) = pieces {
+        for block in house.drawn((eye, frustum, toward), bodies) {
+            let drawn = block.share.min(kept);
+            let is_in_view = frustum.sees(block.outline.bounds);
+            if let Some(pieces) = house
+                .model
+                .copies
+                .as_ref()
+                .map(|parts| &parts[block.number])
+            {
                 if drawn > 0.0 {
                     tally.from_parts += 1;
                     for cell in &pieces.cells {
                         let copies = &pieces.copies[cell.copies.clone()];
-                        if is_unseen(cell, &house.place, is_seen, (bodies, eye)) {
-                            tally.skip(copies.len(), !is_seen && !is_in_view);
+                        if is_unseen(cell, &house.place, block.is_seen, (bodies, eye)) {
+                            tally.skip(copies.len(), !block.is_seen && !is_in_view);
                             continue;
                         }
                         tally.copies += copies.len();
@@ -890,12 +865,12 @@ impl Town {
                             tally.triangles += self.part(copy).map_or(0, |part| part.triangles);
                         }
                     }
-                } else if self::share(distance, true) > 0.0 {
+                } else if share(block.distance, true) > 0.0 {
                     tally.skip(pieces.copies.len(), !is_in_view);
                 }
             }
-            let far = &house.model.far[i];
-            if is_drawn && share < 1.0 && far.solid.is_some() {
+            let far = &house.model.far[block.number];
+            if block.is_drawn && block.share < 1.0 && far.meshes.solid.is_some() {
                 tally.boxes += 1;
                 tally.triangles += far.triangles;
             }
@@ -908,7 +883,7 @@ impl Town {
 
         houses.filter_map(move |house| {
             let model = self.models.get(&house.lot.spec)?;
-            let place = self.place(house.block) * house.lot.place();
+            let place = self.lot_place(&house);
             let address = house.address();
 
             Some(Standing {
@@ -934,7 +909,7 @@ impl Town {
         (has_glass, is_unseen): (bool, bool),
     ) {
         for copy in copies {
-            let Some(part) = self.part(copy) else {
+            let Some(part) = self.part(copy).map(|part| &part.meshes) else {
                 continue;
             };
             let model = (place * copy.place).to_cols_array_2d();
@@ -996,7 +971,7 @@ impl Town {
             let Some(model) = self.models.get(&house.lot.spec) else {
                 continue;
             };
-            let place = self.place(house.block) * house.lot.place();
+            let place = self.lot_place(&house);
             if frustum.sees(house.land.map(|p| Vec3::new(p.x, 0.0, p.y))) {
                 // A touch below the floors at street level, which would flicker with it otherwise.
                 let below = Mat4::from_translation(Vec3::Y * -0.02);
@@ -1028,11 +1003,7 @@ impl Town {
 impl Loaded {
     /// Remove it from the GPU.
     fn free(self, gfx: &mut Graphics) {
-        for mesh in [self.solid, self.open, self.glazing].into_iter().flatten() {
-            gfx.remove_mesh(mesh);
-        }
-
-        gfx.remove_texture(self.texture);
+        self.meshes.free(gfx);
     }
 }
 
@@ -1072,15 +1043,67 @@ impl Block {
     }
 }
 
-impl Standing<'_> {
+impl<'a> Standing<'a> {
     /// The boxes of its blocks in the world, each with the metres from `eye` to it.
-    fn blocks(&self, eye: Vec3) -> impl Iterator<Item = (Outline, f32)> {
+    fn blocks(&self, eye: Vec3) -> impl Iterator<Item = (Outline, f32)> + use<'a> {
         blocks(
             &self.model.outlines,
             (self.place, self.bounds, self.distance),
             eye,
         )
     }
+
+    /// Its blocks as [`Town::draw`] draws them, seen from `eye` through `frustum` with the sun or moon
+    /// `toward` there and `bodies` in front.
+    fn drawn<'b>(
+        &'b self,
+        (eye, frustum, toward): (Vec3, &'b Frustum, Vec3),
+        bodies: &'b [Bounds],
+    ) -> impl Iterator<Item = Showing> + 'b {
+        let is_seen = move |bounds| frustum.sees(bounds) && !is_hidden(bounds, bodies, eye);
+        // Also true for all in view.
+        let is_shading = move |bounds| frustum.sees(with_shadow(bounds, toward));
+        let is_house_seen = is_seen(self.bounds);
+        let is_house_shading = is_shading(self.bounds);
+        // shortcut: draws hidden blocks of houses further away, as boxes; ask for each of them once
+        // boxes cost more than the 35 µs per frame that this takes between Twin Towers.
+        let is_mixed = self.model.outlines.len() > 1 && self.distance < NEAR;
+
+        let blocks = self.blocks(eye).enumerate();
+        blocks.map(move |(number, (outline, distance))| {
+            let is_seen = is_house_seen && (!is_mixed || is_seen(outline.bounds));
+            let is_drawn = is_house_shading && is_shading(outline.bounds);
+            let has_parts = self.model.copies.is_some() && is_drawn;
+            Showing {
+                number,
+                outline,
+                distance,
+                is_seen,
+                is_drawn,
+                share: if has_parts {
+                    share(distance, is_seen)
+                } else {
+                    0.0
+                },
+            }
+        })
+    }
+}
+
+/// A block of a house, as [`Town::draw`] draws it.
+struct Showing {
+    /// Its number in the house.
+    number: usize,
+    /// Its box in the world.
+    outline: Outline,
+    /// Metres from the eye to it.
+    distance: f32,
+    /// Whether one may see it: in view, and not hidden by houses in front.
+    is_seen: bool,
+    /// Whether it is drawn at all: it is in view or casts shadows into it.
+    is_drawn: bool,
+    /// The share of its pixels drawn from parts, the rest as a box; 0 if it has no parts yet.
+    share: f32,
 }
 
 /// `outlines` of a house at `place`, each with the metres from `eye` to it. `bounds` is the box around
@@ -1319,6 +1342,42 @@ fn unused<'a>(parts: &[Option<Loaded>], copies: impl Iterator<Item = &'a Copy>) 
         .collect()
 }
 
+/// The lowest corner of `block` in the world, whose origin is the middle of the house `home`, which
+/// stands at `middle` in its block.
+fn corner((home, middle): (Address, Vec2), block: [i32; 2]) -> Vec2 {
+    let away = [0, 1].map(|i| float(block[i] - home.block[i]));
+
+    Vec2::from(away) * BLOCK - middle
+}
+
+/// Of `houses`, the one to make the home instead of `home`: the nearest, if it is nearer by
+/// [`RELUCTANCE`], so that the home does not change back and forth along the line between two.
+fn nearer_home(houses: Vec<House<'_>>, home: Address) -> Option<House<'_>> {
+    let is_home = |h: &House<'_>| h.address() == home;
+    let now = houses
+        .iter()
+        .find(|h| is_home(h))
+        .map_or(f32::MAX, |h| h.distance);
+    let nearest = houses
+        .into_iter()
+        .min_by(|a, b| a.distance.total_cmp(&b.distance))?;
+
+    (!is_home(&nearest) && nearest.distance + RELUCTANCE <= now).then_some(nearest)
+}
+
+/// The thread that makes the parts of near houses in `look`, and numbers them.
+fn near_worker(look: Look) -> Worker<(Spec, Vec<u32>), MadeNear> {
+    let mut kit = Kit::new(look);
+
+    Worker::new("near houses", move |(spec, forgotten): (Spec, Vec<u32>)| {
+        kit.forget(&forgotten);
+        // The shell would do without what one sees through doors and stair windows.
+        let building = Building::generate(spec);
+        let (copies, parts) = kit.assemble_blocks(&building);
+        (building.spec, copies, parts)
+    })
+}
+
 /// What the threads for far houses make of `spec`.
 fn far_house(spec: Spec) -> MadeFar {
     let building = Building::shell(spec);
@@ -1331,20 +1390,13 @@ fn far_house(spec: Spec) -> MadeFar {
 
 /// Send a part to the GPU.
 fn upload(gfx: &mut Graphics, chunk: &Chunk) -> Loaded {
-    let mut mesh = |geometry: &Geometry| upload_mesh(gfx, geometry);
-    let [solid, open, glazing] = [&chunk.solid, &chunk.open, &chunk.glazing].map(&mut mesh);
-    // With the rooms behind its windows.
-    let ([width, height], texels) = behind::texture(chunk);
     let meshes = [&chunk.solid, &chunk.open, &chunk.glazing];
 
     Loaded {
+        meshes: Meshes::upload(gfx, chunk, "part"),
         bounds: bounds_of(chunk),
         bytes: kit::size(chunk),
-        solid,
-        open,
-        glazing,
         triangles: meshes.iter().map(|m| m.indices.len() / 3).sum(),
-        texture: gfx.create_texture_rgba(width, height, &texels, Some("part")),
     }
 }
 
@@ -1363,6 +1415,63 @@ mod tests {
         let house = (place, hidden::placed(bounds, &place), distance);
 
         blocks(&outlines, house, EYE).collect()
+    }
+
+    /// The home changes only to a house that is clearly nearer.
+    #[test]
+    fn the_home_changes_only_for_a_nearer_house() {
+        let city = City { seed: 5 };
+        let block = (0..100)
+            .map(|x| [x, 0])
+            .find(|b| city.block(*b).len() > 1)
+            .expect("houses");
+        let lots = city.block(block);
+        let plots = lots
+            .iter()
+            .map(|lot| Plot::of(lot.spec))
+            .collect::<Vec<_>>();
+        let houses = |distances: [f32; 2]| {
+            (0..2)
+                .map(|number| House {
+                    block,
+                    lot: &lots[number],
+                    plot: &plots[number],
+                    number,
+                    land: [Vec2::ZERO; 2],
+                    distance: distances[number],
+                })
+                .collect()
+        };
+        let home = Address { block, lot: 0 };
+
+        let found = |distances| nearer_home(houses(distances), home).map(|h| h.address());
+        assert_eq!(found([10.0, 9.0]), None);
+        assert_eq!(found([10.0, 7.0]), Some(Address { block, lot: 1 }));
+        assert_eq!(found([3.0, 30.0]), None);
+    }
+
+    /// When the home changes, everything moves by what [`Town::move_home`] says.
+    #[test]
+    fn blocks_move_with_the_home() {
+        let old = (
+            Address {
+                block: [3, -2],
+                lot: 0,
+            },
+            Vec2::new(40.0, 70.0),
+        );
+        let new = (
+            Address {
+                block: [4, -2],
+                lot: 2,
+            },
+            Vec2::new(120.5, 30.0),
+        );
+        let moved = corner(old, new.0.block) + new.1;
+        for block in [[3, -2], [4, -2], [-7, 9]] {
+            let shifted = corner(old, block) - moved;
+            assert!((corner(new, block) - shifted).length() < 1e-3, "{block:?}");
+        }
     }
 
     #[test]
@@ -1506,10 +1615,12 @@ mod tests {
     fn parts_that_no_copy_needs_are_forgotten() {
         let part = |number| {
             Some(Loaded {
-                solid: Some(MeshId(number)),
-                open: None,
-                glazing: None,
-                texture: TextureId(number),
+                meshes: Meshes {
+                    solid: Some(MeshId(number)),
+                    open: None,
+                    glazing: None,
+                    texture: TextureId(number),
+                },
                 triangles: 2,
                 bytes: [4, 4],
                 bounds: [Vec3::ZERO; 2],

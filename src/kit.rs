@@ -361,7 +361,7 @@ fn cut(face: Face, axis: usize, lines: &[i32]) -> Vec<Face> {
 
 /// Where the walls of `storey` start, which is where panels meet.
 const fn base(building: &Building, storey: i32) -> i32 {
-    building.design.plinth - 2 + storey * building.design.storey_height
+    building.design.wall_base() + storey * building.design.storey_height
 }
 
 /// The group `face` belongs to.

@@ -68,6 +68,9 @@ impl View {
         let from_afar = [32.0, 16.0, overview(building)];
         let [yaw, pitch, distance] = options.view.unwrap_or(from_afar);
         let angle = Vec2::new(yaw.to_radians(), pitch.to_radians());
+        // As steep as the mouse can turn them, or the picture would stand on its head.
+        let gaze = Vec2::new(angle.x, angle.y.clamp(-STEEPEST, STEEPEST));
+        let angle = Vec2::new(angle.x, angle.y.clamp(-0.1, STEEPEST));
         let walker = match options.at {
             Some(at) => Walker::new(building.bend.to_world(Vec3::from(at))),
             None => visitor(building),
@@ -82,7 +85,7 @@ impl View {
                 overview: overview(building),
             },
             gaze: if options.walking {
-                angle
+                gaze
             } else {
                 Vec2::new(0.0, 0.2)
             },

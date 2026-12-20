@@ -70,6 +70,7 @@ impl Options {
         let mut coarse = None;
         let mut sections = None;
         for pair in text.split(['&', ' ']).filter_map(|p| p.split_once('=')) {
+            let pair = (pair.0, &*decoded(pair.1));
             if options.set(pair.0, pair.1).is_none() {
                 log::warn!("ignoring start option {}={}", pair.0, pair.1);
                 continue;
@@ -136,6 +137,31 @@ impl Options {
     }
 }
 
+/// `value` as a browser sent it in an address: `%20` and `+` for a space, and so on.
+fn decoded(value: &str) -> String {
+    let mut bytes = Vec::with_capacity(value.len());
+    let mut rest = value.as_bytes();
+    while let Some((&byte, after)) = rest.split_first() {
+        let hex = after
+            .get(..2)
+            .filter(|h| h.iter().all(u8::is_ascii_hexdigit));
+        let hex = hex.and_then(|h| u8::from_str_radix(str::from_utf8(h).ok()?, 16).ok());
+        match (byte, hex) {
+            (b'%', Some(code)) => {
+                bytes.push(code);
+                rest = &after[2..];
+                continue;
+            }
+            (b'+', _) => bytes.push(b' '),
+            _ => bytes.push(byte),
+        }
+
+        rest = after;
+    }
+
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 /// Only the letters and digits of a name, all small: `WBS 70` may be given as `wbs70`.
 fn plain(name: &str) -> String {
     let letters = name.chars().filter(char::is_ascii_alphanumeric);
@@ -198,6 +224,15 @@ pub(super) const fn is_calm() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Names as a browser writes them into an address are found.
+    #[test]
+    fn addresses_are_decoded() {
+        assert_eq!(decoded("WBS%2070"), "WBS 70");
+        assert_eq!(decoded("a+b%"), "a b%");
+        assert_eq!(decoded("%zz%e2%80%93"), "%zz\u{2013}");
+        assert_eq!(Options::parse("type=WBS%2070").spec.kind, Kind::Wbs70);
+    }
 
     #[test]
     fn options_are_checked() {

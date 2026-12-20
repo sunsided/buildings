@@ -4,7 +4,8 @@
 //! away is less than a pixel. Below a house on pillars one can look through, so there the box starts
 //! at the first storey, and everything that stands under it is a box of its own, as is all laundry.
 
-use std::sync::Arc;
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 use glam::{IVec3, Vec3};
 
@@ -19,8 +20,38 @@ use crate::solids::{Material, Opacity, Solid};
 use crate::thumbnail;
 use crate::units::{Dir, IBox, VOXEL, float, id, index};
 
+/// What lies behind a window: the room, if one sees one, with its volume behind the glass, and the
+/// lamp.
+type Window = (Option<(u32, IBox)>, u8);
+
 /// What it takes to paint a side: the building, and the rooms its windows show.
-type Painting<'a> = (&'a Building, &'a behind::Atlas);
+struct Painting<'a> {
+    /// The building.
+    building: &'a Building,
+    /// The rooms its windows show.
+    rooms: &'a behind::Atlas,
+    /// For each window seen so far, the room behind it and its lamp: many texels see the same one,
+    /// and finding the room means looking through all of them.
+    windows: RefCell<HashMap<*const Solid, Window>>,
+}
+
+impl Painting<'_> {
+    /// The room behind `window` and its lamp, see [`behind::behind`] and [`lamps::behind`].
+    fn window(&self, window: &Solid) -> Window {
+        let building = self.building;
+        let mut windows = self.windows.borrow_mut();
+        let found = windows
+            .entry(std::ptr::from_ref(window))
+            .or_insert_with(|| {
+                (
+                    behind::behind(building, window),
+                    lamps::behind(building, window),
+                )
+            });
+
+        *found
+    }
+}
 
 /// Edge length of a texel, in units.
 const TEXEL: i32 = 8;
@@ -29,7 +60,8 @@ const TEXEL: i32 = 8;
 /// [`crate::lamps`].
 const DARK: u8 = 255;
 
-/// The pictures, one above the other in one texture.
+/// The pictures, one above the other in one texture, or side by side where they are as high and
+/// both fit.
 struct Atlas {
     /// Its width, in texels.
     width: i32,
@@ -37,27 +69,35 @@ struct Atlas {
     texels: Vec<u8>,
     /// What each texel says about the room behind it, see [`behind::far_texel`].
     beside: Vec<[u8; 2]>,
+    /// The last picture: its first row, the column after it and its height, in texels.
+    last: [i32; 3],
 }
 
 impl Atlas {
     /// Add a picture of `size` (in units) whose colour and lamp at the middle of each texel come from
-    /// `colour`, along with what it says about the room behind it. Returns its first row.
-    fn add(&mut self, size: [i32; 2], colour: impl Fn([i32; 2]) -> ([u8; 4], [u8; 2])) -> i32 {
-        let first = self.height();
+    /// `colour`, along with what it says about the room behind it. Returns its corner: the first
+    /// column and row.
+    fn add(&mut self, size: [i32; 2], colour: impl Fn([i32; 2]) -> ([u8; 4], [u8; 2])) -> [i32; 2] {
         let [width, height] = size.map(texels);
-        for row in 0..height {
-            for col in 0..self.width {
-                let (colour, room) = if col < width {
-                    colour([col, row].map(|i| i * TEXEL + TEXEL / 2))
-                } else {
-                    ([0, 0, 0, DARK], [0; 2])
-                };
-                self.texels.extend(colour);
-                self.beside.push(room);
-            }
+        let [row, end, last_height] = self.last;
+        let corner = if height == last_height && end + width <= self.width {
+            [end, row]
+        } else {
+            let first = self.height();
+            let rows = index(height * self.width);
+            self.texels.extend([0, 0, 0, DARK].repeat(rows));
+            self.beside.resize(self.beside.len() + rows, [0; 2]);
+            [0, first]
+        };
+        for (y, x) in (0..height).flat_map(|y| (0..width).map(move |x| (y, x))) {
+            let at = index((corner[1] + y) * self.width + corner[0] + x);
+            let (texel, room) = colour([x, y].map(|i| i * TEXEL + TEXEL / 2));
+            self.texels[at * 4..at * 4 + 4].copy_from_slice(&texel);
+            self.beside[at] = room;
         }
 
-        first
+        self.last = [corner[1], corner[0] + width, height];
+        corner
     }
 
     /// Add single texels without lamps, row by row. Returns the first row.
@@ -66,13 +106,15 @@ impl Atlas {
         let width = self.width;
         let rows = (id(colours.len()).cast_signed() + width - 1) / width;
 
-        self.add([width * TEXEL, rows * TEXEL], |at| {
+        let [_, first] = self.add([width * TEXEL, rows * TEXEL], |at| {
             let [col, row] = at.map(|i| i / TEXEL);
             let colour = colours.get(index(row * width + col));
             let [r, g, b] = colour.copied().unwrap_or_default();
 
             ([r, g, b, DARK], [0; 2])
-        })
+        });
+
+        first
     }
 
     /// The middle of the texel with that `number`, of those that start at row `first`.
@@ -102,8 +144,9 @@ pub fn chunk(building: &Building) -> Chunk {
         width: texels(size.x.max(size.z)),
         texels: Vec::new(),
         beside: Vec::new(),
+        last: [0; 3],
     };
-    let rooms = Arc::new(behind::Atlas::of(building));
+    let rooms = behind::Atlas::shared(building);
     let mut far = Geometry::default();
     let foot = if building.design.is_on_pillars() {
         building.design.plinth + building.design.storey_height
@@ -111,9 +154,14 @@ pub fn chunk(building: &Building) -> Chunk {
         0
     };
     let bounds = IBox::new([0, size.x], [foot, size.y], [0, size.z]);
+    let painting = Painting {
+        building,
+        rooms: &rooms,
+        windows: RefCell::default(),
+    };
     for dir in [Dir::ZNeg, Dir::ZPos, Dir::Up, Dir::XNeg, Dir::XPos] {
         if dir.axis() != 0 || !building.is_closed() {
-            add_side(&mut far, &mut atlas, (building, &rooms), (dir, bounds));
+            add_side(&mut far, &mut atlas, &painting, (dir, bounds));
         }
     }
     let below = IBox::new([0, size.x], [0, foot], [0, size.z]);
@@ -157,15 +205,16 @@ const fn texels(units: i32) -> i32 {
 fn add_side(
     far: &mut Geometry,
     atlas: &mut Atlas,
-    (building, rooms): Painting<'_>,
+    painting: &Painting<'_>,
     (dir, bounds): (Dir, IBox),
 ) {
+    let building = painting.building;
     let axis = dir.axis();
     let [u, v] = dir.tangents();
     let foot = bounds.min[v];
     let plane = if dir.positive() { bounds.max[axis] } else { 0 };
     let first = atlas.add([bounds.max[u], bounds.max[v] - foot], |[along, up]| {
-        around((building, rooms), (dir, plane), [along, foot + up])
+        around(painting, (dir, plane), [along, foot + up])
     });
     let mut lines = vec![0];
     if u == 0 {
@@ -251,7 +300,7 @@ fn add_quad(
     building: &Building,
     (dir, x): (Dir, i32),
     corners: [(IVec3, [i32; 2]); 4],
-    first: i32,
+    [column, row]: [i32; 2],
 ) {
     let normal = building
         .bend
@@ -260,11 +309,14 @@ fn add_quad(
     let high = corners[2].1;
     let texel = |at: [i32; 2]| at.map(|i| float(i) / float(TEXEL));
     let [[u0, v0], [u1, v1]] = [texel(low), texel(high)];
-    let row = float(first);
-    let area = [u0, v0 + row, u1, v1 + row];
+    let [column, row] = [column, row].map(float);
+    let area = [u0 + column, v0 + row, u1 + column, v1 + row];
     let vertices = corners.map(|(corner, at)| {
         let [u, v] = texel(at);
-        (building.bend.to_world(corner.as_vec3()), [u, v + row])
+        (
+            building.bend.to_world(corner.as_vec3()),
+            [u + column, v + row],
+        )
     });
 
     add(far, vertices, normal, area);
@@ -333,19 +385,22 @@ type Seen<'a> = Option<([u8; 3], &'a Solid)>;
 /// lamp: four looks, or details would come and go at random. Then what it says about the room
 /// behind it, see [`behind::far_texel`].
 fn around(
-    (building, rooms): Painting<'_>,
+    painting: &Painting<'_>,
     (dir, plane): (Dir, i32),
     [u, v]: [i32; 2],
 ) -> ([u8; 4], [u8; 2]) {
     let off = TEXEL / 4;
     let looks = [[-off, -off], [off, -off], [-off, off], [off, off]]
-        .map(|[a, b]| thumbnail::look(building, dir, [u + a, v + b]));
+        .map(|[a, b]| thumbnail::look(painting.building, dir, [u + a, v + b]));
     let [red, green, blue] = average(looks);
-    let room = window(looks).map_or([0; 2], |window| {
-        behind::far_texel(building, rooms, (window, dir, plane), (u, TEXEL))
+    // If more of it had to be a window, the corners of windows would be dark and lit ones look like
+    // crosses.
+    let (room, lamp) = window(looks).map_or((None, DARK), |window| painting.window(window));
+    let room = room.map_or([0; 2], |found| {
+        behind::far_texel(painting.rooms, found, (dir, plane), (u, TEXEL))
     });
 
-    ([red, green, blue, lamp(building, looks)], room)
+    ([red, green, blue, lamp], room)
 }
 
 /// The average colour of some `looks`.
@@ -358,12 +413,6 @@ fn average(looks: [Seen<'_>; 4]) -> [u8; 3] {
         let sum: u16 = colours.iter().map(|colour| u16::from(colour[i])).sum();
         u8::try_from(sum / 4).unwrap_or(u8::MAX)
     })
-}
-
-/// The lamp behind what `looks` see, if any of it is a window, else [`DARK`]. If more of it had to be,
-/// the corners of windows would be dark and lit ones look like crosses.
-fn lamp(building: &Building, looks: [Seen<'_>; 4]) -> u8 {
-    window(looks).map_or(DARK, |window| lamps::behind(building, window))
 }
 
 /// The first window or balcony door that `looks` see, if any.
@@ -391,6 +440,31 @@ mod tests {
                 && p.truncate().cmpge(low.truncate()).all()
                 && p.truncate().cmple(high.truncate()).all()
         })
+    }
+
+    /// The ends of a house share their rows, and no two pictures of sides overlap in the texture.
+    #[test]
+    fn pictures_of_sides_lie_apart() {
+        let building = Building::generate(Spec::usual(Kind::Khrushchyovka, 17));
+        let far = chunk(&building);
+        let mut areas: Vec<[f32; 4]> = Vec::new();
+        for side in far.solid.vertices.as_chunks::<4>().0 {
+            let area = side[0].area;
+            if side[0].normal.y.abs() < 0.1 && !areas.contains(&area) {
+                areas.push(area);
+            }
+        }
+
+        let ends: Vec<_> = areas.iter().filter(|a| a[2] - a[0] < 30.0).collect();
+        assert_eq!(ends.len(), 2, "{areas:?}");
+        assert_eq!(ends[0][1], ends[1][1]);
+        for (i, a) in areas.iter().enumerate() {
+            assert!(a[2] <= float(far.size[0].cast_signed()), "{a:?}");
+            for b in &areas[..i] {
+                let apart = a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1];
+                assert!(apart, "{a:?} {b:?}");
+            }
+        }
     }
 
     #[test]

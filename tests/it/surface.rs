@@ -298,3 +298,17 @@ fn every_condition_looks_different() {
         );
     }
 }
+
+/// A storey without rooms, as the ground floor of a house on pillars, has no faces in any look.
+#[test]
+fn storeys_without_rooms_have_no_faces() {
+    let [on_pillars, _] = crate::with_and_without_pillars();
+    let zone = Zone::Flats {
+        section: 0,
+        storey: 0,
+    };
+    assert!(!zone.has_rooms(&on_pillars));
+    for look in Look::ALL {
+        assert!(mesh::faces(&on_pillars, zone, look).is_empty(), "{look:?}");
+    }
+}

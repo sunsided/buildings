@@ -460,7 +460,7 @@ fn add_walls(parts: &mut Parts, section: i32) {
 /// What an outer wall is made of between the heights in each band, from the storey `from` up to `top`:
 /// from the ground the plinth, then the wall. A wall of a higher step stands on the slab below it.
 fn bands(parts: &Parts, from: i32, top: i32) -> Vec<(Material, [i32; 2])> {
-    let base = parts.design.plinth - 2;
+    let base = parts.design.wall_base();
     if from > 0 {
         return vec![(Material::Facade, [parts.floor(from) - INNER, top])];
     }

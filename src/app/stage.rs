@@ -61,16 +61,45 @@ const HANDING: f32 = 0.5;
 /// fine: one could walk in otherwise.
 const CLOSE: f32 = 32.0;
 
-/// A zone on the GPU.
-struct Loaded {
+/// A chunk on the GPU: its meshes, and the texture they are painted with.
+struct Meshes {
     /// The solid surfaces.
     solid: Option<MeshId>,
     /// The surfaces with glass or holes.
     open: Option<MeshId>,
     /// What keeps the sun out of closed windows.
     glazing: Option<MeshId>,
-    /// What the first two are painted with.
+    /// What the first two are painted with, with the rooms behind its windows.
     texture: TextureId,
+}
+
+impl Meshes {
+    /// Send `chunk` to the GPU; `label` names its texture.
+    fn upload(gfx: &mut Graphics, chunk: &Chunk, label: &str) -> Self {
+        let ([width, height], texels) = behind::texture(chunk);
+
+        Self {
+            solid: upload_mesh(gfx, &chunk.solid),
+            open: upload_mesh(gfx, &chunk.open),
+            glazing: upload_mesh(gfx, &chunk.glazing),
+            texture: gfx.create_texture_rgba(width, height, &texels, Some(label)),
+        }
+    }
+
+    /// Remove it from the GPU.
+    fn free(&self, gfx: &mut Graphics) {
+        for mesh in [self.solid, self.open, self.glazing].into_iter().flatten() {
+            gfx.remove_mesh(mesh);
+        }
+
+        gfx.remove_texture(self.texture);
+    }
+}
+
+/// A zone on the GPU.
+struct Loaded {
+    /// What it is drawn with.
+    meshes: Meshes,
     /// The corners of the box around it, in the world.
     bounds: [Vec3; 2],
     /// How well it is made.
@@ -233,10 +262,11 @@ impl Stage {
 
     /// Draw the city, if there is one, in the look of the building.
     pub fn repaint_town(&mut self, gfx: &mut Graphics) {
-        if let Some(old) = self.town.take() {
+        if self.town.is_some() {
             let paint = self.paint(gfx);
-            self.town = Some(old.repainted(gfx, paint));
-            old.clear(gfx);
+            if let Some(town) = &mut self.town {
+                town.repaint(gfx, paint);
+            }
         }
     }
 
@@ -276,7 +306,7 @@ impl Stage {
     pub fn move_home(&mut self, gfx: &mut Graphics, place: Vec3) -> Option<(Building, Vec3)> {
         let (building, moved) = self.town.as_mut()?.move_home(place)?;
         for old in std::mem::take(&mut self.shown).into_values() {
-            free(gfx, &old);
+            old.meshes.free(gfx);
         }
         self.handed = 0.0;
         self.replace(&building, self.look);
@@ -396,7 +426,7 @@ impl Stage {
         let gone =
             |z: &Spot, _: &mut Loaded| !matches!(z.1, Zone::Outside { .. }) && !kept.contains(z);
         for (_, old) in self.shown.extract_if(.., gone) {
-            free(gfx, &old);
+            old.meshes.free(gfx);
         }
 
         if !self.workshop.has_room(Grade::Fine) {
@@ -420,7 +450,7 @@ impl Stage {
         }
 
         for old in std::mem::take(&mut self.coming).into_values() {
-            free(gfx, &old);
+            old.meshes.free(gfx);
         }
         if self.rising {
             self.clear_site(gfx, building);
@@ -440,7 +470,7 @@ impl Stage {
         let loaded = upload(gfx, &chunk, grade);
         if grade == Grade::Fine || !matches!(spot.1, Zone::Outside { .. }) {
             if let Some(old) = self.shown.insert(spot, loaded) {
-                free(gfx, &old);
+                old.meshes.free(gfx);
             }
             return;
         }
@@ -460,7 +490,7 @@ impl Stage {
     fn clear_site(&mut self, gfx: &mut Graphics, building: &Building) {
         self.casters += 1;
         for old in std::mem::take(&mut self.shown).into_values() {
-            free(gfx, &old);
+            old.meshes.free(gfx);
         }
 
         self.shown_look = self.look;
@@ -555,6 +585,32 @@ impl Stage {
         self.awaited == 0 && self.shown.values().all(is_done)
     }
 
+    /// Draw a zone of the block `number` of the home, with what of it is open, as one of `materials`.
+    fn draw_zone(
+        &self,
+        painter: &mut Painter<'_>,
+        (number, zone): (usize, &Loaded),
+        place: MeshInstance,
+        (materials, frustum): (&Materials, &Frustum),
+    ) {
+        let open = self.open.iter().find(|(block, _)| *block == number);
+        let open = open.map_or([1.0, 0.0, 0.0, 0.0], |(_, o)| {
+            [o.sections[0], o.sections[1], o.storeys[0], o.storeys[1]].map(float)
+        });
+        let place = place.with_params(open);
+        let meshes = &zone.meshes;
+        // What is out of view may still cast shadows into it.
+        if let Some(mesh) = meshes.solid {
+            painter.mesh_textured(mesh, place, materials.solid, meshes.texture);
+        }
+        if let Some(mesh) = meshes.glazing {
+            painter.mesh_ex(mesh, place, self.blind);
+        }
+        if let Some(mesh) = meshes.open.filter(|_| frustum.sees(zone.bounds)) {
+            painter.mesh_textured(mesh, place, materials.open, meshes.texture);
+        }
+    }
+
     /// Draw everything in view. The land fades completely within `horizon` metres. The sun or
     /// moon is `toward` there. A pixel of the picture takes `block` of the canvas each way, and is
     /// `pixel` metres wide a metre away.
@@ -594,20 +650,7 @@ impl Stage {
         }
         let own = self.shown.iter().chain(growing).filter(|_| has_rooms);
         for ((number, _), zone) in own {
-            let open = self.open.iter().find(|(block, _)| block == number);
-            let open = open.map_or([1.0, 0.0, 0.0, 0.0], |(_, o)| {
-                [o.sections[0], o.sections[1], o.storeys[0], o.storeys[1]].map(float)
-            });
-            // What is out of view may still cast shadows into it.
-            if let Some(mesh) = zone.solid {
-                painter.mesh_textured(mesh, place.with_params(open), materials.solid, zone.texture);
-            }
-            if let Some(mesh) = zone.glazing {
-                painter.mesh_ex(mesh, place.with_params(open), self.blind);
-            }
-            if let Some(mesh) = zone.open.filter(|_| frustum.sees(zone.bounds)) {
-                painter.mesh_textured(mesh, place.with_params(open), materials.open, zone.texture);
-            }
+            self.draw_zone(painter, (*number, zone), place, (&materials, &frustum));
         }
 
         // The same as those of the city's home, which are drawn until it has been handed over.
@@ -778,8 +821,6 @@ fn inside_zones(open: &[(usize, Open)]) -> Vec<Spot> {
 
 /// Send a chunk to the GPU.
 fn upload(gfx: &mut Graphics, chunk: &Chunk, grade: Grade) -> Loaded {
-    // With the rooms behind its windows.
-    let ([width, height], texels) = behind::texture(chunk);
     let positions = [&chunk.solid, &chunk.open]
         .into_iter()
         .flat_map(|g| &g.vertices);
@@ -788,10 +829,7 @@ fn upload(gfx: &mut Graphics, chunk: &Chunk, grade: Grade) -> Loaded {
     });
 
     Loaded {
-        solid: upload_mesh(gfx, &chunk.solid),
-        open: upload_mesh(gfx, &chunk.open),
-        glazing: upload_mesh(gfx, &chunk.glazing),
-        texture: gfx.create_texture_rgba(width, height, &texels, Some("chunk")),
+        meshes: Meshes::upload(gfx, chunk, "chunk"),
         bounds: [low, high],
         grade,
     }
@@ -810,15 +848,6 @@ fn upload_mesh(gfx: &mut Graphics, geometry: &Geometry) -> Option<MeshId> {
     let vertices: Vec<MeshVertex> = geometry.vertices.iter().map(vertex).collect();
 
     (!vertices.is_empty()).then(|| gfx.create_mesh(&vertices, &geometry.indices))
-}
-
-/// Remove a zone from the GPU.
-fn free(gfx: &mut Graphics, zone: &Loaded) {
-    for mesh in [zone.solid, zone.open, zone.glazing].into_iter().flatten() {
-        gfx.remove_mesh(mesh);
-    }
-
-    gfx.remove_texture(zone.texture);
 }
 
 /// A cube around the camera, beyond everything else.

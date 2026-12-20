@@ -1,13 +1,14 @@
 //! A generated building: rooms, boxes and openings, with the spatial index over the boxes.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use glam::{IVec3, Vec3};
 
 use crate::bend::Bend;
 use crate::catalog::{Design, Roof, Shape};
 use crate::index::Index;
+use crate::mesh::behind::Atlas;
 use crate::noise;
 use crate::plan::{INNER, Layout, OUTER, RoomKind};
 use crate::solids::sheet::Sheet;
@@ -25,7 +26,8 @@ pub struct Room {
     pub kind: RoomKind,
     /// The flat it belongs to, unique in the building; `None` for a stairwell.
     pub flat: Option<u32>,
-    /// Who furnished it, for choices of taste: the flat, or in a shared one the household.
+    /// Who furnished it, for choices of taste: that of the flat, see [`Parts::household`], or in a
+    /// shared one that of the room.
     pub household: u32,
     /// The section, counted along the building.
     pub section: i32,
@@ -110,6 +112,9 @@ pub struct Building {
     /// How many stairwells the blocks before this one have together. It tells apart their lamps. Lifts in a
     /// block without stairs go with the stairwell of the next one.
     pub stairwells_before: i32,
+    /// The rooms one sees through its windows, painted once the first chunk needs them: see
+    /// [`crate::mesh::behind::Atlas::shared`].
+    pub atlas: OnceLock<Arc<Atlas>>,
 }
 
 impl Building {
@@ -179,6 +184,7 @@ impl Building {
             bend,
             wings,
             stairwells_before: 0,
+            atlas: OnceLock::new(),
         }
     }
 
@@ -241,6 +247,15 @@ impl Building {
         crowns.max().unwrap_or(0)
     }
 
+    /// The section that the middle of `bounds` lies in; the first or last one beyond the ends.
+    #[must_use]
+    pub fn section_at(&self, bounds: &IBox) -> i32 {
+        let middle = i32::midpoint(bounds.min.x, bounds.max.x);
+        let section = middle.div_euclid(self.design.section.length());
+
+        section.clamp(0, self.spec.sections - 1)
+    }
+
     /// Whether `bounds` lies in a stairwell, as its windows and the street door do.
     #[must_use]
     pub fn in_stairwell(&self, bounds: &IBox) -> bool {
@@ -266,10 +281,15 @@ impl Building {
     #[must_use]
     pub fn is_shared(&self, solid: &Solid) -> bool {
         let IBox { min, max } = solid.bounds;
-        let section = &self.design.section;
-        let middle = [i32::midpoint(min.x, max.x), i32::midpoint(min.z, max.z)];
-        let place = [middle[0].rem_euclid(section.length()), middle[1]];
-        let of_nobody = || section.flat_at(place) == Some(0);
+        let design = &self.design;
+        let length = design.section.length();
+        let [x, z] = [i32::midpoint(min.x, max.x), i32::midpoint(min.z, max.z)];
+        let storey = (min.y - design.plinth).div_euclid(design.storey_height);
+        let storey = storey.clamp(0, design.storeys - 1);
+        // Plans of levels start where their facade lies in.
+        let place = [x.rem_euclid(length), z - design.insets(storey)[0]];
+        let plan = design.plan(x.div_euclid(length), storey);
+        let of_nobody = || plan.flat_at(place) == Some(0);
 
         self.in_stairwell(&solid.bounds) || solid.material == Material::Window && of_nobody()
     }
@@ -599,6 +619,13 @@ impl Parts {
         (flat > 0).then(|| before + u32::from(flat))
     }
 
+    /// Who lives in the building-wide flat `flat`: different in every house, as flat numbers repeat
+    /// from one house to the next and from one wing to the next.
+    #[must_use]
+    pub fn household(&self, flat: u32) -> u32 {
+        noise::mix(noise::mix(self.spec.seed, 90), flat)
+    }
+
     /// Create every room with its volumes, and the passages.
     fn add_rooms(&mut self) {
         for section in 0..self.spec.sections {
@@ -643,9 +670,11 @@ impl Parts {
 
         let flat = self.flat(flat, section, storey);
         let private = matches!(kind, RoomKind::Living | RoomKind::Bedroom);
-        let household = match flat {
-            Some(flat) if private && self.design.shared_flats => noise::mix(flat, u32::from(key)),
-            Some(flat) => flat,
+        let household = match flat.map(|flat| self.household(flat)) {
+            Some(household) if private && self.design.shared_flats => {
+                noise::mix(household, u32::from(key))
+            }
+            Some(household) => household,
             // Nobody's taste, but not the same in every house.
             None if kind.is_lit() => self.spec.seed,
             None => 0,

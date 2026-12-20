@@ -55,6 +55,17 @@ fn samples() -> impl Iterator<Item = Building> {
         .chain(shared::houses())
 }
 
+/// Every type with as many sections as it can have, which [`samples`] leave out as they take long:
+/// only from four sections on do houses get a second playground.
+fn largest() -> impl Iterator<Item = Building> {
+    Kind::ALL.into_iter().map(|kind| {
+        Building::generate(Spec {
+            sections: *kind.sections().end(),
+            ..Spec::usual(kind, 0)
+        })
+    })
+}
+
 /// All blocks of each of [`samples`], for checks that look at one at a time.
 fn blocks() -> impl Iterator<Item = Building> {
     samples().flat_map(|house| blocks_of(&house))

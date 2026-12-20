@@ -1,6 +1,8 @@
 //! Painting parts that many buildings share: the same wherever they are used, with the colours that
 //! differ between copies left open.
 
+use std::sync::LazyLock;
+
 use glam::IVec3;
 
 use super::palette::{self, Ramp};
@@ -106,9 +108,18 @@ fn brown() -> Ramp {
     palette::WOOD.darker(1)
 }
 
-/// All colours that copies of a part can have, each once.
+/// All colours that copies of a part can have, each once, gathered the first time they are asked
+/// for.
 #[must_use]
-pub fn ramps() -> Vec<Ramp> {
+pub fn ramps() -> &'static [Ramp] {
+    /// See [`ramps`].
+    static RAMPS: LazyLock<Vec<Ramp>> = LazyLock::new(gather_ramps);
+
+    &RAMPS
+}
+
+/// See [`ramps`].
+fn gather_ramps() -> Vec<Ramp> {
     let walls: [&[Ramp]; 13] = [
         &palette::WALLS,
         &palette::AGGREGATE,
@@ -163,7 +174,7 @@ mod tests {
     /// The marks of open colours must not be mistaken for real ones.
     #[test]
     fn no_real_colour_looks_open() {
-        let mut shades = ramps().into_iter().flat_map(|r| r.shades());
+        let mut shades = ramps().iter().flat_map(Ramp::shades);
         assert!(shades.all(|c| c.open_code().is_none()));
         assert_eq!(
             Ramp::open(Slot::Cloth).shades()[4].open_code(),

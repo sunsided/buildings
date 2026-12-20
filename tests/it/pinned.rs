@@ -91,11 +91,11 @@ fn the_paint_of_the_khrushchyovka_stays_as_it_is() {
         print.finish()
     });
 
-    // Changed on purpose twice: when street doors got open leaves, in the first zone and there only in
-    // the reveals of the doors; and when its flats got the Soviet style of the others, in the third
-    // zone only.
+    // Changed on purpose three times: when street doors got open leaves, in the first zone and there
+    // only in the reveals of the doors; when its flats got the Soviet style of the others, in the third
+    // zone only; and when the tastes of its households came to differ from house to house.
     assert_eq!(
         prints,
-        [4_973_207_588_677_544_343, 15_986_425_970_612_269_825]
+        [7_893_184_137_894_392_838, 4_579_021_628_763_689_132]
     );
 }
