@@ -21,11 +21,11 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use game_toolkit::prelude::{
-    Camera, Graphics, MaterialId, MeshId, MeshInstance, Painter, TextureId,
+    Camera, Graphics, MaterialId, MeshId, MeshInstance, MeshVertex, Painter, TextureId,
 };
 use glam::{BVec3, Mat4, Vec2, Vec3};
 
-use super::fittings::{self, Fitting, Made};
+use super::fittings::{self, Made};
 use super::hidden::{self, Bounds, Outline};
 use super::materials::Parts;
 use super::plates::{self, Plate};
@@ -78,6 +78,8 @@ const THREADS: usize = if cfg!(target_arch = "wasm32") { 1 } else { 3 };
 /// Houses up to this far from the eye, in metres, may cast shadows of the lanterns that cast any: those
 /// are among the nearest to the eye, and light up to [`lanterns::RANGE`] around them.
 const CASTING: f32 = 80.0;
+/// Bytes of new parts sent to the GPU per frame at most. One part always may be.
+const UPLOADS: usize = 1 << 20;
 /// Every how many frames what the town draws is logged, when debug logging is on.
 const TALLY: u32 = 120;
 
@@ -128,16 +130,37 @@ struct Model {
     plates: Vec<Plate>,
     /// Its lamps and signs outside, not turned; `None` if it has none.
     fittings: Option<Made>,
+    /// The windows that can be lit alone if it is quiet, see [`lamps::lone_windows`].
+    lone: Vec<LoneWindow>,
     /// What each of its blocks is made of nearby, once that has been made.
     copies: Option<Vec<Pieces>>,
+    /// The house in full that those were made of, ready to become the home. Kept as long as they are.
+    full: Option<Arc<Building>>,
 }
 
-/// What comes from the threads for the far houses: the house, its boxes, and its lamps and signs,
-/// which take too long to find out between two frames.
-type MadeFar = (Arc<Building>, Vec<Chunk>, Vec<Fitting>);
-/// What comes from the thread for the near ones: the copies of each block and the parts that are
-/// new.
-type MadeNear = (Spec, Vec<Vec<Copy>>, Vec<(u32, Chunk)>);
+/// What comes from the threads for the far houses, worked out there as it takes too long between two
+/// frames: all that [`Model`] needs, ready for the GPU.
+struct MadeFar {
+    /// The house as a shell.
+    building: Arc<Building>,
+    /// Its boxes, one for each block.
+    chunks: Vec<Chunk>,
+    /// Its lamps and signs outside, ready for the GPU.
+    fittings: Option<fittings::Prepared>,
+    /// The windows that can be lit alone, see [`lamps::lone_windows`].
+    lone: Vec<LoneWindow>,
+    /// See [`Model::outlines`].
+    outlines: Vec<Outline>,
+    /// The corners and triangles of its land.
+    land: (Vec<MeshVertex>, Vec<u32>),
+    /// Those of its aerials.
+    aerials: (Vec<MeshVertex>, Vec<u32>),
+    /// See [`Model::plates`].
+    plates: Vec<Plate>,
+}
+/// What comes from the thread for the near ones: the house in full, the copies of each block and the
+/// parts that are new.
+type MadeNear = (Arc<Building>, Vec<Vec<Copy>>, Vec<(u32, Chunk)>);
 
 impl Tally {
     /// Note `copies` that were not drawn, as they are out of view or hidden.
@@ -151,6 +174,7 @@ impl Tally {
 }
 
 /// A lot, with what would take too long to find out in every frame.
+#[derive(Clone)]
 struct Site {
     /// The lot.
     lot: Lot,
@@ -266,6 +290,23 @@ pub(super) struct Town {
     plain: MaterialId,
     /// Frames drawn, for [`Self::tally`].
     frames: Cell<u32>,
+    /// Copies were dropped since parts were last forgotten, so some may be out of use.
+    dropped: bool,
+    /// What came from [`Self::near`] and is going to the GPU, a few parts per frame. The copies of
+    /// its house are drawn once all of them are there.
+    arriving: Option<MadeNear>,
+    /// Plans blocks: too slow for a frame, as each needs its neighbours' lanterns for its glow.
+    planner: Worker<[i32; 2], ([i32; 2], Planned)>,
+}
+
+/// A block as [`Town::planner`] makes it, ready for the GPU.
+struct Planned {
+    /// What stands on it.
+    sites: Vec<Site>,
+    /// The lanterns on it, from the mesh of one to the block.
+    lanterns: Vec<Mat4>,
+    /// The texels of its [`Block::glow`].
+    glow: Vec<u8>,
 }
 
 /// What [`Town::draw`] draws in a frame, counted for debugging.
@@ -317,10 +358,12 @@ impl Town {
 
         // What the old thread is still making is dropped with it.
         self.near = near_worker(look);
+        self.arriving = None;
         self.look = look;
         self.forgotten.clear();
         for model in self.models.values_mut() {
             model.copies = None;
+            model.full = None;
         }
         for part in std::mem::take(&mut self.parts).into_iter().flatten() {
             self.uncount(&part);
@@ -351,6 +394,9 @@ impl Town {
             bytes: [0; 2],
             far: (0..THREADS).map(far).collect(),
             near: near_worker(look),
+            dropped: false,
+            arriving: None,
+            planner: planner(city),
             look,
             streets: ground::block(gfx),
             lane: ground::lane(gfx),
@@ -396,7 +442,7 @@ impl Town {
         let (mut has_worked, mut is_close) = (false, false);
         for i in 0..self.far.len() {
             if let Some(made) = self.far[i].finished() {
-                is_close |= self.is_close(eye, made.0.spec);
+                is_close |= self.is_close(eye, made.building.spec);
                 crate::app::tour::span("town put up far", || self.put_up(gfx, made));
                 has_worked = true;
             }
@@ -409,18 +455,16 @@ impl Town {
             }
         }
 
-        if let Some((spec, copies, parts)) = self.near.finished() {
-            crate::app::tour::span("town add parts", || self.add_parts(gfx, &parts));
-            let bounds = |number| self.parts.get(number as usize)?.as_ref().map(|p| p.bounds);
-            let pieces = copies.into_iter().map(|copies| Pieces::new(copies, bounds));
-            let pieces = pieces.collect();
-            if let Some(model) = self.models.get_mut(&spec) {
-                model.copies = Some(pieces);
+        if self.arriving.is_none() {
+            self.arriving = self.near.finished();
+        }
+        if self.arriving.is_some() {
+            if let Some(spec) = crate::app::tour::span("town add parts", || self.add_parts(gfx)) {
+                is_close |= self.is_close(eye, spec);
             }
-            is_close |= self.is_close(eye, spec);
             has_worked = true;
         }
-        if !self.near.is_busy() {
+        if !self.near.is_busy() && self.arriving.is_none() {
             let model = |h: &House<'_>| self.models.get(&h.lot.spec);
             let is_missing = |h: &House<'_>| model(h).is_some_and(|m| m.copies.is_none());
             let is_seen = |h: &House<'_>| {
@@ -452,7 +496,7 @@ impl Town {
             let (model, address) = (self.models.get(&house.lot.spec)?, house.address());
             let seed = self.city.number(address).cast_unsigned();
 
-            Some((address, lamps::lone_window(&model.building, seed)))
+            Some((address, lamps::pick(&model.lone, seed)))
         });
         let found: Vec<_> = found.collect();
         self.lone.extend(found);
@@ -543,6 +587,7 @@ impl Town {
         let gone: Vec<Spec> = gone.filter(|spec| !in_reach.contains(spec)).collect();
         for spec in &gone {
             if let Some(model) = self.models.remove(spec) {
+                self.dropped |= model.copies.is_some();
                 self.ordered.remove(spec);
                 for part in &model.far {
                     self.uncount(part);
@@ -551,13 +596,16 @@ impl Town {
             }
         }
         for (spec, model) in &mut self.models {
-            if !near.contains(spec) {
-                model.copies = None;
+            if !near.contains(spec) && model.copies.take().is_some() {
+                model.full = None;
+                self.dropped = true;
             }
         }
-        if self.near.is_busy() {
+        // Parts can only have fallen out of use if copies went.
+        if !self.dropped || self.near.is_busy() || self.arriving.is_some() {
             return;
         }
+        self.dropped = false;
 
         let copies = self.models.values().filter_map(|m| m.copies.as_ref());
         let copies = copies.flatten().flat_map(|pieces| &pieces.copies);
@@ -598,46 +646,105 @@ impl Town {
             is_near
         });
 
-        for dz in -reach..=reach {
-            for dx in -reach..=reach {
-                let block = [self.home.block[0] + x + dx, self.home.block[1] + z + dz];
-                self.blocks
-                    .entry(block)
-                    .or_insert_with(|| Block::new(gfx, self.city, block));
-            }
+        if let Some((block, planned)) = self.planner.finished()
+            && near(&block, reach + 1)
+            && !self.blocks.contains_key(&block)
+        {
+            let glow = glow::upload(gfx, &planned.glow);
+            let Planned {
+                sites, lanterns, ..
+            } = planned;
+            self.blocks.insert(
+                block,
+                Block {
+                    sites,
+                    lanterns,
+                    glow,
+                },
+            );
+        }
+        if self.planner.is_busy() {
+            return;
+        }
+
+        // The nearest missing one, ring by ring.
+        let square = (-reach..=reach).flat_map(|dz| (-reach..=reach).map(move |dx| [dx, dz]));
+        let missing = square
+            .map(|[dx, dz]| [self.home.block[0] + x + dx, self.home.block[1] + z + dz])
+            .filter(|block| !self.blocks.contains_key(block));
+        let ring = |b: &[i32; 2]| {
+            let away = [b[0] - self.home.block[0] - x, b[1] - self.home.block[1] - z];
+            (
+                away[0].abs().max(away[1].abs()),
+                away[0].abs() + away[1].abs(),
+            )
+        };
+        if let Some(block) = missing.min_by_key(ring) {
+            self.planner.begin(block);
         }
     }
 
     /// Put up a new model as a box.
-    fn put_up(&mut self, gfx: &mut Graphics, (building, chunks, outside): MadeFar) {
+    fn put_up(&mut self, gfx: &mut Graphics, made: MadeFar) {
+        let MadeFar {
+            building,
+            chunks,
+            fittings,
+            lone,
+            outlines,
+            land,
+            aerials,
+            plates,
+            ..
+        } = made;
         for chunk in &chunks {
             self.count(chunk);
         }
-        let outlines = Outline::of(&building);
         let model = Model {
             far: chunks.iter().map(|chunk| upload(gfx, chunk)).collect(),
             bounds: hidden::around_all(&outlines),
             outlines,
-            land: (ground::lot(gfx, &building), site(&building)),
-            aerials: aerials::mesh(gfx, &building),
-            plates: plates::of(&building),
-            fittings: fittings::upload(gfx, &outside),
+            land: (gfx.create_mesh(&land.0, &land.1), site(&building)),
+            aerials: aerials::upload(gfx, &aerials),
+            plates,
+            fittings: fittings.map(|f| fittings::upload_prepared(gfx, f)),
+            lone,
             copies: None,
+            full: None,
             building,
         };
         self.models.insert(model.building.spec, model);
     }
 
-    /// Send new parts, with their numbers, to the GPU.
-    fn add_parts(&mut self, gfx: &mut Graphics, parts: &[(u32, Chunk)]) {
-        for (number, chunk) in parts {
-            self.count(chunk);
-            let number = *number as usize;
+    /// Send what fits into this frame of the parts that are [arriving](Self::arriving) to the GPU.
+    /// Returns the house whose copies could be put up as the last of their parts arrived, if they were.
+    fn add_parts(&mut self, gfx: &mut Graphics) -> Option<Spec> {
+        let mut budget = UPLOADS;
+        while budget > 0 {
+            let Some((number, chunk)) = self.arriving.as_mut()?.2.pop() else {
+                break;
+            };
+            self.count(&chunk);
+            budget = budget.saturating_sub(kit::size(&chunk).iter().sum());
+            let number = number as usize;
             if self.parts.len() <= number {
                 self.parts.resize_with(number + 1, || None);
             }
             debug_assert!(self.parts[number].is_none(), "part {number} is there");
-            self.parts[number] = Some(upload(gfx, chunk));
+            self.parts[number] = Some(upload(gfx, &chunk));
+        }
+        if !self.arriving.as_ref()?.2.is_empty() {
+            return None;
+        }
+
+        let (full, copies, _) = self.arriving.take()?;
+        let spec = full.spec;
+        let bounds = |number| self.parts.get(number as usize)?.as_ref().map(|p| p.bounds);
+        let pieces = copies.into_iter().map(|copies| Pieces::new(copies, bounds));
+        let pieces = pieces.collect();
+        if let Some(model) = self.models.get_mut(&spec) {
+            model.copies = Some(pieces);
+            model.full = Some(full);
         }
 
         let [texture, mesh] = self.bytes.map(|b| b / 1000);
@@ -646,6 +753,8 @@ impl Town {
             self.models.len(),
             self.parts.iter().flatten().count()
         );
+
+        Some(spec)
     }
 
     /// Note the size of a chunk.
@@ -663,12 +772,9 @@ impl Town {
     /// where its middle was in the world, which is now the origin.
     pub fn move_home(&mut self, place: Vec3) -> Option<(Building, Vec3)> {
         let nearest = nearer_home(self.houses(place).collect(), self.home)?;
-        // Until it has been made, the old one will do.
-        if !self.models.contains_key(&nearest.lot.spec) {
-            return None;
-        }
-        // In full, as one walks through it.
-        let mut building = Building::generate(nearest.lot.spec);
+        // In full, as one walks through it. Until the near thread has made that, the old one will do.
+        let model = self.models.get(&nearest.lot.spec)?;
+        let mut building = Building::clone(model.full.as_ref()?);
         building.turn(nearest.lot.turn);
         let (middle, home) = (nearest.lot.middle, nearest.address());
         let moved = self.corner(home.block) + middle;
@@ -1033,25 +1139,39 @@ impl Model {
     }
 }
 
-impl Block {
-    /// What the plan of `city` has there.
-    fn new(gfx: &mut Graphics, city: City, block: [i32; 2]) -> Self {
-        let sites: Vec<_> = city.block(block).into_iter().map(Site::new).collect();
+/// A worker that plans the blocks of `city`. It keeps what it found out about the blocks around the
+/// last ones, as each block needs those of its eight neighbours.
+fn planner(city: City) -> Worker<[i32; 2], ([i32; 2], Planned)> {
+    /// Blocks it keeps at most before it forgets those far from the one asked for.
+    const KEPT: usize = 400;
+    let mut known: HashMap<[i32; 2], (Vec<Site>, Vec<Mat4>)> = HashMap::new();
+
+    Worker::new("blocks", move |block: [i32; 2]| {
+        if known.len() > KEPT {
+            known.retain(|b, _| (b[0] - block[0]).abs().max((b[1] - block[1]).abs()) <= 2);
+        }
         let mut lamps = Vec::new();
         for [x, z] in (-1..=1).flat_map(|z| [-1, 0, 1].map(|x| [x, z])) {
             let next = [block[0] + x, block[1] + z];
-            let sites: Vec<_> = city.block(next).into_iter().map(Site::new).collect();
+            let (_, places) = known.entry(next).or_insert_with(|| {
+                let sites: Vec<_> = city.block(next).into_iter().map(Site::new).collect();
+                let places = block_lanterns(next, &sites);
+                (sites, places)
+            });
             let off = Vec3::new(float(x), 0.0, float(z)) * BLOCK;
-            let places = block_lanterns(next, &sites);
             lamps.extend(places.iter().map(|place| lanterns::lamp(place) + off));
         }
+        let (sites, lanterns) = &known[&block];
 
-        Self {
-            lanterns: block_lanterns(block, &sites),
-            glow: glow::picture(gfx, &lamps),
-            sites,
-        }
-    }
+        (
+            block,
+            Planned {
+                sites: sites.clone(),
+                lanterns: lanterns.clone(),
+                glow: glow::picture(&lamps),
+            },
+        )
+    })
 }
 
 impl<'a> Standing<'a> {
@@ -1385,7 +1505,7 @@ fn near_worker(look: Look) -> Worker<(Spec, Vec<u32>), MadeNear> {
         // The shell would do without what one sees through doors and stair windows.
         let building = Building::generate(spec);
         let (copies, parts) = kit.assemble_blocks(&building);
-        (building.spec, copies, parts)
+        (Arc::new(building), copies, parts)
     })
 }
 
@@ -1394,9 +1514,18 @@ fn far_house(spec: Spec) -> MadeFar {
     let building = Building::shell(spec);
     let chunks = building.blocks().map(|(_, block)| far::chunk(block));
     let chunks = chunks.collect();
-    let fittings = fittings::outside(&building);
+    let outside = fittings::outside(&building);
 
-    (Arc::new(building), chunks, fittings)
+    MadeFar {
+        fittings: fittings::prepare(&outside),
+        lone: lamps::lone_windows(&building),
+        outlines: Outline::of(&building),
+        land: ground::lot(&building),
+        aerials: aerials::shape(&building),
+        plates: plates::of(&building),
+        chunks,
+        building: Arc::new(building),
+    }
 }
 
 /// Send a part to the GPU.
@@ -1566,7 +1695,13 @@ mod tests {
     fn a_shell_looks_like_its_house_from_afar() {
         for kind in Kind::ALL {
             let spec = Spec::usual(kind, 17);
-            let (shell, chunks, outside) = far_house(spec);
+            let MadeFar {
+                building: shell,
+                chunks,
+                lone,
+                fittings,
+                ..
+            } = far_house(spec);
             let full = Building::generate(spec);
             if !full.design.is_on_pillars() {
                 assert!(shell.solids.len() < full.solids.len(), "{kind:?}");
@@ -1586,9 +1721,9 @@ mod tests {
             same(outlines_above_ground);
             same(|b| format!("{:?}", plates::of(b)));
             same(|b| format!("{:?}", lamps::lone_window(b, 5)));
-            assert_eq!(
-                format!("{:?}", fittings::outside(&full)),
-                format!("{outside:?}"),
+            assert_eq!(lone, lamps::lone_windows(&full), "{kind:?}");
+            assert!(
+                fittings == fittings::prepare(&fittings::outside(&full)),
                 "{kind:?}"
             );
         }

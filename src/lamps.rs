@@ -132,11 +132,25 @@ pub struct LoneWindow {
 }
 
 /// One of the windows on the entrance side of `building` that can be lit alone. `None` if there is none,
-/// as in very large ones.
-///
-/// Of a house with wings it is one of the first block, but no window of the others shares its lamp.
+/// as in very large ones. The same as picking from [`lone_windows`].
 #[must_use]
 pub fn lone_window(building: &Building, seed: u32) -> Option<LoneWindow> {
+    pick(&lone_windows(building), seed)
+}
+
+/// The one of `windows`, as [`lone_windows`] found them, that `seed` picks.
+#[must_use]
+pub fn pick(windows: &[LoneWindow], seed: u32) -> Option<LoneWindow> {
+    windows.get(seed as usize % windows.len().max(1)).copied()
+}
+
+/// All windows on the entrance side of `building` that can be lit alone. That takes too long for a
+/// frame.
+///
+/// Of a house with wings they are those of the first block, but no window of the others shares their
+/// lamp.
+#[must_use]
+pub fn lone_windows(building: &Building) -> Vec<LoneWindow> {
     let solids = building.solids.iter();
     let lamps = solids.map(|solid| (solid, behind(building, solid)));
     let lamps: Vec<_> = lamps.filter(|(_, lamp)| *lamp != NONE).collect();
@@ -153,16 +167,22 @@ pub fn lone_window(building: &Building, seed: u32) -> Option<LoneWindow> {
             && *lamp < STAIRS
             && is_alone(*lamp)
     };
-    let fit: Vec<_> = lamps.iter().filter(is_fit).collect();
-    let (solid, lamp) = fit.get(seed as usize % fit.len().max(1))?;
-    let [low, high] = solid.bounds.corners();
-    let middle = (low + high) * 0.5;
+    let window = |(solid, lamp): &&(&Solid, u8)| {
+        let [low, high] = solid.bounds.corners();
+        let middle = (low + high) * 0.5;
 
-    Some(LoneWindow {
-        lamp: *lamp,
-        middle: building.bend.to_world(middle),
-        front: building.bend.to_world(middle - Vec3::Z / metres(1)),
-    })
+        LoneWindow {
+            lamp: *lamp,
+            middle: building.bend.to_world(middle),
+            front: building.bend.to_world(middle - Vec3::Z / metres(1)),
+        }
+    };
+
+    lamps
+        .iter()
+        .filter(is_fit)
+        .map(|fit| window(&fit))
+        .collect()
 }
 
 #[cfg(test)]

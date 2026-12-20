@@ -39,7 +39,9 @@ pub(super) fn mesh(gfx: &mut Graphics, building: &Building) -> MeshId {
 }
 
 /// The land of `building` in the city, around its middle and not turned.
-pub(super) fn lot(gfx: &mut Graphics, building: &Building) -> MeshId {
+/// The corners and triangles of the land of a building, which take too long to work out in a frame of
+/// the city.
+pub(super) fn lot(building: &Building) -> (Vec<MeshVertex>, Vec<u32>) {
     let plot = Plot::of(building.spec);
     let mut land = Land::default();
     let kinks: Vec<i32> = building.bend.kinks().collect();
@@ -53,7 +55,7 @@ pub(super) fn lot(gfx: &mut Graphics, building: &Building) -> MeshId {
         land.add_strips(building, &kinks, (side, &rows));
     }
 
-    gfx.create_mesh(&land.vertices, &land.indices)
+    (land.vertices, land.indices)
 }
 
 /// The ground of a whole block with its roads, from its lowest corner on.

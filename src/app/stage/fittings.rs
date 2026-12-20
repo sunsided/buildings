@@ -149,6 +149,19 @@ pub(super) fn own_lamp(building: &Building, kind: u32, index: usize) -> u32 {
     crate::noise::mix(seed, id(index))
 }
 
+/// Fittings ready for the GPU.
+#[derive(Debug, PartialEq)]
+pub(super) struct Prepared {
+    /// The corners of all of them.
+    vertices: Vec<MeshVertex>,
+    /// Three per triangle.
+    indices: Vec<u32>,
+    /// The faces of their signs, row by row.
+    texels: Vec<u8>,
+    /// How many rows of texels there are.
+    height: u32,
+}
+
 /// Fittings on the GPU.
 #[derive(Copy, Clone, Debug)]
 pub(super) struct Made {
@@ -236,6 +249,12 @@ pub(super) fn material(gfx: &mut Graphics) -> MaterialId {
 
 /// Send `fittings` to the GPU; `None` if there are none.
 pub(super) fn upload(gfx: &mut Graphics, fittings: &[Fitting]) -> Option<Made> {
+    Some(upload_prepared(gfx, prepare(fittings)?))
+}
+
+/// What [`upload`] sends to the GPU, worked out where that takes no time from a frame. `None` if there
+/// are no fittings.
+pub(super) fn prepare(fittings: &[Fitting]) -> Option<Prepared> {
     if fittings.is_empty() {
         return None;
     }
@@ -245,10 +264,27 @@ pub(super) fn upload(gfx: &mut Graphics, fittings: &[Fitting]) -> Option<Made> {
     atlas.texels.resize((ATLAS * height) as usize, font::HOLE);
     let texels: Vec<u8> = atlas.texels.iter().flatten().copied().collect();
 
-    Some(Made {
+    Some(Prepared {
+        vertices,
+        indices,
+        texels,
+        height,
+    })
+}
+
+/// Send what was [prepared](prepare) to the GPU.
+pub(super) fn upload_prepared(gfx: &mut Graphics, prepared: Prepared) -> Made {
+    let Prepared {
+        vertices,
+        indices,
+        texels,
+        height,
+    } = prepared;
+
+    Made {
         mesh: gfx.create_mesh(&vertices, &indices),
         texture: gfx.create_texture_rgba(ATLAS, height, &texels, Some("fittings")),
-    })
+    }
 }
 
 /// The corners and triangles of all `fittings`, and the picture of their faces.
