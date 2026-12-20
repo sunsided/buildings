@@ -27,6 +27,10 @@ const FADING: f32 = 12.0;
 pub(super) const POWER: f32 = 75.0;
 /// How far its light reaches, in metres.
 pub(super) const RANGE: f32 = 19.0;
+/// Up to how far from the eye lamps light walls, in metres, and over how many before that they fade.
+/// The toolkit gives up the last of too many lights, so further ones would come and go a block at a
+/// time. Beyond, only the ground is lit, by `glow.rs`.
+const LIGHTING: [f32; 2] = [160.0, 40.0];
 /// How many of the nearest lamps cast shadows: all the toolkit allows. Their shadows are drawn once
 /// and kept, so only a lamp that becomes one of them costs a frame some time.
 const SHADOWED: usize = 4;
@@ -92,7 +96,12 @@ impl Lanterns {
     /// With `all`, the [`SHADOWED`] nearest cast shadows, kept while `casters` stays the same.
     pub fn lights(&self, eye: Vec3, all: bool, casters: u64) -> Vec<PointLight> {
         let lamps = if all {
-            self.all_lamps().collect()
+            let [reach, fading] = LIGHTING;
+            let lamps = self.all_lamps().map(|(lamp, share)| {
+                let near = ((reach - lamp.distance(eye)) / fading).clamp(0.0, 1.0);
+                (lamp, share.min(near))
+            });
+            lamps.filter(|(_, share)| *share > 0.0).collect()
         } else {
             self.lamps(eye)
         };
@@ -107,7 +116,11 @@ impl Lanterns {
 fn light_of(lamps: Vec<(Vec3, f32)>, eye: Vec3, casters: Option<u64>) -> Vec<PointLight> {
     let shadowed = casters.map_or_else(Vec::new, |_| nearest_shadowed(&lamps, eye));
     let mut lamps: Vec<_> = lamps.into_iter().enumerate().collect();
-    lamps.sort_by_key(|(i, _)| !shadowed.contains(i));
+    // Nearest first, so that if the toolkit has to give up some, it is the furthest.
+    lamps.sort_by(|(i, (a, _)), (j, (b, _))| {
+        let order = (!shadowed.contains(i)).cmp(&!shadowed.contains(j));
+        order.then(a.distance_squared(eye).total_cmp(&b.distance_squared(eye)))
+    });
 
     lamps
         .into_iter()
@@ -288,6 +301,21 @@ mod tests {
         // Right between two candidates for the last place neither gives light.
         let between = nearest(lamps, Vec3::X * 60.0);
         assert!(between[LIT - 1].1 < 1e-3);
+    }
+
+    /// Behind those that cast shadows, lights come nearest first: the toolkit gives up the last of
+    /// too many.
+    #[test]
+    fn lights_come_nearest_first() {
+        let lamps: Vec<_> = (0..20).map(|i| (Vec3::X * float(i) * 30.0, 1.0)).collect();
+        let eye = Vec3::X * 300.0;
+        let lights = light_of(lamps, eye, Some(1));
+        let away: Vec<f32> = lights[SHADOWED..]
+            .iter()
+            .map(|l| Vec3::from(l.position).distance(eye))
+            .collect();
+
+        assert!(away.is_sorted(), "{away:?}");
     }
 
     /// The nearest lamps that are drawn cast shadows, and come first, where the toolkit looks for them.
