@@ -576,9 +576,9 @@ impl Town {
         Mat4::from_translation(Vec3::new(corner.x, 0.0, corner.y))
     }
 
-    /// Draw all houses in view or whose shadow may be, with the sun or moon `toward` there. Without the
-    /// home if it `has_rooms`. `adapted` is how used to the light indoors the
-    /// eye is. Aerials are drawn with `aerial`, and a pixel of the picture is so many metres wide a
+    /// Draw all houses in view or whose shadow may be, with the sun or moon `toward` there. Of the home
+    /// only the pixels that its own zones do not take, the share `handed`, see [`kept`]. `adapted` is
+    /// how used to the light indoors the eye is. Aerials are drawn with `aerial`, and a pixel of the picture is so many metres wide a
     /// metre away.
     ///
     /// shortcut: hands every copy to the painter each frame; keep them on the GPU once the number of
@@ -588,10 +588,10 @@ impl Town {
         painter: &mut Painter<'_>,
         (eye, frustum): (Vec3, &Frustum),
         toward: Vec3,
-        (has_rooms, adapted): (bool, f32),
+        (handed, adapted): (f32, f32),
         ((aerial, pixel), fitting): ((MaterialId, f32), MaterialId),
     ) {
-        let houses: Vec<_> = self.standing(eye, has_rooms).collect();
+        let houses: Vec<_> = self.standing(eye, handed >= 1.0).collect();
         let bodies = bodies(&houses, eye);
         let is_seen = |bounds| frustum.sees(bounds) && !is_hidden(bounds, &bodies, eye);
         // Also true for all in view.
@@ -607,6 +607,8 @@ impl Town {
                 aerials::draw(painter, (mesh, aerial), house.place, pixel);
             }
             let number = number_for_lamps(self.number(house.address));
+            let is_home = house.address == self.home;
+            let kept = if is_home { kept(handed) } else { 1.0 };
             let [reach, fading] = PLATES;
             let near = ((reach - house.distance) / fading).min(1.0);
             if let Some(made) = house.model.fittings.filter(|_| is_house_seen && near > 0.0) {
@@ -624,9 +626,13 @@ impl Town {
                 drawn += 1;
                 let share = house.model.copies.as_ref().map_or(0.0, |parts| {
                     let share = share(distance, is_seen);
-                    if share > 0.0 {
+                    let drawn = share.min(kept);
+                    if drawn > 0.0 {
                         copies += parts[i].len();
-                        self.draw_parts(painter, &parts[i], house.place, [adapted, share, number]);
+                        let tint = [adapted, drawn, number];
+                        // Their glass would keep the sun out of the rooms that come in.
+                        let has_glass = !is_home || handed <= 0.0;
+                        self.draw_parts(painter, &parts[i], house.place, tint, has_glass);
                     }
 
                     share
@@ -664,13 +670,15 @@ impl Town {
     }
 
     /// Draw a block of a house at `place` from its parts. With them go how used to the light indoors the
-    /// eye is, the share of pixels to draw, and the number of the house.
+    /// eye is, the share of pixels to draw, and the number of the house. Their glass keeps the sun out
+    /// if it `has_glass`.
     fn draw_parts(
         &self,
         painter: &mut Painter<'_>,
         copies: &[Copy],
         place: Mat4,
         [adapted, share, number]: [f32; 3],
+        has_glass: bool,
     ) {
         for copy in copies {
             let part = &self.parts[copy.part as usize];
@@ -683,7 +691,7 @@ impl Town {
             if let Some(mesh) = part.open {
                 painter.mesh_textured(mesh, copy, self.materials.open, part.texture);
             }
-            if let Some(mesh) = part.glazing {
+            if let Some(mesh) = part.glazing.filter(|_| has_glass) {
                 painter.mesh_ex(mesh, copy, self.materials.blind);
             }
         }
@@ -820,6 +828,12 @@ fn share(distance: f32, is_seen: bool) -> f32 {
     } else {
         f32::from(u8::from(distance < NEAR_UNSEEN))
     }
+}
+
+/// The share of the pixels of the home that its parts may take while the share `handed` is drawn from its
+/// own zones. These take the others of the same pattern, see `is_there` in `rooms.wgsl`.
+fn kept(handed: f32) -> f32 {
+    1.0 - handed
 }
 
 /// What hides others: the bodies of the nearest blocks of `houses`, unless one can look into them.
@@ -1028,6 +1042,21 @@ mod tests {
 
         assert_eq!(shares(true), [1.0, 1.0, 0.5, 0.0]);
         assert_eq!(shares(false), [1.0, 0.0, 0.0, 0.0]);
+    }
+
+    /// Every pixel of the home is drawn once, from its parts or from its own zones, as `pattern.wgsl`
+    /// thins them out, see `is_there` in `closed.wgsl` and `rooms.wgsl`.
+    #[test]
+    fn parts_and_own_zones_share_the_pixels_of_the_home() {
+        let thresholds = (0_u8..16).map(|i| (f32::from(i) + 0.5) / 16.0);
+        for handed in [0.0, 0.1, 0.5, 0.93, 1.0] {
+            let parts = share(0.0, true).min(kept(handed));
+            for threshold in thresholds.clone() {
+                let is_part = threshold < parts;
+                let is_own = threshold >= 1.0 - handed;
+                assert!(is_part != is_own, "{handed} at {threshold}");
+            }
+        }
     }
 
     #[test]
