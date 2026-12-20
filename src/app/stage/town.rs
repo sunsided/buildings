@@ -19,7 +19,9 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use game_toolkit::prelude::{Graphics, MaterialId, MeshId, MeshInstance, Painter, TextureId};
+use game_toolkit::prelude::{
+    Camera, Graphics, MaterialId, MeshId, MeshInstance, Painter, TextureId,
+};
 use glam::{Mat4, Vec2, Vec3};
 
 use super::fittings::{self, Fitting, Made};
@@ -207,7 +209,8 @@ pub(super) struct Town {
     bytes: [usize; 2],
     /// Make boxes.
     far: Vec<Worker<Spec, MadeFar>>,
-    /// Makes parts. One thread, as each part is made only once.
+    /// Makes parts. One thread numbers them, as each part is made only once; it bakes new ones on
+    /// several.
     near: Worker<Arc<Building>, MadeNear>,
     /// The ground of a block, with its roads.
     streets: MeshId,
@@ -335,6 +338,7 @@ impl Town {
     /// put up.
     pub fn load(&mut self, gfx: &mut Graphics, eye: Vec3) -> bool {
         self.plan(gfx, eye);
+        let frustum = Frustum::new(Mat4::from_cols_array_2d(&gfx.camera3d.view_proj()));
         let mut has_worked = false;
         for i in 0..self.far.len() {
             if let Some(made) = self.far[i].finished() {
@@ -343,7 +347,7 @@ impl Town {
             }
             if !self.far[i].is_busy() {
                 let is_missing = |h: &House<'_>| !self.ordered.contains(&h.lot.spec);
-                if let Some(spec) = self.nearest(eye, VIEW, is_missing) {
+                if let Some(spec) = self.nearest(eye, VIEW, is_missing, |_| true) {
                     self.ordered.insert(spec);
                     self.far[i].begin(spec);
                 }
@@ -360,7 +364,11 @@ impl Town {
         if !self.near.is_busy() {
             let model = |h: &House<'_>| self.models.get(&h.lot.spec);
             let is_missing = |h: &House<'_>| model(h).is_some_and(|m| m.copies.is_none());
-            let next = self.nearest(eye, NEAR + AHEAD, is_missing);
+            let is_seen = |h: &House<'_>| {
+                let bounds = model(h).map(|m| hidden::placed(m.bounds, &self.lot_place(h)));
+                bounds.is_some_and(|bounds| frustum.sees(bounds))
+            };
+            let next = self.nearest(eye, NEAR + AHEAD, is_missing, is_seen);
             if let Some(model) = next.and_then(|spec| self.models.get(&spec)) {
                 self.near.begin(model.building.clone());
             }
@@ -437,14 +445,20 @@ impl Town {
         }
     }
 
-    /// The spec of the house closest to `eye` that is `wanted`, up to `reach` metres away. The home
-    /// comes first wherever it stands: the camera circling it is further from it than from houses
-    /// behind the camera.
-    fn nearest(&self, eye: Vec3, reach: f32, wanted: impl Fn(&House<'_>) -> bool) -> Option<Spec> {
+    /// The spec of the house closest to `eye` that is `wanted`, up to `reach` metres away, among those
+    /// that come `first` if there are any. The home comes before all wherever it stands: the camera
+    /// circling it is further from it than from houses behind the camera.
+    fn nearest(
+        &self,
+        eye: Vec3,
+        reach: f32,
+        wanted: impl Fn(&House<'_>) -> bool,
+        first: impl Fn(&House<'_>) -> bool,
+    ) -> Option<Spec> {
         let wanted = self.houses(eye).filter(|h| h.distance < reach && wanted(h));
-        let is_away = |h: &House<'_>| h.address() != self.home;
+        let rank = |h: &House<'_>| (h.address() != self.home, !first(h));
         let nearest = wanted.min_by(|a, b| {
-            let order = is_away(a).cmp(&is_away(b));
+            let order = rank(a).cmp(&rank(b));
             order.then(a.distance.total_cmp(&b.distance))
         });
 
@@ -594,6 +608,11 @@ impl Town {
     /// The number of the home for its lamps, see [`Self::number`].
     pub fn home_number(&self) -> i32 {
         self.number(self.home)
+    }
+
+    /// From the lot of `house` to the world.
+    fn lot_place(&self, house: &House<'_>) -> Mat4 {
+        self.place(house.block) * house.lot.place()
     }
 
     /// From a block to the world.

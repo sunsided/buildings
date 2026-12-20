@@ -15,6 +15,8 @@
 //! either cut down to a few variants or left to the copy, see [`crate::paint::part`].
 
 use std::collections::{BTreeMap, HashMap};
+use std::num::NonZero;
+use std::sync::Mutex;
 
 use glam::{IVec3, Mat4, Vec3};
 
@@ -104,6 +106,18 @@ enum Side {
     Far,
 }
 
+/// A part that is still to be baked.
+struct Missing<'a> {
+    /// The block it is in.
+    building: &'a Building,
+    /// What it is made of.
+    content: Content,
+    /// From the part to the building's world space.
+    frame: Mat4,
+    /// How it is painted.
+    part: Part,
+}
+
 /// What a group is made of.
 #[derive(Clone, Debug, Default)]
 struct Content {
@@ -144,16 +158,24 @@ impl Kit {
     }
 
     /// The same with the copies of each block on their own, in the order of [`Building::blocks`].
+    /// The missing parts are baked on several threads where there are any; they come in the order of
+    /// their numbers all the same.
     pub fn assemble_blocks(&mut self, building: &Building) -> (Vec<Vec<Copy>>, Vec<Chunk>) {
-        let mut baked = Vec::new();
+        let mut missing = Vec::new();
         let blocks = building.blocks();
-        let copies = blocks.map(|(_, block)| self.assemble_block(block, &mut baked));
+        let copies = blocks.map(|(_, block)| self.assemble_block(block, &mut missing));
+        let copies = copies.collect();
 
-        (copies.collect(), baked)
+        (copies, bake_all(missing, self.look, bakers()))
     }
 
-    /// The copies of the first block of `building` alone. Parts that were missing go to `baked`.
-    fn assemble_block(&mut self, building: &Building, baked: &mut Vec<Chunk>) -> Vec<Copy> {
+    /// The copies of the first block of `building` alone. Parts that were missing go to `missing`,
+    /// in the order of their numbers.
+    fn assemble_block<'a>(
+        &mut self,
+        building: &'a Building,
+        missing: &mut Vec<Missing<'a>>,
+    ) -> Vec<Copy> {
         let mut copies = Vec::new();
         for (group, content) in groups(building) {
             let (anchor, part) = painting(building, group);
@@ -163,8 +185,12 @@ impl Kit {
             let colours = colours(building, &content, self.look);
             let lamp = lamp(building, &content);
             let number = *self.numbers.entry(key).or_insert_with(|| {
-                let content = (content.faces, content.sheets);
-                baked.push(bake::part(building, content, self.look, (frame, part)));
+                missing.push(Missing {
+                    building,
+                    content,
+                    frame,
+                    part,
+                });
                 next
             });
 
@@ -178,6 +204,55 @@ impl Kit {
 
         copies
     }
+}
+
+/// How many threads bake parts: all but one of the computer's, and only this one in the browser,
+/// whose build has no threads.
+fn bakers() -> usize {
+    if cfg!(target_arch = "wasm32") {
+        return 1;
+    }
+    let all = std::thread::available_parallelism().map_or(1, NonZero::get);
+
+    all.saturating_sub(1).max(1)
+}
+
+/// Bake `missing` in `look` on up to `threads` threads. The chunks come in the order of `missing`.
+fn bake_all(missing: Vec<Missing<'_>>, look: Look, threads: usize) -> Vec<Chunk> {
+    let bake = |m: Missing<'_>| {
+        let content = (m.content.faces, m.content.sheets);
+        bake::part(m.building, content, look, (m.frame, m.part))
+    };
+    let threads = threads.min(missing.len());
+    if threads <= 1 {
+        return missing.into_iter().map(bake).collect();
+    }
+
+    let queue = Mutex::new(missing.into_iter().enumerate());
+    let mut baked: Vec<(usize, Chunk)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut baked = Vec::new();
+                    while let Some((i, missing)) = next(&queue) {
+                        baked.push((i, bake(missing)));
+                    }
+                    baked
+                })
+            })
+            .collect();
+        let workers = workers.into_iter();
+
+        workers.flat_map(|w| w.join().expect("a baker")).collect()
+    });
+    baked.sort_unstable_by_key(|(i, _)| *i);
+
+    baked.into_iter().map(|(_, chunk)| chunk).collect()
+}
+
+/// The next of `queue`, without holding the lock any longer.
+fn next<T>(queue: &Mutex<impl Iterator<Item = T>>) -> Option<T> {
+    queue.lock().expect("no baker panicked").next()
 }
 
 /// Where the building is cut along its length: where sections meet, where panels do, and where it
@@ -498,4 +573,39 @@ pub fn size(chunk: &Chunk) -> [usize; 2] {
     let mesh = meshes.map(|m| m.vertices.len() * EACH[0] + m.indices.len() * EACH[1]);
 
     [chunk.texels.len(), mesh.iter().sum()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::spec::{Kind, Spec};
+
+    /// Baked on several threads, the parts come out the same and in the same order as on one.
+    #[test]
+    fn parts_baked_together_are_those_baked_alone() {
+        let building = Building::generate(Spec::usual(Kind::Khrushchyovka, 17));
+        let assemble = |threads| {
+            let mut kit = Kit::new(Look::Painted);
+            let mut missing = Vec::new();
+            let blocks = building.blocks();
+            let copies = blocks.map(|(_, block)| kit.assemble_block(block, &mut missing));
+            let copies: Vec<_> = copies.collect();
+
+            (copies, bake_all(missing, Look::Painted, threads))
+        };
+
+        let (copies, alone) = assemble(1);
+        let (again, together) = assemble(4);
+        assert_eq!(copies, again);
+        assert_eq!(alone.len(), together.len());
+        for (one, other) in alone.iter().zip(&together) {
+            assert_eq!(one.size, other.size);
+            assert!(one.texels == other.texels);
+            let meshes = |c: &Chunk| [c.solid.clone(), c.open.clone(), c.glazing.clone()];
+            for (one, other) in meshes(one).iter().zip(&meshes(other)) {
+                assert_eq!(one.vertices, other.vertices);
+                assert_eq!(one.indices, other.indices);
+            }
+        }
+    }
 }
