@@ -18,6 +18,11 @@ fn carried(in: MeshVertexIn) -> vec4<f32> {
     return vec4<f32>(in.color.x - 2.0 * lamp, shown + in.inst_color.y, lamp_state(i32(lamp), in.inst_color.z), in.color.w);
 }
 
+// What the fragments get as `params`: the rooms on display, as they came.
+fn colours(in: MeshVertexIn) -> vec4<f32> {
+    return in.params;
+}
+
 // Whether the rooms behind a fragment are on display.
 fn is_shown(in: VsOut) -> bool {
     return in.color.y > 2.0;

@@ -6,7 +6,7 @@
 //!   eye --> blocks[blocks in reach]
 //!   blocks --> model[model of each house]
 //!   model -- first --> far[far: boxes and land]
-//!   model -- when near --> parts[copies of shared parts]
+//!   model -- when near --> parts[copies of shared parts, merged per block]
 //! ```
 //!
 //! A house may have several blocks, see [`crate::wing`]. Each of them is drawn from its parts or as a
@@ -17,13 +17,12 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::ops::Range;
 use std::sync::Arc;
 
 use game_toolkit::prelude::{
     Camera, Graphics, MaterialId, MeshId, MeshInstance, MeshVertex, Painter, TextureId,
 };
-use glam::{BVec3, Mat4, Vec2, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 
 use super::fittings::{self, Made};
 use super::hidden::{self, Bounds, Outline};
@@ -34,10 +33,11 @@ use crate::app::worker::Worker;
 use crate::building::Building;
 use crate::catalog::Design;
 use crate::city::{self, Address, BLOCK, City, Lot, Plot, Road};
-use crate::kit::{self, Copy, Kit};
+use crate::kit::{self, Kit};
 use crate::lamps::{self, LoneWindow};
 use crate::mesh::bake::Chunk;
-use crate::mesh::far;
+use crate::mesh::behind::Atlas;
+use crate::mesh::{far, merge};
 use crate::spec::{Kind, Look, Spec};
 use crate::units::{float, metres};
 
@@ -54,15 +54,11 @@ const FADING: f32 = 15.0;
 const HIDING: (usize, f32) = (32, 250.0);
 /// Parts are made when a house is this much further away.
 const AHEAD: f32 = 110.0;
-/// Houses further away than this, in metres, give up their copies of parts, and the town forgets parts
-/// that none of the others use. Further than parts are made, so nothing comes and goes at the edge.
+/// Houses further away than this, in metres, give up their copies of parts. Further than parts are made,
+/// so nothing comes and goes at the edge.
 const KEPT: f32 = NEAR + 2.0 * AHEAD;
 /// Every how many loads what is out of reach is forgotten.
 const FORGETTING: u32 = 60;
-/// The size of the cells, in metres, by which the copies of a block are asked whether houses in front
-/// hide them: about a section long and four storeys high, and thin enough across a house that its
-/// facades are not in one.
-const CELL: Vec3 = Vec3::new(12.0, 12.0, 4.0);
 /// Up to this distance lanterns are drawn, and over how many metres before they appear pixel by pixel.
 const LANTERNS: [f32; 2] = [320.0, 80.0];
 /// The same for house numbers, which are hardly a pixel there.
@@ -78,12 +74,14 @@ const THREADS: usize = if cfg!(target_arch = "wasm32") { 1 } else { 3 };
 /// Houses up to this far from the eye, in metres, may cast shadows of the lanterns that cast any: those
 /// are among the nearest to the eye, and light up to [`lanterns::RANGE`] around them.
 const CASTING: f32 = 80.0;
-/// Bytes of new parts sent to the GPU per frame at most. One part always may be.
+/// Bytes of new pieces sent to the GPU per frame at most. One piece always may be.
 const UPLOADS: usize = 1 << 20;
+/// Bytes of texture of the parts that the near thread keeps at most, for houses still to come.
+const BAKED: usize = 256 << 20;
 /// Every how many frames what the town draws is logged, when debug logging is on.
 const TALLY: u32 = 120;
 
-/// A part on the GPU.
+/// A far box, or a piece of the copies of parts that make up a block, on the GPU.
 struct Loaded {
     /// What it is drawn with.
     meshes: Meshes,
@@ -93,23 +91,6 @@ struct Loaded {
     bytes: [usize; 2],
     /// The box around all its meshes.
     bounds: Bounds,
-}
-
-/// The copies of parts that a block is made of nearby, in cells.
-struct Pieces {
-    /// The copies, those of each cell together.
-    copies: Vec<Copy>,
-    /// The cells.
-    cells: Vec<Cluster>,
-}
-
-/// Copies of parts near each other.
-#[derive(Clone, Debug, PartialEq)]
-struct Cluster {
-    /// The box around them, in the house, not turned.
-    bounds: Bounds,
-    /// Where they are among [`Pieces::copies`].
-    copies: Range<usize>,
 }
 
 /// What all houses generated from the same spec share.
@@ -132,8 +113,9 @@ struct Model {
     fittings: Option<Made>,
     /// The windows that can be lit alone if it is quiet, see [`lamps::lone_windows`].
     lone: Vec<LoneWindow>,
-    /// What each of its blocks is made of nearby, once that has been made.
-    copies: Option<Vec<Pieces>>,
+    /// What each of its blocks is made of nearby, once that has been made: its copies of parts, merged
+    /// into as few pieces as their textures allow.
+    copies: Option<Vec<Vec<Loaded>>>,
     /// The house in full that those were made of, ready to become the home. Kept as long as they are.
     full: Option<Arc<Building>>,
 }
@@ -158,9 +140,15 @@ struct MadeFar {
     /// See [`Model::plates`].
     plates: Vec<Plate>,
 }
-/// What comes from the thread for the near ones: the house in full, the copies of each block and the
-/// parts that are new.
-type MadeNear = (Arc<Building>, Vec<Vec<Copy>>, Vec<(u32, Chunk)>);
+/// What comes from the thread for the near ones.
+struct MadeNear {
+    /// The house in full.
+    full: Arc<Building>,
+    /// The pieces of its blocks, each with the number of its block, the last first to go to the GPU.
+    pieces: Vec<(usize, Chunk)>,
+    /// What of them is on the GPU, by block.
+    loaded: Vec<Vec<Loaded>>,
+}
 
 impl Tally {
     /// Note `copies` that were not drawn, as they are out of view or hidden.
@@ -264,20 +252,15 @@ pub(super) struct Town {
     /// The windows of quiet houses, for those that have one that can be lit alone. Their lamps are
     /// [`lamps::NONE`] once they went out.
     lone: BTreeMap<Address, Option<LoneWindow>>,
-    /// The parts, by number; `None` where they were forgotten.
-    parts: Vec<Option<Loaded>>,
-    /// Numbers of parts that were forgotten since the last order to the near thread, which forgets them
-    /// with the next one.
-    forgotten: Vec<u32>,
     /// How many times it was loaded.
     loads: u32,
     /// Bytes on the GPU: textures and meshes.
     bytes: [usize; 2],
     /// Make boxes.
     far: Vec<Worker<Spec, MadeFar>>,
-    /// Makes parts of the house of a spec, generated in full. One thread numbers them, as each part is
-    /// made only once; it bakes new ones on several.
-    near: Worker<(Spec, Vec<u32>), MadeNear>,
+    /// Makes the pieces of the house of a spec, generated in full, from parts. One thread numbers
+    /// those, so that each is made only once; it bakes new ones on several.
+    near: Worker<Spec, MadeNear>,
     /// The look of the parts [`Self::near`] makes.
     look: Look,
     /// The ground of a block, with its roads.
@@ -290,10 +273,8 @@ pub(super) struct Town {
     plain: MaterialId,
     /// Frames drawn, for [`Self::tally`].
     frames: Cell<u32>,
-    /// Copies were dropped since parts were last forgotten, so some may be out of use.
-    dropped: bool,
-    /// What came from [`Self::near`] and is going to the GPU, a few parts per frame. The copies of
-    /// its house are drawn once all of them are there.
+    /// What came from [`Self::near`] and is going to the GPU, a few pieces per frame. They are drawn
+    /// once all of them are there.
     arriving: Option<MadeNear>,
     /// Plans blocks: too slow for a frame, as each needs its neighbours' lanterns for its glow.
     planner: Worker<[i32; 2], ([i32; 2], Planned)>,
@@ -358,16 +339,16 @@ impl Town {
 
         // What the old thread is still making is dropped with it.
         self.near = near_worker(look);
-        self.arriving = None;
         self.look = look;
-        self.forgotten.clear();
-        for model in self.models.values_mut() {
-            model.copies = None;
+        let arriving = self.arriving.take().map(|made| made.loaded);
+        let copies = self.models.values_mut().filter_map(|model| {
             model.full = None;
-        }
-        for part in std::mem::take(&mut self.parts).into_iter().flatten() {
-            self.uncount(&part);
-            part.free(gfx);
+            model.copies.take()
+        });
+        let pieces: Vec<Loaded> = copies.chain(arriving).flatten().flatten().collect();
+        for piece in pieces {
+            self.uncount(&piece);
+            piece.free(gfx);
         }
     }
 
@@ -388,13 +369,10 @@ impl Town {
             models: HashMap::new(),
             ordered: HashSet::new(),
             lone: BTreeMap::new(),
-            parts: Vec::new(),
-            forgotten: Vec::new(),
             loads: 0,
             bytes: [0; 2],
             far: (0..THREADS).map(far).collect(),
             near: near_worker(look),
-            dropped: false,
             arriving: None,
             planner: planner(city),
             look,
@@ -473,7 +451,7 @@ impl Town {
             };
             let next = self.nearest(eye, NEAR + AHEAD, is_missing, is_seen);
             if let Some(spec) = next {
-                self.near.begin((spec, std::mem::take(&mut self.forgotten)));
+                self.near.begin(spec);
             }
         }
 
@@ -574,10 +552,8 @@ impl Town {
         nearest.map(|h| h.lot.spec)
     }
 
-    /// Forget what is out of reach of `eye`: models of houses that stand on no block in reach, the
-    /// copies of houses further away than [`KEPT`], and the parts that no copies use any longer. Parts
-    /// are only forgotten while the near thread has no order, so none of its copies may use them; it
-    /// hears of them with the next one.
+    /// Forget what is out of reach of `eye`: models of houses that stand on no block in reach, and the
+    /// copies of houses further away than [`KEPT`].
     fn forget(&mut self, gfx: &mut Graphics, eye: Vec3) {
         let sites = self.blocks.values().flat_map(|block| &block.sites);
         let in_reach: HashSet<Spec> = sites.map(|site| site.lot.spec).collect();
@@ -585,45 +561,30 @@ impl Town {
         let near: HashSet<Spec> = near.map(|h| h.lot.spec).collect();
         let gone = self.models.keys().copied();
         let gone: Vec<Spec> = gone.filter(|spec| !in_reach.contains(spec)).collect();
+        let mut freed = Vec::new();
         for spec in &gone {
-            if let Some(model) = self.models.remove(spec) {
-                self.dropped |= model.copies.is_some();
+            if let Some(mut model) = self.models.remove(spec) {
                 self.ordered.remove(spec);
-                for part in &model.far {
-                    self.uncount(part);
-                }
+                freed.extend(model.copies.take().into_iter().flatten().flatten());
+                freed.extend(std::mem::take(&mut model.far));
                 model.free(gfx);
             }
         }
         for (spec, model) in &mut self.models {
-            if !near.contains(spec) && model.copies.take().is_some() {
+            if !near.contains(spec)
+                && let Some(copies) = model.copies.take()
+            {
                 model.full = None;
-                self.dropped = true;
+                freed.extend(copies.into_iter().flatten());
             }
         }
-        // Parts can only have fallen out of use if copies went.
-        if !self.dropped || self.near.is_busy() || self.arriving.is_some() {
-            return;
+        for loaded in freed {
+            self.uncount(&loaded);
+            loaded.free(gfx);
         }
-        self.dropped = false;
-
-        let copies = self.models.values().filter_map(|m| m.copies.as_ref());
-        let copies = copies.flatten().flat_map(|pieces| &pieces.copies);
-        let unused = unused(&self.parts, copies);
-        for number in &unused {
-            if let Some(part) = self.parts[*number as usize].take() {
-                self.uncount(&part);
-                part.free(gfx);
-            }
+        if !gone.is_empty() {
+            log::info!("forgot {} types of house out of reach", gone.len());
         }
-        if !gone.is_empty() || !unused.is_empty() {
-            log::info!(
-                "forgot {} types of house and {} parts out of reach",
-                gone.len(),
-                unused.len()
-            );
-        }
-        self.forgotten.extend(unused);
     }
 
     /// Plan blocks that came into reach, and forget those that are out of it. Blocks are kept one
@@ -716,42 +677,44 @@ impl Town {
         self.models.insert(model.building.spec, model);
     }
 
-    /// Send what fits into this frame of the parts that are [arriving](Self::arriving) to the GPU.
-    /// Returns the house whose copies could be put up as the last of their parts arrived, if they were.
+    /// Send what fits into this frame of the pieces that are [arriving](Self::arriving) to the GPU.
+    /// Returns the house whose blocks could be made of them as the last arrived, if they were.
     fn add_parts(&mut self, gfx: &mut Graphics) -> Option<Spec> {
         let mut budget = UPLOADS;
         while budget > 0 {
-            let Some((number, chunk)) = self.arriving.as_mut()?.2.pop() else {
+            let Some((block, chunk)) = self.arriving.as_mut()?.pieces.pop() else {
                 break;
             };
             self.count(&chunk);
             budget = budget.saturating_sub(kit::size(&chunk).iter().sum());
-            let number = number as usize;
-            if self.parts.len() <= number {
-                self.parts.resize_with(number + 1, || None);
-            }
-            debug_assert!(self.parts[number].is_none(), "part {number} is there");
-            self.parts[number] = Some(upload(gfx, &chunk));
+            let loaded = upload(gfx, &chunk);
+            self.arriving.as_mut()?.loaded[block].push(loaded);
         }
-        if !self.arriving.as_ref()?.2.is_empty() {
+        if !self.arriving.as_ref()?.pieces.is_empty() {
             return None;
         }
 
-        let (full, copies, _) = self.arriving.take()?;
+        let MadeNear { full, loaded, .. } = self.arriving.take()?;
         let spec = full.spec;
-        let bounds = |number| self.parts.get(number as usize)?.as_ref().map(|p| p.bounds);
-        let pieces = copies.into_iter().map(|copies| Pieces::new(copies, bounds));
-        let pieces = pieces.collect();
-        if let Some(model) = self.models.get_mut(&spec) {
-            model.copies = Some(pieces);
-            model.full = Some(full);
+        let pieces = loaded.iter().map(Vec::len).sum::<usize>();
+        match self.models.get_mut(&spec) {
+            Some(model) => {
+                model.copies = Some(loaded);
+                model.full = Some(full);
+            }
+            // Forgotten while its pieces were on the way.
+            None => {
+                for piece in loaded.into_iter().flatten() {
+                    self.uncount(&piece);
+                    piece.free(gfx);
+                }
+            }
         }
 
         let [texture, mesh] = self.bytes.map(|b| b / 1000);
         log::info!(
-            "{} types of house, {} parts: {texture} kB of texture, {mesh} kB of mesh",
+            "{} types of house, the last in {pieces} pieces: {texture} kB of texture, {mesh} kB of mesh",
             self.models.len(),
-            self.parts.iter().flatten().count()
         );
 
         Some(spec)
@@ -865,7 +828,7 @@ impl Town {
         let houses: Vec<_> = self.standing(eye, handed >= 1.0).collect();
         let bodies = bodies(&houses, eye);
         let is_seen = |bounds| frustum.sees(bounds) && !is_hidden(bounds, &bodies, eye);
-        let (mut drawn, mut copies) = (0, 0);
+        let (mut drawn, mut pieces_drawn) = (0, 0);
         for house in houses.iter().filter(|h| !h.is_open) {
             let is_house_seen = is_seen(house.bounds);
 
@@ -889,16 +852,15 @@ impl Town {
                 let parts = house.model.copies.as_ref();
                 let shown = block.share.min(kept);
                 if let Some(pieces) = parts.map(|p| &p[block.number]).filter(|_| shown > 0.0) {
-                    copies += pieces.copies.len();
-                    let tint = [adapted, shown, number];
+                    let tint = [adapted, shown, number, 0.0];
                     // Their glass would keep the sun out of the rooms that come in.
                     let has_glass = !is_home || handed <= 0.0;
-                    for cell in &pieces.cells {
+                    for piece in pieces {
+                        pieces_drawn += 1;
                         let is_unseen =
-                            is_unseen(cell, &house.place, block.is_seen, (&bodies, eye));
-                        let copies = &pieces.copies[cell.copies.clone()];
+                            is_unseen(piece, &house.place, block.is_seen, (&bodies, eye));
                         let how = (has_glass, is_unseen);
-                        self.draw_parts(painter, copies, house.place, tint, how);
+                        self.draw_piece(painter, piece, house.place, tint, how);
                     }
                 }
                 let far = &house.model.far[block.number];
@@ -910,7 +872,7 @@ impl Town {
             }
         }
 
-        log::trace!("{drawn} blocks drawn; {copies} copies of parts");
+        log::trace!("{drawn} blocks drawn; {pieces_drawn} pieces of parts");
     }
 
     /// Every [`TALLY`]th frame, log what [`Self::draw`] draws with the same arguments, if debug
@@ -931,7 +893,7 @@ impl Town {
             } else {
                 1.0
             };
-            self.tally_house(&mut tally, (house, kept), (eye, frustum, toward), &bodies);
+            Self::tally_house(&mut tally, (house, kept), (eye, frustum, toward), &bodies);
         }
 
         let Tally {
@@ -953,7 +915,6 @@ impl Town {
     /// Count the blocks of `house` the way [`Self::draw`] draws them, seen from `eye` with the sun or
     /// moon `toward` there and `bodies` in front. Its parts take at most the share `kept` of its pixels.
     fn tally_house(
-        &self,
         tally: &mut Tally,
         (house, kept): (&Standing<'_>, f32),
         (eye, frustum, toward): (Vec3, &Frustum, Vec3),
@@ -970,20 +931,16 @@ impl Town {
             {
                 if drawn > 0.0 {
                     tally.from_parts += 1;
-                    for cell in &pieces.cells {
-                        let copies = &pieces.copies[cell.copies.clone()];
-                        if is_unseen(cell, &house.place, block.is_seen, (bodies, eye)) {
-                            tally.skip(copies.len(), !block.is_seen && !is_in_view);
+                    for piece in pieces {
+                        if is_unseen(piece, &house.place, block.is_seen, (bodies, eye)) {
+                            tally.skip(1, !block.is_seen && !is_in_view);
                             continue;
                         }
-                        tally.copies += copies.len();
-                        for copy in copies {
-                            tally.parts.insert(copy.part);
-                            tally.triangles += self.part(copy).map_or(0, |part| part.triangles);
-                        }
+                        tally.copies += 1;
+                        tally.triangles += piece.triangles;
                     }
                 } else if share(block.distance, true) > 0.0 {
-                    tally.skip(pieces.copies.len(), !is_in_view);
+                    tally.skip(pieces.len(), !is_in_view);
                 }
             }
             let far = &house.model.far[block.number];
@@ -1014,46 +971,34 @@ impl Town {
         })
     }
 
-    /// Draw a block of a house at `place` from its parts. With them go how used to the light indoors the
-    /// eye is, the share of pixels to draw, and the number of the house. Their glass keeps the sun out
-    /// if it `has_glass`. If they are `unseen`, they only cast shadows.
-    fn draw_parts(
+    /// Draw a piece of a block of a house at `place`, with `tint` for its instance. Its glass keeps the
+    /// sun out if it `has_glass`. If it is `unseen`, it only casts shadows.
+    fn draw_piece(
         &self,
         painter: &mut Painter<'_>,
-        copies: &[Copy],
+        piece: &Loaded,
         place: Mat4,
-        [adapted, share, number]: [f32; 3],
+        tint: [f32; 4],
         (has_glass, is_unseen): (bool, bool),
     ) {
-        for copy in copies {
-            let Some(part) = self.part(copy).map(|part| &part.meshes) else {
-                continue;
-            };
-            let model = (place * copy.place).to_cols_array_2d();
-            let copy = MeshInstance::new(model, [adapted, share, number, f32::from(copy.lamp)])
-                .with_params(copy.colours.map(f32::from));
-            if is_unseen {
-                // Open surfaces cast no shadows.
-                if let Some(mesh) = part.solid {
-                    painter.mesh_ex(mesh, copy, self.materials.unseen);
-                }
-            } else {
-                if let Some(mesh) = part.solid {
-                    painter.mesh_textured(mesh, copy, self.materials.solid, part.texture);
-                }
-                if let Some(mesh) = part.open {
-                    painter.mesh_textured(mesh, copy, self.materials.open, part.texture);
-                }
+        let meshes = &piece.meshes;
+        let copy = MeshInstance::new(place.to_cols_array_2d(), tint);
+        if is_unseen {
+            // Open surfaces cast no shadows.
+            if let Some(mesh) = meshes.solid {
+                painter.mesh_ex(mesh, copy, self.materials.unseen);
             }
-            if let Some(mesh) = part.glazing.filter(|_| has_glass) {
-                painter.mesh_ex(mesh, copy, self.materials.blind);
+        } else {
+            if let Some(mesh) = meshes.solid {
+                painter.mesh_textured(mesh, copy, self.materials.solid, meshes.texture);
+            }
+            if let Some(mesh) = meshes.open {
+                painter.mesh_textured(mesh, copy, self.materials.open, meshes.texture);
             }
         }
-    }
-
-    /// The part `copy` is of, unless it was forgotten.
-    fn part(&self, copy: &Copy) -> Option<&Loaded> {
-        self.parts.get(copy.part as usize).and_then(Option::as_ref)
+        if let Some(mesh) = meshes.glazing.filter(|_| has_glass) {
+            painter.mesh_ex(mesh, copy, self.materials.blind);
+        }
     }
 
     /// Draw the land in view.
@@ -1105,8 +1050,13 @@ impl Town {
         for model in self.models.into_values() {
             model.free(gfx);
         }
-        for part in self.parts.into_iter().flatten() {
-            part.free(gfx);
+        for piece in self
+            .arriving
+            .into_iter()
+            .flat_map(|made| made.loaded)
+            .flatten()
+        {
+            piece.free(gfx);
         }
         for mesh in [self.streets, self.lane] {
             gfx.remove_mesh(mesh);
@@ -1125,7 +1075,7 @@ impl Loaded {
 }
 
 impl Model {
-    /// Remove it from the GPU, but for the parts its copies use.
+    /// Remove it from the GPU.
     fn free(self, gfx: &mut Graphics) {
         if let Some(fittings) = self.fittings {
             fittings.free(gfx);
@@ -1133,8 +1083,9 @@ impl Model {
         for mesh in [Some(self.land.0), self.aerials].into_iter().flatten() {
             gfx.remove_mesh(mesh);
         }
-        for part in self.far {
-            part.free(gfx);
+        let pieces = self.copies.into_iter().flatten().flatten();
+        for loaded in self.far.into_iter().chain(pieces) {
+            loaded.free(gfx);
         }
     }
 }
@@ -1295,62 +1246,15 @@ fn nearest_bodies(blocks: impl Iterator<Item = (Outline, f32)>) -> Vec<Bounds> {
         .collect()
 }
 
-/// Whether the copies in `cell` of a block of a house at `place` only cast shadows: the block is not
-/// seen, or one of `bodies` hides the cell from `eye`.
+/// Whether `piece` of a block of a house at `place` only casts shadows: the block is not seen, or one
+/// of `bodies` hides the piece from `eye`.
 fn is_unseen(
-    cell: &Cluster,
+    piece: &Loaded,
     place: &Mat4,
     is_seen: bool,
     (bodies, eye): (&[Bounds], Vec3),
 ) -> bool {
-    !is_seen || is_hidden(hidden::placed(cell.bounds, place), bodies, eye)
-}
-
-impl Pieces {
-    /// `copies` in cells of [`CELL`]. `bounds` gives the box around a part by its number, if it is
-    /// there.
-    fn new(copies: Vec<Copy>, bounds: impl Fn(u32) -> Option<Bounds>) -> Self {
-        let mut keyed: Vec<_> = copies
-            .into_iter()
-            .map(|copy| {
-                let place = copy.place.w_axis.truncate();
-                let around = bounds(copy.part).map_or([place; 2], |b| turned(b, &copy.place));
-                let middle = (around[0] + around[1]) * 0.5;
-                ((middle / CELL).floor().as_ivec3().to_array(), around, copy)
-            })
-            .collect();
-        keyed.sort_by_key(|(cell, ..)| *cell);
-
-        let mut cells: Vec<Cluster> = Vec::new();
-        for (i, (cell, around, _)) in keyed.iter().enumerate() {
-            let is_same = i > 0 && keyed[i - 1].0 == *cell;
-            match cells.last_mut() {
-                Some(last) if is_same => {
-                    last.copies.end = i + 1;
-                    last.bounds = [last.bounds[0].min(around[0]), last.bounds[1].max(around[1])];
-                }
-                _ => cells.push(Cluster {
-                    bounds: *around,
-                    copies: i..i + 1,
-                }),
-            }
-        }
-
-        Self {
-            copies: keyed.into_iter().map(|(_, _, copy)| copy).collect(),
-            cells,
-        }
-    }
-}
-
-/// The box around `bounds` where `place` takes it, which may turn it any way.
-fn turned([low, high]: Bounds, place: &Mat4) -> Bounds {
-    let corner = |i: u8| Vec3::select(BVec3::new(i & 1 > 0, i & 2 > 0, i & 4 > 0), high, low);
-    let corners = (0..8).map(|i| place.transform_point3(corner(i)));
-
-    corners.fold([Vec3::MAX, Vec3::MIN], |[low, high], p| {
-        [low.min(p), high.max(p)]
-    })
+    !is_seen || is_hidden(hidden::placed(piece.bounds, place), bodies, eye)
 }
 
 /// Whether one of `bodies` hides all within `bounds` from `eye`.
@@ -1457,22 +1361,6 @@ fn bounds_of(chunk: &Chunk) -> Bounds {
     })
 }
 
-/// The numbers of the `parts` on the GPU that none of `copies` is of.
-fn unused<'a>(parts: &[Option<Loaded>], copies: impl Iterator<Item = &'a Copy>) -> Vec<u32> {
-    let mut used = vec![false; parts.len()];
-    for copy in copies {
-        if let Some(used) = used.get_mut(copy.part as usize) {
-            *used = true;
-        }
-    }
-    let unused = (0_u32..).zip(parts.iter().zip(used));
-
-    unused
-        .filter(|(_, (part, used))| part.is_some() && !used)
-        .map(|(number, _)| number)
-        .collect()
-}
-
 /// The lowest corner of `block` in the world, whose origin is the middle of the house `home`, which
 /// stands at `middle` in its block.
 fn corner((home, middle): (Address, Vec2), block: [i32; 2]) -> Vec2 {
@@ -1496,16 +1384,44 @@ fn nearer_home(houses: Vec<House<'_>>, home: Address) -> Option<House<'_>> {
     (!is_home(&nearest) && nearest.distance + RELUCTANCE <= now).then_some(nearest)
 }
 
-/// The thread that makes the parts of near houses in `look`, and numbers them.
-fn near_worker(look: Look) -> Worker<(Spec, Vec<u32>), MadeNear> {
+/// The thread that makes the pieces of near houses in `look`. It keeps the parts it baked, so that
+/// another house can use them too, up to [`BAKED`] bytes of texture; beyond, it starts afresh.
+fn near_worker(look: Look) -> Worker<Spec, MadeNear> {
     let mut kit = Kit::new(look);
+    let mut parts: HashMap<u32, Chunk> = HashMap::new();
+    let mut bytes = 0;
 
-    Worker::new("near houses", move |(spec, forgotten): (Spec, Vec<u32>)| {
-        kit.forget(&forgotten);
+    Worker::new("near houses", move |spec: Spec| {
+        if bytes > BAKED {
+            kit = Kit::new(look);
+            parts.clear();
+            bytes = 0;
+        }
         // The shell would do without what one sees through doors and stair windows.
         let building = Building::generate(spec);
-        let (copies, parts) = kit.assemble_blocks(&building);
-        (Arc::new(building), copies, parts)
+        let (copies, baked) = kit.assemble_blocks(&building);
+        bytes += baked
+            .iter()
+            .map(|(_, chunk)| chunk.texels.len())
+            .sum::<usize>();
+        parts.extend(baked);
+
+        let part = |number| parts.get(&number);
+        let blocks = building.blocks().zip(&copies);
+        let blocks =
+            blocks.map(|((_, block), copies)| merge::merge(copies, &part, &Atlas::shared(block)));
+        let numbered = blocks
+            .enumerate()
+            .flat_map(|(n, pieces)| pieces.into_iter().map(move |p| (n, p)));
+        let mut pieces: Vec<(usize, Chunk)> = numbered.collect();
+        // The first block first.
+        pieces.reverse();
+
+        MadeNear {
+            full: Arc::new(building),
+            pieces,
+            loaded: copies.iter().map(|_| Vec::new()).collect(),
+        }
     })
 }
 
@@ -1754,95 +1670,6 @@ mod tests {
             assert_eq!(one.indices, other.indices, "{kind:?}");
             assert!(one.vertices == other.vertices, "{kind:?}");
         }
-    }
-
-    /// Parts that no copy is of are forgotten, but only those still on the GPU.
-    #[test]
-    fn parts_that_no_copy_needs_are_forgotten() {
-        let part = |number| {
-            Some(Loaded {
-                meshes: Meshes {
-                    solid: Some(MeshId(number)),
-                    open: None,
-                    glazing: None,
-                    texture: TextureId(number),
-                },
-                triangles: 2,
-                bytes: [4, 4],
-                bounds: [Vec3::ZERO; 2],
-            })
-        };
-        let parts = [part(0), part(1), None, part(3), part(4)];
-        let copy = |part| Copy {
-            part,
-            place: Mat4::IDENTITY,
-            colours: [0; 4],
-            lamp: 0,
-        };
-        // One that is not on the GPU any more, and one it never heard of.
-        let copies = [0, 3, 3, 2, 9].map(copy);
-
-        assert_eq!(unused(&parts, copies.iter()), [1, 4]);
-        assert_eq!(unused(&parts, [].iter()), [0, 1, 3, 4]);
-        assert_eq!(unused(&[], copies.iter()), [0_u32; 0]);
-    }
-
-    /// The first block of a house of `kind` in cells, with the box around each of its parts.
-    fn pieces(kind: Kind) -> (Building, Pieces, HashMap<u32, Bounds>) {
-        let building = Building::generate(Spec::usual(kind, 17));
-        let (mut copies, parts) = Kit::new(Look::Painted).assemble_blocks(&building);
-        let bounds: HashMap<u32, Bounds> = parts.iter().map(|(n, c)| (*n, bounds_of(c))).collect();
-        let pieces = Pieces::new(copies.swap_remove(0), |n| bounds.get(&n).copied());
-
-        (building, pieces, bounds)
-    }
-
-    /// Cells take every copy of a block once, and each lies within the box of its cell.
-    #[test]
-    fn cells_hold_every_copy_of_a_block() {
-        let (building, pieces, bounds) = pieces(Kind::Khrushchyovka);
-        let (copies, _) = Kit::new(Look::Painted).assemble(&building);
-        assert!(pieces.cells.len() > 4, "{}", pieces.cells.len());
-
-        let mut end = 0;
-        for cell in &pieces.cells {
-            assert_eq!(cell.copies.start, end);
-            end = cell.copies.end;
-            let [low, high] = cell.bounds;
-            for copy in &pieces.copies[cell.copies.clone()] {
-                let [l, h] = turned(bounds[&copy.part], &copy.place);
-                assert!(
-                    low.cmple(l).all() && h.cmple(high).all(),
-                    "{copy:?} out of {cell:?}"
-                );
-            }
-        }
-        assert_eq!(end, pieces.copies.len());
-        assert_eq!(end, copies.len());
-        assert!(copies.iter().all(|copy| pieces.copies.contains(copy)));
-    }
-
-    /// A house seen whole hides some of its own cells behind it, those on its far side.
-    #[test]
-    fn a_house_hides_its_far_side_cell_by_cell() {
-        let (building, pieces, _) = pieces(Kind::Khrushchyovka);
-        let outlines = Outline::of(&building);
-        let bounds = hidden::around_all(&outlines);
-        let place = Mat4::from_translation(Vec3::Z * (YARD + 20.0 - bounds[0].z));
-        let house = (place, hidden::placed(bounds, &place), 20.0);
-        let blocks: Vec<_> = blocks(&outlines, house, EYE).collect();
-        let bodies = nearest_bodies(blocks.iter().copied());
-        assert!(!is_hidden(blocks[0].0.bounds, &bodies, EYE));
-
-        let is_hidden = |cell: &&Cluster| is_unseen(cell, &place, true, (&bodies, EYE));
-        let unseen = pieces.cells.iter().filter(is_hidden).count();
-        assert!((1..pieces.cells.len()).contains(&unseen), "{unseen}");
-        assert!(
-            pieces
-                .cells
-                .iter()
-                .all(|cell| is_unseen(cell, &place, false, (&[], EYE)))
-        );
     }
 
     /// Houses whose parts are made keep them a good way further on.

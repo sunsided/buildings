@@ -8,6 +8,7 @@ fn vs_main(in: MeshVertexIn) -> VsOut {
     var out = mesh_vertex(in);
     // Not a colour: keep it from being converted.
     out.color = carried(in);
+    out.params = colours(in);
     out.clip = placed(out.world, out.normal);
     return out;
 }

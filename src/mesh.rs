@@ -28,6 +28,7 @@ pub mod behind;
 mod daylight;
 mod detailed;
 pub mod far;
+pub mod merge;
 mod painted;
 mod space;
 mod voxel;

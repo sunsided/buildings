@@ -355,6 +355,24 @@ impl Behind {
         u32::try_from(self.rooms.len()).ok()
     }
 
+    /// None yet, measured as those of `other`, showing the rooms of `atlas`.
+    #[must_use]
+    pub fn like(other: &Self, atlas: &Arc<Atlas>) -> Self {
+        Self {
+            atlas: Some(Arc::clone(atlas)),
+            ..Self::new(other.scale.into())
+        }
+    }
+
+    /// Take over the boxes of `other`, measured the same way. Returns the new number of each of its numbers, 0 for none as before; `None` if there is no
+    /// room for them all.
+    pub fn adopt(&mut self, other: &Self) -> Option<Vec<u32>> {
+        debug_assert_eq!(self.scale, other.scale);
+        let numbers = other.rooms.iter().map(|room| self.add(*room));
+
+        std::iter::once(Some(0)).chain(numbers).collect()
+    }
+
     /// How many boxes there are.
     #[must_use]
     pub fn len(&self) -> usize {
