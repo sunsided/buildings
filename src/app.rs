@@ -249,6 +249,10 @@ impl App {
         });
         self.stage.adapt(&self.building, self.view.walker(), dt);
         self.stage.stir(&self.building, self.view.walker(), eye);
+        // Here and not in `render` either: the frame takes the lights before that runs, so they would
+        // lag a frame behind, and when the origin moves with the home they would shine somewhere else.
+        let weather = self.options.weather.at(self.options.time);
+        tour::span("light up", || self.light_up(&mut ctx.gfx, &weather, eye));
         self.fit_canvas(&mut ctx.gfx);
         self.nudge(&mut ctx.gfx);
     }
@@ -258,8 +262,6 @@ impl App {
         let weather = self.options.weather.at(self.options.time);
         let toward = weather.toward(self.options.sun);
         let block = self.canvas.map_or(1, Canvas::block);
-        let eye = ctx.gfx.camera3d.eye.into();
-        tour::span("light up", || self.light_up(&mut ctx.gfx, &weather, eye));
         if let Some(dither) = ctx.gfx.post_effect_mut::<ShaderEffect>(self.dither) {
             dither.set_params(&weather.dither(block));
         }
@@ -289,7 +291,8 @@ impl App {
             });
             painter = frame.painter(&mut ctx.gfx);
         }
-        self.stage.draw_specks(&mut painter, eye, block);
+        self.stage
+            .draw_specks(&mut painter, camera.eye.into(), block);
         tour::span("flush scene", || drop(painter));
 
         let before = self.options;

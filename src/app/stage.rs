@@ -305,6 +305,9 @@ impl Stage {
     /// where its middle was, which is the origin now.
     pub fn move_home(&mut self, gfx: &mut Graphics, place: Vec3) -> Option<(Building, Vec3)> {
         let (building, moved) = self.town.as_mut()?.move_home(place)?;
+        // Everything moved with the origin: a lamp may now stand where another stood, whose shadows
+        // fell elsewhere.
+        self.casters += 1;
         for old in std::mem::take(&mut self.shown).into_values() {
             old.meshes.free(gfx);
         }
