@@ -393,11 +393,8 @@ fn extent(building: &Building) -> Vec2 {
 }
 
 /// The area with shadows within `radius` metres of `middle`.
-const fn area(middle: Vec3, radius: f32) -> DirectionalShadow {
-    DirectionalShadow {
-        center: middle.to_array(),
-        radius,
-    }
+fn area(middle: Vec3, radius: f32) -> DirectionalShadow {
+    DirectionalShadow::new(middle.to_array(), radius)
 }
 
 /// Areas around `middle`, from `finest` metres on, each as many times larger than the one before as the
