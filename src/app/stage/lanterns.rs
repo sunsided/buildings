@@ -124,16 +124,12 @@ fn light_of(lamps: Vec<(Vec3, f32)>, eye: Vec3, casters: Option<u64>) -> Vec<Poi
 
     lamps
         .into_iter()
-        .map(|(i, (lamp, share))| PointLight {
-            position: lamp.to_array(),
-            color: Color::hex(0xff_b45e),
-            intensity: POWER * share,
-            range: RANGE,
-            shadow: shadowed.contains(&i).then_some(PointShadow {
-                near: SHADOW_NEAR,
-                keep: casters,
-            }),
-            cone: None,
+        .map(|(i, (lamp, share))| {
+            let shadow = PointShadow::default()
+                .with_near(SHADOW_NEAR)
+                .with_keep(casters);
+            PointLight::new(lamp.to_array(), Color::hex(0xff_b45e), POWER * share, RANGE)
+                .with_shadow(shadowed.contains(&i).then_some(shadow))
         })
         .collect()
 }

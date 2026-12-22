@@ -60,8 +60,9 @@ pub(super) struct Conditions {
     haze: Color,
     /// Distance at which the land has faded completely, in metres.
     horizon: f32,
-    /// Mist above the ground, if there is any.
-    mist: Option<HeightFog>,
+    /// Mist above the ground, if there is any: its base, how quickly it thins upwards, and its density,
+    /// as in [`HeightFog`].
+    mist: Option<[f32; 3]>,
     /// Shades per colour channel in the coarse picture.
     shades: f32,
     /// Street lanterns are on.
@@ -80,11 +81,7 @@ impl Weather {
         density: 0.0010,
         haze: Color::hex(0x20_2b3e),
         horizon: 520.0,
-        mist: Some(HeightFog {
-            base: 0.0,
-            falloff: 1.1,
-            density: 0.034,
-        }),
+        mist: Some([0.0, 1.1, 0.034]),
         shades: 44.0,
         has_lanterns: true,
     };
@@ -133,11 +130,7 @@ impl Weather {
             (Self::Hazy, Time::Night) => Conditions {
                 density: 0.0026,
                 haze: Color::hex(0x2b_3442),
-                mist: Some(HeightFog {
-                    base: 0.0,
-                    falloff: 2.2,
-                    density: 0.055,
-                }),
+                mist: Some([0.0, 2.2, 0.055]),
                 ..Self::MOONLIGHT
             },
             (Self::Clear, Time::Night) => Self::MOONLIGHT,
@@ -188,36 +181,23 @@ impl Conditions {
         shadow: Option<DirectionalShadow>,
         lamp: Option<[Vec3; 2]>,
     ) -> Lights {
-        let points = lamp.into_iter().flatten().map(|place| PointLight {
-            position: place.to_array(),
-            color: Color::BLACK,
-            intensity: 0.0,
-            range: 1.0,
-            shadow: None,
-            cone: None,
-        });
+        let points = lamp
+            .into_iter()
+            .flatten()
+            .map(|place| PointLight::new(place.to_array(), Color::BLACK, 0.0, 1.0));
 
-        Lights {
-            ambient: self.sky_color,
-            ambient_intensity: self.sky,
-            directional: Some(DirectionalLight {
-                direction: self.toward(turn).to_array(),
-                color: self.sun_color,
-                intensity: self.sun,
-                shadow,
-            }),
-            fog: Some(Fog {
-                color: self.haze,
-                density: self.density,
-                height: self.mist,
-            }),
-            points: points.collect(),
-            sky: None,
-            // Corners are darkened by a pass of our own, see `occlusion`.
-            environment: None,
-            probes: None,
-            occlusion: None,
-        }
+        let sun = DirectionalLight::new(self.toward(turn).to_array(), self.sun_color, self.sun)
+            .with_shadow(shadow);
+        let mist = self
+            .mist
+            .map(|[base, falloff, density]| HeightFog::new(base, falloff, density));
+        // Corners are darkened by a pass of our own, see `occlusion`.
+        Lights::default()
+            .with_ambient(self.sky_color)
+            .with_ambient_intensity(self.sky)
+            .with_directional(sun)
+            .with_fog(Fog::new(self.haze, self.density).with_height(mist))
+            .with_points(points.collect())
     }
 }
 

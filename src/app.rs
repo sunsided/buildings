@@ -52,21 +52,18 @@ const MANY_PIXELS: u32 = 4_200_000;
 ///
 /// If no window or GPU is available.
 pub fn start() -> Result<()> {
-    run::<App>(AppConfig {
+    let config = AppConfig::new(TITLE)
+        .with_size(1280, 800)
         // A tour measures how long frames take, not how often the screen shows them.
-        vsync: Options::from_start().tour.is_none(),
-        title: TITLE.into(),
-        width: 1280,
-        height: 800,
-        depth_format: Some(wgpu::TextureFormat::Depth32Float),
-        reversed_z: true,
-        canvas_id: Some("game".into()),
-        web_css_size: true,
-        web_preload: Some(Vec::new()),
+        .with_vsync(Options::from_start().tour.is_none())
+        .with_depth_format(wgpu::TextureFormat::Depth32Float)
+        .with_reversed_z(true)
+        .with_canvas_id("game")
+        .with_web_css_size(true)
+        .with_web_preload(Vec::new())
         // Laptops with two GPUs would otherwise draw the city on the slower one.
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        ..AppConfig::default()
-    })
+        .with_power_preference(wgpu::PowerPreference::HighPerformance);
+    run::<App>(config)
 }
 
 /// What determines the canvas.
